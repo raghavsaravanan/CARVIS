@@ -101,9 +101,11 @@ class AttributesIn(BaseModel):
         return self
 
 
+# VIN fields carry no length limit of their own: every VIN, of any length, goes through garage.vin so an invalid one
+# always answers vin_invalid with its reason (the request body limit bounds the size).
 class VehicleCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    vin: str | None = Field(None, max_length=32)
+    vin: str | None = None
     year: int = Field(ge=1900, le=2100)
     make: str = Field(min_length=1, max_length=64)
     model: str = Field(min_length=1, max_length=64)
@@ -114,7 +116,7 @@ class VehicleCreate(BaseModel):
 class VehiclePatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     version: int = Field(ge=1)
-    vin: str | None = Field(None, max_length=32)
+    vin: str | None = None
     year: int | None = Field(None, ge=1900, le=2100)
     make: str | None = Field(None, min_length=1, max_length=64)
     model: str | None = Field(None, min_length=1, max_length=64)
@@ -128,7 +130,7 @@ class VersionBody(BaseModel):
 
 class DecodeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    vin: str = Field(min_length=1, max_length=32)
+    vin: str
     model_year: int | None = Field(None, ge=1900, le=2100)
 
 
@@ -401,8 +403,11 @@ async def create_vehicle(body: VehicleCreate, request: Request, caller: Caller =
     values, not_applicable = _attribute_columns(body.attributes)
     async with tenant(request, caller) as session:
         workspace = await _workspace(request, session, caller)
-        async with _idempotent(request, session, workspace, caller, "create_vehicle", {},
-                               body.model_dump(mode="json")) as slot:
+        # Fingerprint the normalized values that will be written (design section 4), so a retry differing only in
+        # VIN case, surrounding whitespace or an empty attributes object replays instead of being refused.
+        written = {"vin": vin, "year": body.year, "make": body.make, "model": body.model, "source": body.source,
+                   "attributes": values, "not_applicable": not_applicable}
+        async with _idempotent(request, session, workspace, caller, "create_vehicle", {}, written) as slot:
             if slot is not None and slot.replay is not None:
                 return slot.replay
             params = {"ws": workspace, "vin": vin, "year": body.year, "make": body.make, "model": body.model,
@@ -452,6 +457,8 @@ async def update_vehicle(vehicle_id: str, body: VehiclePatch, request: Request,
             raise ApiError(NOT_FOUND, "vehicle_not_found")
         if row.archived_at is not None:
             raise ApiError(VEHICLE_ARCHIVED, "vehicle_archived")
+        if row.source == "vin_decode" and "vin" in sent and vin is None:
+            raise ApiError(VALIDATION_FAILED, "invalid_parameter")  # a decoded vehicle keeps its VIN (provenance)
         if row.version != body.version:
             raise ApiError(VEHICLE_VERSION_CONFLICT, "version_conflict")
         current = {"values": {a: getattr(row, a) for a in ATTRIBUTES}, "not_applicable": list(row.not_applicable)}

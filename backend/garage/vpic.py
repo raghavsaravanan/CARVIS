@@ -30,6 +30,7 @@ import asyncio
 import gzip
 import json
 import logging
+import re
 import time
 import zlib
 from collections import deque
@@ -52,6 +53,10 @@ ZERO_IS_UNKNOWN = {"DisplacementL", "EngineCylinders", "TransmissionSpeeds"}
 # vPIC error codes with fixed, input-free messages. Only codes observed in a recorded vPIC response are named
 # (6: "Incomplete VIN"); every other code gets the generic message rather than a guessed meaning.
 WARNINGS = {"6": "The VIN is incomplete."}
+# Every field the mapping reads must be present in the result; a result without them is not a decode.
+REQUIRED_FIELDS = ("VIN", "ErrorCode", "Make", "Model", "ModelYear", "Trim", "DriveType", "DisplacementL",
+                   "EngineCylinders", "EngineModel", "TransmissionStyle", "TransmissionSpeeds", "PlantCity",
+                   "PlantCountry")
 GENERIC_WARNING = "Some values could not be decoded."
 
 
@@ -112,7 +117,7 @@ def parse(body: bytes, requested_vin: str) -> Proposal:
     """Validate the vPIC body and map it to a proposal. Raises DecoderUnavailable on anything unexpected."""
     try:
         document = json.loads(body)
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, UnicodeDecodeError, RecursionError):
         raise DecoderUnavailable("malformed") from None
     results = document.get("Results") if isinstance(document, dict) else None
     if not isinstance(results, list) or len(results) != 1 or not isinstance(results[0], dict):
@@ -120,6 +125,8 @@ def parse(body: bytes, requested_vin: str) -> Proposal:
     result = results[0]
     if not all(isinstance(v, str) for v in result.values()):
         raise DecoderUnavailable("unexpected_types")
+    if any(name not in result for name in REQUIRED_FIELDS):
+        raise DecoderUnavailable("missing_fields")
     if result.get("VIN", "").strip().upper() != requested_vin:
         raise DecoderUnavailable("vin_mismatch")
     displacement = _value(result, "DisplacementL")
@@ -134,7 +141,8 @@ def parse(body: bytes, requested_vin: str) -> Proposal:
                                               f"{speeds}-speed" if speeds else None))
     attributes["production_plant"] = _known(_join(_value(result, "PlantCity"), _value(result, "PlantCountry")))
     year_text = _value(result, "ModelYear")
-    year = int(year_text) if year_text and year_text.isdigit() and 1900 <= int(year_text) <= 2100 else None
+    year = int(year_text) if year_text and re.fullmatch(r"[0-9]{4}", year_text) and 1900 <= int(year_text) <= 2100 \
+        else None
     codes = [c.strip() for c in result.get("ErrorCode", "").split(",") if c.strip()]
     warnings = [{"code": c if c.isdigit() else "other", "message": WARNINGS.get(c, GENERIC_WARNING)}
                 for c in codes if c != "0"]
@@ -176,12 +184,14 @@ class VpicDecoder:
     async def decode(self, vin: str, model_year: int | None, user: Any) -> Proposal:
         if not self.limits.admit(user, self.clock()):
             raise RateLimited()
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + DEADLINE  # one overall deadline: the slot wait counts against it
         try:
-            await asyncio.wait_for(self.slots.acquire(), SLOT_WAIT)
+            await asyncio.wait_for(self.slots.acquire(), min(SLOT_WAIT, DEADLINE))
         except TimeoutError:
             raise RateLimited() from None
         try:
-            async with asyncio.timeout(DEADLINE):
+            async with asyncio.timeout_at(deadline):
                 body = await self._fetch(vin, model_year)
         except TimeoutError:
             raise DecoderUnavailable("timeout") from None

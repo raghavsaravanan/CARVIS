@@ -8,7 +8,8 @@ the B3b design note; owner direction 2026-11-25 (explicit restoration preserving
    ``version`` and ``updated_at``, so a column added later can never be edited through a restore). The restore
    increments ``version`` like every update, so any confirmation prepared before archiving is refused as stale.
    Every other update of an archived vehicle is still refused (``vehicles_archived_is_terminal``). Snapshots are
-   untouched (immutable since 0005).
+   untouched (immutable since 0005). ``vehicles_vin_decode_has_vin`` keeps a vehicle recorded as decoded from a VIN
+   from losing that VIN, so no snapshot can claim decode provenance without one.
 2. ``carvis.idempotency_keys``: one row per (workspace, user, operation, key), with the request fingerprint and, once
    the operation succeeded in the same transaction, its status and response. Forced RLS binds rows to the caller's
    user and workspaces; a completed row can never be updated again. ``carvis_app`` may read, insert the key columns
@@ -150,6 +151,9 @@ def upgrade() -> None:
     _preflight()
     with as_owner(op.get_bind()):
         _exec(RESTORABLE_GUARD)
+        # A vehicle recorded as coming from a VIN decode always keeps its VIN (snapshot provenance).
+        _exec(f"ALTER TABLE {S}.vehicles ADD CONSTRAINT vehicles_vin_decode_has_vin "
+              "CHECK (source <> 'vin_decode' OR vin IS NOT NULL)")
         _maybe_fail("guard")
         _exec(TABLE_DDL)
         _exec(f"CREATE INDEX idempotency_keys_user_idx ON {S}.{TABLE} (user_id, created_at)")
@@ -180,6 +184,7 @@ def downgrade() -> None:
         raise GarageApiMigrationError("idempotency_keys contains rows; refusing to drop them (doc 08).")
     with as_owner(op.get_bind()):
         _exec(_terminal_guard())
+        _exec(f"ALTER TABLE {S}.vehicles DROP CONSTRAINT vehicles_vin_decode_has_vin")
         _maybe_fail("downgrade_drop")
         _exec(f"DROP TABLE {S}.{TABLE}")
     _postconditions()

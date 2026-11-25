@@ -94,6 +94,24 @@ def test_unexpected_result_shapes_are_unavailable(document):
         vpic.parse(json.dumps(document).encode(), VIN)
 
 
+def test_a_result_missing_the_mapped_fields_is_refused():
+    """Codex r1 F2: a bare {"VIN": ...} is not a decode."""
+    with pytest.raises(vpic.DecoderUnavailable):
+        vpic.parse(json.dumps({"Results": [{"VIN": VIN}]}).encode(), VIN)
+    partial = body_for()
+    del partial["Results"][0]["Make"]
+    with pytest.raises(vpic.DecoderUnavailable):
+        vpic.parse(json.dumps(partial).encode(), VIN)
+
+
+def test_pathological_bodies_fail_closed():
+    """Claude r1 N-2: deep nesting and non-ASCII digits never escape as a 500."""
+    with pytest.raises(vpic.DecoderUnavailable):
+        vpic.parse(b"[" * 100_000 + b"]" * 100_000, VIN)
+    assert vpic.parse(json.dumps(body_for(ModelYear="\u00b2\u00b2")).encode(), VIN).year is None
+    assert vpic.parse(json.dumps(body_for(ModelYear="\u0662\u0660\u0661\u0669")).encode(), VIN).year is None
+
+
 def test_a_result_for_another_vin_is_refused():
     with pytest.raises(vpic.DecoderUnavailable):
         vpic.parse(json.dumps(body_for(vin="1HGCM82633A004352", Make="Honda")).encode(), VIN)
@@ -207,6 +225,44 @@ def test_per_user_and_global_rate_limits():
         decode(burst, user=f"u{i}")
     with pytest.raises(vpic.RateLimited):
         decode(burst, user="another")
+
+
+def test_the_slot_wait_counts_against_the_overall_deadline(monkeypatch):
+    """Codex r1 F4: waiting for a slot and the request share one deadline."""
+    monkeypatch.setattr(vpic, "SLOT_WAIT", 0.2)
+    monkeypatch.setattr(vpic, "DEADLINE", 0.3)
+
+    async def scenario():
+        gate = asyncio.Event()
+
+        async def handler(request):
+            if request.url.path.endswith("HOLD"):
+                await gate.wait()
+            else:
+                await asyncio.sleep(0.25)
+            return httpx.Response(200, json=body_for())
+        decoder = decoder_for(handler)
+        holders = [asyncio.create_task(decoder.decode("HOLD", None, f"h{i}")) for i in range(vpic.MAX_CONCURRENT - 1)]
+        blocker = asyncio.create_task(decoder.decode("HOLD", None, "blocker"))
+        await asyncio.sleep(0.02)
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        late = asyncio.create_task(decoder.decode(VIN, None, "late"))
+        await asyncio.sleep(0.15)
+        blocker.cancel()  # a slot frees 0.15 s into the late request's wait
+        try:
+            await late
+        except vpic.DecoderUnavailable:
+            pass
+        elapsed = loop.time() - started
+        gate.set()
+        for task in holders:
+            try:
+                await task
+            except Exception:  # noqa: BLE001 - the holders' outcome does not matter here
+                pass
+        return elapsed
+    assert asyncio.run(scenario()) < 0.3 + 0.05  # the whole decode stayed within DEADLINE
 
 
 def test_busy_slots_refuse_instead_of_queueing(monkeypatch):

@@ -287,6 +287,47 @@ def test_confirm_returns_the_derived_snapshot(scratch, login):
 
 # --- Idempotency-Key ---------------------------------------------------------------------------------
 
+def test_a_retry_differing_only_in_normalization_replays(scratch, login):
+    """Codex r1 F1: the fingerprint covers the normalized values written, not the raw body."""
+    async def steps(c, _):
+        h = {**auth("a"), "Idempotency-Key": "norm-1"}
+        first = await c.post("/v1/vehicles", headers=h, json=body(vin=VIN))
+        again = await c.post("/v1/vehicles", headers=h, json=body(vin=f"  {VIN.lower()} ", attributes={}))
+        return first, again
+
+    first, again = call(login, steps)
+    assert first.status_code == again.status_code == 201 and again.json() == first.json()
+    assert again.headers.get("idempotency-replayed") == "true"
+
+
+@pytest.mark.parametrize("vin", ["X" * 18, "1" * 40, "A" * 300, ""])
+def test_every_overlong_or_empty_vin_is_vin_invalid(scratch, login, vin):
+    """Codex r1 F3: no length limit before garage.vin, so every invalid VIN answers vin_invalid with its reason."""
+    async def steps(c, runtime):
+        runtime.decoder = FakeDecoder(PROPOSAL)
+        v = (await c.post("/v1/vehicles", headers=auth("a"), json=body())).json()
+        return [await c.post("/v1/vehicles", headers=auth("a"), json=body(vin=vin)),
+                await c.patch(f"/v1/vehicles/{v['id']}", headers=auth("a"), json={"version": 1, "vin": vin}),
+                await c.post("/v1/vehicles/decode", headers=auth("a"), json={"vin": vin})]
+
+    for response in call(login, steps):
+        assert (response.status_code, code_of(response)) == (422, "vin_invalid"), response.text
+        assert response.json()["error"]["details"]["reason"] == "length"
+
+
+def test_a_decoded_vehicle_keeps_its_vin(scratch, login):
+    """Claude r1 B-1: PATCH cannot clear the VIN of a vin_decode vehicle (provenance of later snapshots)."""
+    async def steps(c, _):
+        v = (await c.post("/v1/vehicles", headers=auth("a"), json=body(vin=VIN, source="vin_decode"))).json()
+        cleared = await c.patch(f"/v1/vehicles/{v['id']}", headers=auth("a"), json={"version": 1, "vin": None})
+        changed = await c.patch(f"/v1/vehicles/{v['id']}", headers=auth("a"), json={"version": 1, "vin": VIN2})
+        return cleared, changed
+
+    cleared, changed = call(login, steps)
+    assert (cleared.status_code, code_of(cleared)) == (422, "validation_failed")
+    assert changed.status_code == 200 and changed.json()["vin"] == VIN2
+
+
 def test_create_replays_and_refuses_a_reused_key(scratch, login):
     async def steps(c, _):
         h = {**auth("a"), "Idempotency-Key": '"8e2b-key:1"'}

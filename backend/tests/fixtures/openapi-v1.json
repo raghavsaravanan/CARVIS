@@ -218,8 +218,6 @@
             "title": "Model Year"
           },
           "vin": {
-            "maxLength": 32,
-            "minLength": 1,
             "title": "Vin",
             "type": "string"
           }
@@ -565,7 +563,6 @@
           "vin": {
             "anyOf": [
               {
-                "maxLength": 32,
                 "type": "string"
               },
               {
@@ -664,7 +661,6 @@
           "vin": {
             "anyOf": [
               {
-                "maxLength": 32,
                 "type": "string"
               },
               {

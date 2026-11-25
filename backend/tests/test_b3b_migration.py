@@ -132,6 +132,19 @@ def test_a_snapshot_from_before_archiving_is_stale_after_restore(scratch, people
     assert exc.value.diag.constraint_name == "vehicle_snapshots_current_version"
 
 
+def test_a_vin_decode_vehicle_always_has_a_vin(scratch, people):
+    """Claude r1 B-1, database layer: holds even if the API check were bypassed."""
+    with pytest.raises(psycopg.errors.CheckViolation) as exc:
+        app(scratch, people, "a", f"INSERT INTO carvis.vehicles (workspace_id, year, make, model, source) VALUES "
+                                  f"('{people['wa']}', 2019, 'Ford', 'F-150', 'vin_decode')", fetch=False)
+    assert exc.value.diag.constraint_name == "vehicles_vin_decode_has_vin"
+    v = str(app(scratch, people, "a", f"INSERT INTO carvis.vehicles (workspace_id, vin, year, make, model, source) "
+                                      f"VALUES ('{people['wa']}', '1M8GDM9AXKP042788', 2019, 'Ford', 'F-150', "
+                                      "'vin_decode') RETURNING id")[0][0])
+    with pytest.raises(psycopg.errors.CheckViolation):
+        app(scratch, people, "a", f"UPDATE carvis.vehicles SET vin = NULL WHERE id = '{v}'", fetch=False)
+
+
 # --- idempotency_keys isolation -------------------------------------------------------------------
 
 def test_idempotency_rows_are_bound_to_user_and_workspace(scratch, people):
