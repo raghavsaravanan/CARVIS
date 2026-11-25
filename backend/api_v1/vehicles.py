@@ -35,7 +35,8 @@ from typing import Literal
 from fastapi import Depends, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from typing_extensions import Annotated
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
@@ -70,10 +71,19 @@ _CONFLICT = {409: {"model": ErrorEnvelope, "description": "Conflict: VIN exists,
 
 # --- models -----------------------------------------------------------------------------------------
 
+def _no_nul(value):
+    """PostgreSQL text cannot hold NUL: refuse it as invalid input (422), never let the database answer (503)."""
+    if isinstance(value, str) and "\x00" in value:
+        raise ValueError("text must not contain NUL")
+    return value
+
+
+Text = Annotated[str, AfterValidator(_no_nul)]
+
 class AttributeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     state: Literal["known", "unknown", "not_applicable"]
-    value: str | None = Field(None, min_length=1, max_length=100)
+    value: Text | None = Field(None, min_length=1, max_length=100)
 
     @model_validator(mode="after")
     def value_iff_known(self):
@@ -93,6 +103,16 @@ class AttributesIn(BaseModel):
     production_date: AttributeIn | None = None
     production_plant: AttributeIn | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def supplied_names_carry_a_state(cls, data):
+        """Omitting a name means unknown; supplying it means giving its state, so an explicit null is refused."""
+        if isinstance(data, dict):
+            for name, item in data.items():
+                if item is None:
+                    raise ValueError(f"attribute {name} must be an object with a state")
+        return data
+
     @model_validator(mode="after")
     def production_date_format(self):
         date = self.production_date
@@ -107,8 +127,8 @@ class VehicleCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     vin: str | None = None
     year: int = Field(ge=1900, le=2100)
-    make: str = Field(min_length=1, max_length=64)
-    model: str = Field(min_length=1, max_length=64)
+    make: Text = Field(min_length=1, max_length=64)
+    model: Text = Field(min_length=1, max_length=64)
     attributes: AttributesIn | None = None
     source: Literal["manual", "vin_decode"] = "manual"
 
@@ -118,8 +138,8 @@ class VehiclePatch(BaseModel):
     version: int = Field(ge=1)
     vin: str | None = None
     year: int | None = Field(None, ge=1900, le=2100)
-    make: str | None = Field(None, min_length=1, max_length=64)
-    model: str | None = Field(None, min_length=1, max_length=64)
+    make: Text | None = Field(None, min_length=1, max_length=64)
+    model: Text | None = Field(None, min_length=1, max_length=64)
     attributes: AttributesIn | None = None
 
 

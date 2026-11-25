@@ -315,6 +315,33 @@ def test_every_overlong_or_empty_vin_is_vin_invalid(scratch, login, vin):
         assert response.json()["error"]["details"]["reason"] == "length"
 
 
+@pytest.mark.parametrize("change", [
+    {"attributes": {"trim": None}},
+    {"attributes": {"trim": {"state": "unknown"}, "engine": None}},
+    {"make": "Fo\u0000rd"},
+    {"model": "F-\u0000150"},
+    {"attributes": {"engine": {"state": "known", "value": "3.0\u0000 L"}}},
+])
+def test_null_attributes_and_nul_text_are_refused_on_create_and_patch(scratch, login, change):
+    """Codex r3 F1 (a supplied attribute needs a state) and F2 (NUL is invalid input, never a 503)."""
+    async def steps(c, _):
+        v = (await c.post("/v1/vehicles", headers=auth("a"), json=body())).json()
+        return (await c.post("/v1/vehicles", headers=auth("a"), json={**body(), **change}),
+                await c.patch(f"/v1/vehicles/{v['id']}", headers=auth("a"), json={"version": 1, **change}))
+
+    created, patched = call(login, steps)
+    for response in (created, patched):
+        assert (response.status_code, code_of(response)) == (422, "validation_failed"), response.text
+    assert _sql(scratch.db_admin, "SELECT count(*), max(version) FROM carvis.vehicles", fetch=True) == [(1, 1)]
+
+
+def test_a_nul_in_a_vin_is_vin_invalid(scratch, login):
+    async def steps(c, _):
+        return await c.post("/v1/vehicles", headers=auth("a"), json=body(vin="1M8GDM9AXKP04278\u0000"))
+    response = call(login, steps)
+    assert (response.status_code, code_of(response)) == (422, "vin_invalid")
+
+
 def test_a_decoded_vehicle_keeps_its_vin(scratch, login):
     """Claude r1 B-1: PATCH cannot clear the VIN of a vin_decode vehicle (provenance of later snapshots)."""
     async def steps(c, _):
