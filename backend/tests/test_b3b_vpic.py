@@ -315,3 +315,43 @@ def test_http_loggers_are_quieted():
     for name in ("httpx", "httpcore"):
         logger = logging.getLogger(name)
         assert logger.level >= logging.WARNING and logger.propagate is False
+
+
+# --- configuration: the VIN only ever goes to NHTSA (round 3) ---------------------------------------
+
+@pytest.mark.parametrize("environment", ["production", "staging"])
+@pytest.mark.parametrize("url", ["https://unapproved.example/api", "https://vpic.nhtsa.dot.gov/api#tag",
+                                 "https://vpic.nhtsa.dot.gov/api?x=1", "https://vpic.nhtsa.dot.gov:8443/api",
+                                 "https://user:pw@vpic.nhtsa.dot.gov/api", "http://vpic.nhtsa.dot.gov/api",
+                                 "https://vpic.nhtsa.dot.gov/other", "https://vpic.nhtsa.dot.gov.evil.example/api"])
+def test_outside_local_only_the_nhtsa_url_is_accepted(environment, url):
+    from settings import DecoderConfigurationError, load_decoder_settings
+
+    with pytest.raises(DecoderConfigurationError):
+        load_decoder_settings(environment, {"CARVIS_VIN_DECODER": "vpic", "CARVIS_VPIC_BASE_URL": url})
+
+
+@pytest.mark.parametrize("url", ["https://vpic.nhtsa.dot.gov/api", "https://vpic.nhtsa.dot.gov/api/", None])
+def test_the_nhtsa_url_is_accepted_outside_local(url):
+    from settings import load_decoder_settings
+
+    environ = {"CARVIS_VIN_DECODER": "vpic", **({"CARVIS_VPIC_BASE_URL": url} if url else {})}
+    assert load_decoder_settings("production", environ).base_url.rstrip("/") == vpic.DEFAULT_BASE_URL
+
+
+@pytest.mark.parametrize("url,accepted", [("http://127.0.0.1/vpic", True), ("https://fake.test/api", True),
+                                          ("http://fake.test/api#x", False), ("http://fake.test/api?q=1", False),
+                                          ("http://u:p@fake.test/api", False), ("http://fake.test:9000/api", False),
+                                          ("ftp://fake.test/api", False)])
+def test_local_test_servers_are_bounded_too(url, accepted):
+    from settings import load_decoder_settings
+
+    settings = load_decoder_settings("local", {"CARVIS_VIN_DECODER": "vpic", "CARVIS_VPIC_BASE_URL": url})
+    assert (settings.kind == "vpic") is accepted  # local refuses by falling back to "none", never by booting wrong
+
+
+def test_an_unknown_decoder_kind_refuses_boot_outside_local():
+    from settings import DecoderConfigurationError, load_decoder_settings
+
+    with pytest.raises(DecoderConfigurationError):
+        load_decoder_settings("production", {"CARVIS_VIN_DECODER": "other"})

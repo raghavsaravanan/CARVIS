@@ -107,8 +107,9 @@ phone-supplied reasons, caller-chosen IDs or exception messages. Uvicorn's own a
 
 - `CARVIS_VIN_DECODER`: `vpic` (default; NHTSA vPIC, owner-approved 2026-11-25) or `none` (decode answers 503
   `decoder_unavailable`, not retryable).
-- `CARVIS_VPIC_BASE_URL`: default `https://vpic.nhtsa.dot.gov/api`. Outside `local` it must be `https://` without
-  credentials or query, and anything else refuses boot (an unknown `CARVIS_VIN_DECODER` value does too).
+- `CARVIS_VPIC_BASE_URL`: default `https://vpic.nhtsa.dot.gov/api`. Outside `local` it must be exactly that URL, so
+  VINs can only go to NHTSA; any other value refuses boot, as does an unknown `CARVIS_VIN_DECODER` value. In
+  `local` it may point at a test server (`http(s)://`), but never with credentials, a port, a query or a fragment.
 - The test suite pins `CARVIS_VIN_DECODER=none`, and an autouse guard fails any test that builds a decoder able to
   reach NHTSA.
 - No credential is needed (vPIC is a free public API). The VIN is sent only to NHTSA and is never logged; responses

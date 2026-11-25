@@ -173,9 +173,16 @@ def load_decoder_settings(environment: str, environ: Mapping[str, str] | None = 
         problem = f"{VIN_DECODER_ENV} must be vpic or none"
     elif kind == "vpic":
         parts = urlsplit(base)
-        allowed = ("https",) if environment != LOCAL else ("https", "http")
-        if parts.scheme not in allowed or not parts.hostname or parts.username or parts.password or parts.query:
-            problem = f"{VPIC_BASE_URL_ENV} must be an https:// URL without credentials or query"
+        # The decode path carries the full VIN, so the destination is pinned: outside local it is exactly NHTSA's
+        # vPIC API (owner approval, 2026-11-25); local may point at a test server. Never a fragment, query,
+        # credentials or explicit port, which would misroute the VIN or the decode path.
+        malformed = (not parts.hostname or parts.username or parts.password or parts.query or parts.fragment
+                     or "#" in base or "?" in base or parts.port is not None)
+        if environment != LOCAL:
+            if base.rstrip("/") != DEFAULT_BASE_URL:
+                problem = f"{VPIC_BASE_URL_ENV} must be {DEFAULT_BASE_URL} outside local"
+        elif parts.scheme not in ("https", "http") or malformed:
+            problem = f"{VPIC_BASE_URL_ENV} must be an http(s):// URL without credentials, port, query or fragment"
     if problem is not None:
         if environment != LOCAL:
             raise DecoderConfigurationError(problem + ".")
