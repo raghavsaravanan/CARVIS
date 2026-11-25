@@ -103,6 +103,17 @@ phone-supplied reasons, caller-chosen IDs or exception messages. Uvicorn's own a
   `docker run -d --rm -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=scratch postgres:16` and
   `CARVIS_TEST_POSTGRES_URL=postgresql://postgres:scratch@127.0.0.1:55432/postgres`.
 
+## VIN decoding (M2 B3b)
+
+- `CARVIS_VIN_DECODER`: `vpic` (default; NHTSA vPIC, owner-approved 2026-11-25) or `none` (decode answers 503
+  `decoder_unavailable`, not retryable).
+- `CARVIS_VPIC_BASE_URL`: default `https://vpic.nhtsa.dot.gov/api`. Outside `local` it must be `https://` without
+  credentials or query, and anything else refuses boot (an unknown `CARVIS_VIN_DECODER` value does too).
+- The test suite pins `CARVIS_VIN_DECODER=none`, and an autouse guard fails any test that builds a decoder able to
+  reach NHTSA.
+- No credential is needed (vPIC is a free public API). The VIN is sent only to NHTSA and is never logged; responses
+  are not stored.
+
 ## Runtime roles, runtime login and JWT verification (M2 B2a)
 
 - Migration `0003_runtime_roles` adds `carvis_bootstrap` and `carvis_provisioner` (`NOLOGIN`), revokes

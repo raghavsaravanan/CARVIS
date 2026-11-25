@@ -502,8 +502,13 @@ def test_validation_failure_uses_the_envelope_and_never_echoes_input(client, iss
     for params in ({"limit": "0"}, {"limit": "101"}, {"limit": "abc"}, {"cursor": "SECRETVALUE"},
                    {"cursor": "A" * 21 + "B"}, {"cursor": "x" * 65}):
         response = client.get("/v1/workspaces", params=params, headers=bearer())
-        assert_envelope(response, 422, "validation_failed", False)
-        assert "SECRETVALUE" not in response.text and "abc" not in response.text
+        error = assert_envelope(response, 422, "validation_failed", False)
+        # The request_id is random hex and may contain "abc" by chance (flaky before M2 B3b), so the input-echo
+        # check covers every envelope field and header except the request ID itself.
+        echoed = {k: v for k, v in error.items() if k != "request_id"}
+        headers = {k: v for k, v in response.headers.items() if k.lower() != "x-request-id"}
+        for needle in ("SECRETVALUE", "abc"):
+            assert needle not in json.dumps(echoed) and needle not in json.dumps(headers)
 
 
 def test_unexpected_error_is_a_generic_500_with_the_request_id(client, issuer, recorder, monkeypatch, caplog):
