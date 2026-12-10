@@ -145,8 +145,8 @@ the [backend configuration reference](docs/backend/configuration.md).
 
 ### iOS
 
-Open [`ios/Carvis/Carvis.xcodeproj`](ios/Carvis/Carvis.xcodeproj) in Xcode, configure signing and
-`CarvisBaseURL`, then run on an iPhone or simulator. Meta Wearables support is optional and requires
+Open [`ios/Carvis/Carvis.xcodeproj`](ios/Carvis/Carvis.xcodeproj) in Xcode, configure signing, and
+run on an iPhone or simulator. Debug builds reach the backend on the Mac that built them. Meta Wearables support is optional and requires
 the official Device Access Toolkit configuration described in the [iOS guide](docs/ios/README.md).
 
 ## Verification
