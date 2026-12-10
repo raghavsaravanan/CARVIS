@@ -662,3 +662,22 @@ def test_archive_then_restore_never_revives_a_conversation(scratch, login, peopl
     assert old_snapshot_outcome == "snapshot_stale"
     assert fresh.ended_at is None
     assert count(scratch, "turns") == 0 and count(scratch, "webhook_events") == 0
+
+
+def test_an_open_conversation_in_a_workspace_the_user_left_blocks_creates(scratch, login, people):
+    """Section 4 residual (E-12): a conversation the user can no longer see cannot be ended by the next create, so the
+    create fails closed with conversation_conflict (the partial unique key), and nothing changes."""
+    c = chain(scratch, people, "a", workspace=people["ws"])
+    _sql(scratch.db_admin, f"DELETE FROM carvis.memberships WHERE workspace_id = '{people['ws']}' "
+                           f"AND user_id = '{people['a']}'")
+    snapshot = add_snapshot(scratch, people, "a", add_vehicle(scratch, people, "a"))
+    a = principal(people, "a")
+
+    async def steps(store):
+        try:
+            await store.create(a, None, U(snapshot))
+        except cs.ConversationRefused as refused:
+            return refused.code
+    assert run_store(login, steps) == "conversation_conflict"
+    assert conversation_row(scratch, c["conversation"])["ended_at"] is None
+    assert count(scratch, "conversations") == 1
