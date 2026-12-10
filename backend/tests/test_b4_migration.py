@@ -363,6 +363,30 @@ def test_exact_privileges_forced_rls_and_no_public_acl(scratch, migrator):
             _sql(scratch.admin, f"DROP ROLE IF EXISTS {role}")
 
 
+def test_policies_are_exactly_workspace_scoped(scratch, head):
+    """T-RLS-1 (I-02): each table's policies are exactly the tenant predicate for the listed roles and commands,
+    including the INSERT and UPDATE WITH CHECK layers that the admit triggers and grants otherwise mask."""
+    tenant = "(workspace_id = ANY ((NULLIF(current_setting('app.workspace_ids'::text, true), ''::text))::uuid[]))"
+    expected = []
+    for table in TABLES:
+        expected += [(table, f"{table}_tenant_insert", "{carvis_app}", "INSERT", None, tenant),
+                     (table, f"{table}_tenant_read", "{carvis_app,carvis_worker}", "SELECT", tenant, None)]
+        if table in ("conversations", "calls"):
+            expected.append((table, f"{table}_tenant_update", "{carvis_app}", "UPDATE", tenant, tenant))
+    assert admin(scratch, "SELECT tablename, policyname, roles::text, cmd, qual, with_check FROM pg_policies "
+                          f"WHERE schemaname = 'carvis' AND tablename IN {TABLES} ORDER BY 1, 2") == sorted(expected)
+
+
+def test_unfiltered_updates_touch_only_the_callers_rows(scratch, people):
+    """T-RLS-3 (I-02; S-3): an UPDATE without WHERE reads no column, so only the UPDATE policy bounds its targets;
+    b's unfiltered updates reach none of a's rows (the guards would refuse them)."""
+    a, b = chain(scratch, people, "a"), chain(scratch, people, "b")
+    app(scratch, people, "b", "UPDATE carvis.conversations SET last_activity_at = now()", fetch=False)
+    app(scratch, people, "b", "UPDATE carvis.calls SET status = 'ended', ended_at = now(), end_reason = 'app'",
+        fetch=False)
+    assert call_row(scratch, a["call"])["status"] == "created" and call_row(scratch, b["call"])["status"] == "ended"
+
+
 def _recreate(trigger_ddl: str, table: str, name: str) -> list[str]:
     return ["SET ROLE carvis_owner", f"DROP TRIGGER {name} ON carvis.{table}", trigger_ddl, "RESET ROLE"]
 

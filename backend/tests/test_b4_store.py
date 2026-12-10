@@ -23,7 +23,7 @@ from tests.test_b2a_migrations import migrator  # noqa: F401
 from tests.test_b2c_v1_postgres import auth, run
 from tests.test_b4_concurrency import RESPONSE, principal, run_store
 from tests.test_b4_migration import (add_snapshot, add_turn, add_vehicle, call_row, chain, conversation_row,  # noqa: F401
-                                     count, head, in_thread, joined, login, patch, people, set_state,
+                                     count, head, in_thread, joined, login, owner_archive, patch, people, set_state,
                                      wait_until_blocked)
 
 VIN = "1M8GDM9AXKP042788"
@@ -327,9 +327,10 @@ def test_a_sequential_duplicate_replays_the_stored_response(scratch, login, peop
     assert count(scratch, "turns") == 1 and count(scratch, "webhook_events") == 1
 
 
-@pytest.mark.parametrize("change", ["switch", "archive", "edit", "new_call"])
+@pytest.mark.parametrize("change", ["switch", "archive", "owner_archive", "edit", "new_call"])
 def test_replay_answers_only_while_the_call_is_current(scratch, login, people, change):
-    """T-WH-2 (I-28): after a switch, an archive, an edit or a superseding call, replay returns None."""
+    """T-WH-2 (I-28): after a switch, an archive (also one outside the runtime that ends nothing), an edit or a
+    superseding call, replay returns None."""
     c = chain(scratch, people, "a")
     a = principal(people, "a")
     other = add_snapshot(scratch, people, "a", add_vehicle(scratch, people, "a"))
@@ -342,6 +343,8 @@ def test_replay_answers_only_while_the_call_is_current(scratch, login, people, c
             await store.create(a, None, U(other))
         elif change == "archive":
             _sql(scratch.db_admin, f"UPDATE carvis.vehicles SET archived_at = now() WHERE id = '{c['vehicle']}'")
+        elif change == "owner_archive":
+            owner_archive(scratch, c["vehicle"])
         elif change == "edit":
             patch(scratch, people, "a", c["vehicle"])
         else:
