@@ -24,12 +24,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = "backend/tests"
-# Balanced from measured local durations (2026-11-25): db-1 ~170 s, db-2 ~233 s, db-3 ~245 s. A new
+# Balanced from measured local durations (2026-11-25): db-1 ~170 s, db-2 ~233 s, db-3 ~245 s; M2 B4 (2026-12-10)
+# adds test_b4_migration ~210 s to db-1 and test_b4_concurrency ~100 s plus test_b4_store ~70 s to db-2. A new
 # real-PostgreSQL test file must be added to a shard; left out, it runs in unit, which has no PostgreSQL and requires
 # it, so it fails instead of skipping. Add a fourth shard when any shard exceeds about 8 minutes in CI.
 DB_SHARDS = {
-    "db-1": ["test_b1_migrations.py", "test_b2a_migrations.py", "test_b2a_runtime_login.py", "test_b2a_connection.py"],
-    "db-2": ["test_b2b1_identity.py", "test_b2c_v1_postgres.py", "test_b2b2_context.py"],
+    "db-1": ["test_b1_migrations.py", "test_b2a_migrations.py", "test_b2a_runtime_login.py", "test_b2a_connection.py",
+             "test_b4_migration.py"],
+    "db-2": ["test_b2b1_identity.py", "test_b2c_v1_postgres.py", "test_b2b2_context.py", "test_b4_concurrency.py",
+             "test_b4_store.py"],
     "db-3": ["test_b3a_garage.py", "test_b3b_vehicles.py", "test_b3b_migration.py"],
 }
 SHARDS = ("unit", *DB_SHARDS)
