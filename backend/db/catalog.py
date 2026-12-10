@@ -32,7 +32,14 @@ Rules (both CARVIS schemas, ``carvis`` and ``carvis_migrations``):
   execute it once the garage tables exist, M2 B3a);
 - the garage invariant triggers (M2 B3a) exist and are enabled whenever their tables do: the snapshot confirm
   trigger (``BEFORE INSERT`` row) and the snapshot immutability triggers (``BEFORE UPDATE`` and ``BEFORE DELETE``
-  row, ``BEFORE TRUNCATE`` statement).
+  row, ``BEFORE TRUNCATE`` statement);
+- while ``carvis.conversations`` exists (M2 B4, revision 0007 on), the conversation triggers match
+  :data:`CONVERSATION_TRIGGERS` exactly (function, full ``tgtype``, ``UPDATE OF`` columns, presence of ``WHEN``,
+  enabled), and the non-internal triggers on the conversation tables and on ``vehicles`` are exactly those plus
+  ``vehicles_guard``. The guards admit a non-owner end only from a trigger's own statement
+  (``pg_trigger_depth() > 1``), which is sound only while no other trigger can issue DML on these tables. Earlier
+  revisions (0005, 0006) have ``vehicles`` without these triggers, so the rule is conditional, like
+  :data:`GARAGE_ROUTINE_ACLS`.
 """
 
 from __future__ import annotations
@@ -45,7 +52,8 @@ from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, ISSUER_ROLES, METADATA_SCHEMA, O
 
 IDENTITY_TABLES = ("users", "workspaces", "memberships")
 # Tenant tables with exact privileges (M2 B3a). Every table with workspace_id needs forced RLS regardless.
-TENANT_TABLES = ("vehicles", "vehicle_snapshots", "idempotency_keys")
+TENANT_TABLES = ("vehicles", "vehicle_snapshots", "idempotency_keys", "conversations", "calls", "turns",
+                 "webhook_events")
 CHECKED_ROLES = (APP_ROLE, WORKER_ROLE, BOOTSTRAP_ROLE, PROVISIONER_ROLE)
 NON_OWNING_ROLES = (APP_ROLE, WORKER_ROLE, BOOTSTRAP_ROLE, PROVISIONER_ROLE)
 DEFINER_OWNERS = (PROVISIONER_ROLE,)
@@ -70,6 +78,21 @@ REQUIRED_TRIGGERS = (
     ("vehicle_snapshots", "vehicle_snapshots_immutable", "delete", 1 | 2 | 8),
     ("vehicle_snapshots", "vehicle_snapshots_immutable", "truncate", 2 | 32),
 )
+# M2 B4: (table, trigger, function, exact tgtype, UPDATE OF columns, has WHEN), required while carvis.conversations
+# exists (revision 0007 on), compared exactly rather than by bits. tgtype: ROW 1, BEFORE 2, INSERT 4, UPDATE 16.
+CONVERSATION_TRIGGERS = (
+    ("conversations", "conversations_admit", "conversations_admit", 1 | 2 | 4, (), False),
+    ("conversations", "conversations_guard", "conversations_guard", 1 | 2 | 16, (), False),
+    ("conversations", "conversations_end_calls", "conversations_end_calls", 1 | 16, ("ended_at",), True),
+    ("calls", "calls_admit", "calls_admit", 1 | 2 | 4, (), False),
+    ("calls", "calls_guard", "calls_guard", 1 | 2 | 16, (), False),
+    ("turns", "turns_admit", "turns_admit", 1 | 2 | 4, (), False),
+    ("webhook_events", "webhook_events_admit", "webhook_events_admit", 1 | 2 | 4, (), False),
+    ("vehicles", "vehicles_end_conversations", "vehicles_end_conversations", 1 | 16, ("archived_at",), True),
+)
+# While the conversation tables exist, these tables carry exactly the CONVERSATION_TRIGGERS entries plus these.
+CONVERSATION_TRIGGER_TABLES = ("conversations", "calls", "turns", "webhook_events", "vehicles")
+OTHER_ALLOWED_TRIGGERS = {("vehicles", "vehicles_guard")}
 _VEHICLE_ATTRIBUTES = ("trim", "engine", "transmission", "drivetrain", "wheel_size", "market", "production_date",
                        "production_plant")
 # (role, table) -> set of (privilege, column or "" for table level). Roles not listed for a table
@@ -100,6 +123,20 @@ EXACT_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     (APP_ROLE, "idempotency_keys"): {("SELECT", "")}
     | {("INSERT", c) for c in ("workspace_id", "user_id", "operation", "key", "fingerprint")}
     | {("UPDATE", c) for c in ("status_code", "response")},
+    # M2 B4. carvis_app supplies only the parent link and content; the admit triggers derive identity and authority.
+    (APP_ROLE, "conversations"): {("SELECT", ""), ("INSERT", "vehicle_snapshot_id")}
+    | {("UPDATE", c) for c in ("ended_at", "end_reason", "last_activity_at", "work_component", "work_operation",
+                               "work_spec_type", "pending_question", "grounded_turn_id", "visual_hypothesis")},
+    (WORKER_ROLE, "conversations"): {("SELECT", "")},
+    (APP_ROLE, "calls"): {("SELECT", ""), ("INSERT", "conversation_id")}
+    | {("UPDATE", c) for c in ("status", "ended_at", "end_reason")},
+    (WORKER_ROLE, "calls"): {("SELECT", "")},
+    (APP_ROLE, "turns"): {("SELECT", "")}
+    | {("INSERT", c) for c in ("call_id", "tool_call_id", "question_text", "answer_text", "outcome", "refusal_reason",
+                               "latency_ms")},
+    (WORKER_ROLE, "turns"): {("SELECT", "")},
+    (APP_ROLE, "webhook_events"): {("SELECT", "")} | {("INSERT", c) for c in ("call_id", "event_key", "response")},
+    (WORKER_ROLE, "webhook_events"): {("SELECT", "")},
 }
 ELEVATED = ("rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication", "rolbypassrls", "rolcanlogin")
 NOT_ARRAY = ("NOT (t.typelem <> 0 AND t.typsubscript = "
@@ -321,6 +358,10 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
                      schema=SCHEMA, t=table, f=function, bits=tgtype):
             found.append(f"required_trigger:{table}:{event}")
 
+    # Conversation triggers (M2 B4): exact, and the only non-internal triggers on their tables, while the
+    # conversation tables exist (revision 0007 on).
+    found.extend(_conversation_trigger_violations(connection))
+
     # Exact privileges on the identity and tenant tables.
     present = {row[0] for row in _rows(connection, """
             SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -347,3 +388,39 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
             if held.get(role, set()) != EXACT_TABLE_PRIVILEGES.get((role, table), set()):
                 found.append(f"table_privileges:{role}:{table}")
     return sorted(set(found))
+
+
+def _conversation_trigger_violations(connection: Connection) -> list[str]:
+    if not _rows(connection, """
+            SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema AND c.relname = 'conversations' AND c.relkind = 'r'""", schema=SCHEMA):
+        return []
+    found: list[str] = []
+    present = {}
+    for table, name, schema, function, tgtype, enabled, has_when, columns in _rows(connection, """
+            SELECT c.relname, g.tgname, pn.nspname, p.proname, g.tgtype::pg_catalog.int4, g.tgenabled,
+                   g.tgqual IS NOT NULL,
+                   ARRAY(SELECT a.attname::pg_catalog.text
+                         FROM pg_catalog.unnest(g.tgattr::pg_catalog.int2[]) WITH ORDINALITY AS k(num, ord)
+                         JOIN pg_catalog.pg_attribute a ON a.attrelid = g.tgrelid AND a.attnum = k.num
+                         ORDER BY k.ord)
+            FROM pg_catalog.pg_trigger g JOIN pg_catalog.pg_class c ON c.oid = g.tgrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace JOIN pg_catalog.pg_proc p ON p.oid = g.tgfoid
+            JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace
+            WHERE n.nspname = :schema AND c.relname = ANY(:tables) AND NOT g.tgisinternal""",
+            schema=SCHEMA, tables=list(CONVERSATION_TRIGGER_TABLES)):
+        present[(table, name)] = (schema, function, tgtype, enabled, has_when, tuple(columns or ()))
+    expected = {(table, name): (SCHEMA, function, tgtype, has_when, columns)
+                for table, name, function, tgtype, columns, has_when in CONVERSATION_TRIGGERS}
+    for key, (schema, function, tgtype, has_when, columns) in expected.items():
+        actual = present.get(key)
+        if actual is None:
+            found.append(f"conversation_trigger_missing:{key[0]}:{key[1]}")
+            continue
+        a_schema, a_function, a_tgtype, a_enabled, a_when, a_columns = actual
+        if (a_schema, a_function, a_tgtype, a_when, a_columns) != (schema, function, tgtype, has_when, columns) \
+                or a_enabled not in ("O", "A"):
+            found.append(f"conversation_trigger:{key[0]}:{key[1]}")
+    for key in sorted(set(present) - set(expected) - OTHER_ALLOWED_TRIGGERS):
+        found.append(f"unexpected_trigger:{key[0]}:{key[1]}")
+    return found
