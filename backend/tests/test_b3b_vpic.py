@@ -123,7 +123,33 @@ def test_unstorable_provider_text_is_unavailable(bad):
 def test_warning_codes_are_short_ascii_digits_or_other():
     """Round 6 (C-4): a provider code that is not 1-4 ASCII digits is reported as "other"."""
     result = vpic.parse(json.dumps(body_for(ErrorCode="\u00b2,12345,\u0661,8")).encode(), VIN)
-    assert [w["code"] for w in result.warnings] == ["other", "other", "other", "8"]
+    assert [w["code"] for w in result.warnings] == ["other", "8"]  # de-duplicated (round 9)
+
+
+@pytest.mark.parametrize("error_code,expected", [
+    ("0", []),
+    (" 0 ", []),
+    ("", ["other"]),
+    ("   ", ["other"]),
+    ("0,0", ["other"]),
+    (",", ["other"]),
+    ("0,5", ["5"]),
+    ("5,5,14,5", ["5", "14"]),
+    ("x,y", ["other"]),
+])
+def test_only_a_sole_zero_error_code_is_clean(error_code, expected):
+    """Round 9 (Codex F1, Claude N-H): anything but a sole "0" warns; codes are de-duplicated."""
+    result = vpic.parse(json.dumps(body_for(ErrorCode=error_code)).encode(), VIN)
+    assert [w["code"] for w in result.warnings] == expected
+
+
+def test_a_flood_of_error_codes_is_unavailable_not_amplified():
+    """Round 9 (Claude N-H): a malformed response with many codes is refused, never a multi-megabyte answer."""
+    many = ",".join(str(n) for n in range(1, 10))
+    with pytest.raises(vpic.DecoderUnavailable):
+        vpic.parse(json.dumps(body_for(ErrorCode=many)).encode(), VIN)
+    flood = ",".join(["5"] * 50_000)  # one distinct code repeated: de-duplicated to one warning
+    assert [w["code"] for w in vpic.parse(json.dumps(body_for(ErrorCode=flood)).encode(), VIN).warnings] == ["5"]
 
 
 def test_a_result_for_another_vin_is_refused():

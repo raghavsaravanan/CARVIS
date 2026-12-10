@@ -58,6 +58,7 @@ REQUIRED_FIELDS = ("VIN", "ErrorCode", "Make", "Model", "ModelYear", "Trim", "Dr
                    "EngineCylinders", "EngineModel", "TransmissionStyle", "TransmissionSpeeds", "PlantCity",
                    "PlantCountry")
 GENERIC_WARNING = "Some values could not be decoded."
+MAX_WARNINGS = 8  # distinct codes passed on; vPIC reports a handful, so more means a malformed response
 
 
 class DecoderUnavailable(Exception):
@@ -113,6 +114,27 @@ def _known(value: str | None) -> dict[str, str]:
     return {"state": "known", "value": value} if value else _unknown()
 
 
+def _warnings(error_code: str) -> list[dict[str, str]]:
+    """Only a sole "0" is clean (design section 5). Any other value warns: blank, repeated zeros and unknown codes
+    included. A code is passed on only as 1-4 ASCII digits, otherwise "other" (str.isdigit admits other scripts);
+    codes are de-duplicated in order and capped, never multiplied by a malformed response."""
+    if error_code.strip() == "0":
+        return []
+    codes: list[str] = []
+    for raw in error_code.split(","):
+        code = raw.strip()
+        if code == "0":
+            continue
+        code = code if re.fullmatch(r"[0-9]{1,4}", code) else "other"
+        if code not in codes:
+            codes.append(code)
+    if not codes:
+        codes = ["other"]  # blank, whitespace or only zeros: not the provider's clean signal
+    if len(codes) > MAX_WARNINGS:
+        raise DecoderUnavailable("unexpected_warnings")
+    return [{"code": c, "message": WARNINGS.get(c, GENERIC_WARNING)} for c in codes]
+
+
 def parse(body: bytes, requested_vin: str) -> Proposal:
     """Validate the vPIC body and map it to a proposal. Raises DecoderUnavailable on anything unexpected."""
     try:
@@ -149,10 +171,7 @@ def parse(body: bytes, requested_vin: str) -> Proposal:
     year_text = _value(result, "ModelYear")
     year = int(year_text) if year_text and re.fullmatch(r"[0-9]{4}", year_text) and 1900 <= int(year_text) <= 2100 \
         else None
-    codes = [c.strip() for c in result.get("ErrorCode", "").split(",") if c.strip()]
-    # A code is passed on only as 1-4 ASCII digits; anything else is "other" (str.isdigit admits other scripts).
-    warnings = [{"code": c if re.fullmatch(r"[0-9]{1,4}", c) else "other", "message": WARNINGS.get(c, GENERIC_WARNING)}
-                for c in codes if c != "0"]
+    warnings = _warnings(result.get("ErrorCode", ""))
     return Proposal(requested_vin, year, _value(result, "Make"), _value(result, "Model"), attributes, warnings)
 
 
