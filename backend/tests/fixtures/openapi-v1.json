@@ -406,6 +406,7 @@
           "value": {
             "maxLength": 100,
             "minLength": 1,
+            "pattern": "^[^\\u0000]*$",
             "title": "Value",
             "type": "string"
           }
@@ -646,12 +647,14 @@
           "make": {
             "maxLength": 64,
             "minLength": 1,
+            "pattern": "^[^\\u0000]*$",
             "title": "Make",
             "type": "string"
           },
           "model": {
             "maxLength": 64,
             "minLength": 1,
+            "pattern": "^[^\\u0000]*$",
             "title": "Model",
             "type": "string"
           },
@@ -737,12 +740,14 @@
           "make": {
             "maxLength": 64,
             "minLength": 1,
+            "pattern": "^[^\\u0000]*$",
             "title": "Make",
             "type": "string"
           },
           "model": {
             "maxLength": 64,
             "minLength": 1,
+            "pattern": "^[^\\u0000]*$",
             "title": "Model",
             "type": "string"
           },

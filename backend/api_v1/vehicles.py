@@ -88,12 +88,11 @@ def storable_text(value):
     return value
 
 
-Text = Annotated[str, AfterValidator(storable_text)]
+# The schema states the NUL rule as a pattern (a lone surrogate is not a Unicode string in the schema's sense);
+# storable_text stays the enforcing check.
+Text = Annotated[str, AfterValidator(storable_text), Field(json_schema_extra={"pattern": "^[^\\u0000]*$"})]
 Version = Annotated[int, Field(ge=1, le=PG_INT_MAX)]
 
-# Request models are strict: JSON types are not coerced ("4", 5.0 or true are not integers), so the validator accepts
-# exactly what the published schema describes.
-#
 # Request models are strict: JSON types are not coerced ("4", 5.0 or true are not integers), so the validator accepts
 # exactly what the published schema describes.
 #
@@ -337,6 +336,18 @@ def idempotency_header(idempotency_key: Annotated[Optional[str], Header(
     return None
 
 
+def _canonical_list_query(request: Request) -> None:
+    """Query parameters are accepted only in their published form: each at most once, ``limit`` as plain decimal
+    digits (no sign, space, decimal point or underscore), ``include_archived`` as ``true`` or ``false``."""
+    query = request.query_params
+    if any(len(query.getlist(name)) > 1 for name in ("limit", "cursor", "include_archived")):
+        raise ApiError(VALIDATION_FAILED, "invalid_parameter")
+    if "limit" in query and not re.fullmatch(r"[0-9]{1,4}", query["limit"]):
+        raise ApiError(VALIDATION_FAILED, "invalid_parameter")
+    if "include_archived" in query and query["include_archived"] not in ("true", "false"):
+        raise ApiError(VALIDATION_FAILED, "invalid_parameter")
+
+
 def _idempotency_key(request: Request) -> str | None:
     values = request.headers.getlist("idempotency-key")
     if not values:
@@ -447,6 +458,7 @@ async def list_vehicles(request: Request, caller: Caller = Depends(current_calle
                         limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
                         cursor: str | None = Query(None, max_length=64),
                         include_archived: bool = Query(False)) -> VehiclePage:
+    _canonical_list_query(request)
     after = decode_cursor(cursor) if cursor is not None else None
     async with tenant(request, caller) as session:
         workspace = await _workspace(request, session, caller)

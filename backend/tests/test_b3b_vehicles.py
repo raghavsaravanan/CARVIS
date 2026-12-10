@@ -483,6 +483,26 @@ def test_json_types_are_not_coerced(scratch, login, route, payload):
     assert _sql(scratch.db_admin, "SELECT count(*), max(version) FROM carvis.vehicles", fetch=True)[0][1] in (None, 1)
 
 
+@pytest.mark.parametrize("query", ["include_archived=yes", "include_archived=1", "include_archived=on",
+                                   "include_archived=True", "limit=5.0", "limit=%2B5", "limit=%205", "limit=5_0",
+                                   "limit=05x", "limit=5&limit=6", "include_archived=true&include_archived=false"])
+def test_list_query_parameters_are_accepted_only_in_their_published_form(scratch, login, query):
+    """Round 7 (input class): a query value outside its published representation is 422, never reinterpreted."""
+    async def steps(c, _):
+        return await c.get(f"/v1/vehicles?{query}", headers=auth("a"))
+
+    response = call(login, steps)
+    assert (response.status_code, code_of(response)) == (422, "validation_failed"), response.text
+
+
+@pytest.mark.parametrize("query", ["include_archived=true", "include_archived=false", "limit=5", "limit=05"])
+def test_list_query_parameters_in_their_published_form_still_work(scratch, login, query):
+    async def steps(c, _):
+        return await c.get(f"/v1/vehicles?{query}", headers=auth("a"))
+
+    assert call(login, steps).status_code == 200
+
+
 def test_the_published_contract_states_every_accepted_input():
     """Round 6 (input class): headers the routes read, the attribute union, the production-date pattern and the
     vin_decode rule are all in OpenAPI, with the patterns the handlers enforce."""
@@ -516,6 +536,13 @@ def test_the_published_contract_states_every_accepted_input():
     assert schemas["AttributeWithoutValue"]["additionalProperties"] is False
     date = schemas["KnownProductionDate"]["properties"]["value"]["pattern"]
     assert _re.fullmatch(date, "2019-03") and not _re.fullmatch(date, "\uff12\uff10\uff11\uff19-03")
+    for name, field in (("VehicleCreate", "make"), ("VehicleCreate", "model"), ("KnownAttribute", "value")):
+        nul = schemas[name]["properties"][field]["pattern"]
+        assert nul == "^[^\\u0000]*$", (name, field, nul)  # ECMA-262 form; equivalent Python check below
+        assert _re.fullmatch(nul.replace("\\u0000", "\\x00"), "Ford") and not _re.fullmatch(
+            nul.replace("\\u0000", "\\x00"), "Fo\x00rd")
+    patch_make = schemas["VehiclePatch"]["properties"]["make"]
+    assert patch_make["pattern"] == "^[^\\u0000]*$"
     rule = schemas["VehicleCreate"]
     assert rule["if"]["properties"]["source"] == {"const": "vin_decode"} and rule["then"]["required"] == ["vin"]
 
