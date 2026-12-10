@@ -335,6 +335,63 @@ def test_null_attributes_and_nul_text_are_refused_on_create_and_patch(scratch, l
     assert _sql(scratch.db_admin, "SELECT count(*), max(version) FROM carvis.vehicles", fetch=True) == [(1, 1)]
 
 
+@pytest.mark.parametrize("change", [
+    {"make": "F\ud800d"},
+    {"model": "X\udfff"},
+    {"attributes": {"engine": {"state": "known", "value": "3.0\ud800 L"}}},
+    {"attributes": None},
+    {"year": None},
+])
+def test_unstorable_text_and_explicit_nulls_are_refused_everywhere(scratch, login, change):
+    """Round 5 (input class): lone surrogates and explicit nulls are 422 on create and PATCH, never 500 or a
+    silent version bump."""
+    import json as _json
+
+    async def steps(c, _):
+        v = (await c.post("/v1/vehicles", headers=auth("a"), json=body())).json()
+        payload_create = _json.dumps({**body(), **change}).encode()  # surrogates need raw JSON escapes
+        payload_patch = _json.dumps({"version": 1, **change}).encode()
+        h = {**auth("a"), "Content-Type": "application/json"}
+        return (await c.post("/v1/vehicles", headers=h, content=payload_create),
+                await c.patch(f"/v1/vehicles/{v['id']}", headers=h, content=payload_patch))
+
+    created, patched = call(login, steps)
+    for response in (created, patched):
+        assert (response.status_code, code_of(response)) == (422, "validation_failed"), response.text
+    assert _sql(scratch.db_admin, "SELECT count(*), max(version) FROM carvis.vehicles", fetch=True) == [(1, 1)]
+
+
+@pytest.mark.parametrize("route,payload", [("confirm", {"version": 2147483648}), ("restore", {"version": 2147483648}),
+                                          ("patch", {"version": 2147483648, "make": "X"})])
+def test_versions_beyond_the_database_integer_range_are_422(scratch, login, route, payload):
+    """Round 5 (input class): never a database 503 for an out-of-range version."""
+    async def steps(c, _):
+        v = (await c.post("/v1/vehicles", headers=auth("a"), json=body())).json()
+        url = f"/v1/vehicles/{v['id']}"
+        if route == "patch":
+            return await c.patch(url, headers=auth("a"), json=payload)
+        return await c.post(f"{url}/{route}", headers=auth("a"), json=payload)
+
+    response = call(login, steps)
+    assert (response.status_code, code_of(response)) == (422, "validation_failed"), response.text
+
+
+def test_request_schemas_advertise_null_only_where_it_is_accepted():
+    """Round 5 (input class): the published schema matches the validators; only a VIN may be null (null clears it)."""
+    import json as _json
+
+    import main as _main
+    spec = _main.app.openapi()["components"]["schemas"]
+    # The only fields whose validators accept null, each with a defined meaning: a VIN null means "no VIN" (create)
+    # or "clear the VIN" (PATCH); a decode model_year null means "not given".
+    accepts_null = {("VehicleCreate", "vin"), ("VehiclePatch", "vin"), ("DecodeRequest", "model_year")}
+    for name in ("AttributesIn", "VehicleCreate", "VehiclePatch", "VersionBody", "DecodeRequest"):
+        for field, schema in spec[name]["properties"].items():
+            nullable = any(option.get("type") == "null" for option in schema.get("anyOf", []))
+            assert nullable == ((name, field) in accepts_null), (name, field, _json.dumps(schema))
+    assert spec["VersionBody"]["properties"]["version"]["maximum"] == 2147483647
+
+
 def test_a_nul_in_a_vin_is_vin_invalid(scratch, login):
     async def steps(c, _):
         return await c.post("/v1/vehicles", headers=auth("a"), json=body(vin="1M8GDM9AXKP04278\u0000"))

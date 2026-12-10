@@ -112,6 +112,14 @@ def test_pathological_bodies_fail_closed():
     assert vpic.parse(json.dumps(body_for(ModelYear="\u0662\u0660\u0661\u0669")).encode(), VIN).year is None
 
 
+@pytest.mark.parametrize("bad", ["BMW\ud800", "X\u0000"])
+def test_unstorable_provider_text_is_unavailable(bad):
+    """Round 5 (input class): provider text that cannot be stored or rendered is a 503, never a 500."""
+    raw = json.dumps(body_for(Make=bad)).encode()  # json.dumps escapes surrogates; json.loads restores them
+    with pytest.raises(vpic.DecoderUnavailable):
+        vpic.parse(raw, VIN)
+
+
 def test_a_result_for_another_vin_is_refused():
     with pytest.raises(vpic.DecoderUnavailable):
         vpic.parse(json.dumps(body_for(vin="1HGCM82633A004352", Make="Honda")).encode(), VIN)

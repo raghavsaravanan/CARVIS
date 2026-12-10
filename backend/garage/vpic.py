@@ -125,6 +125,12 @@ def parse(body: bytes, requested_vin: str) -> Proposal:
     result = results[0]
     if not all(isinstance(v, str) for v in result.values()):
         raise DecoderUnavailable("unexpected_types")
+    try:  # every value must be storable and renderable text (no lone surrogate, no NUL)
+        if any("\x00" in v for v in result.values()):
+            raise DecoderUnavailable("unexpected_text")
+        "".join(result.values()).encode("utf-8")
+    except UnicodeEncodeError:
+        raise DecoderUnavailable("unexpected_text") from None
     if any(name not in result for name in REQUIRED_FIELDS):
         raise DecoderUnavailable("missing_fields")
     if result.get("VIN", "").strip().upper() != requested_vin:

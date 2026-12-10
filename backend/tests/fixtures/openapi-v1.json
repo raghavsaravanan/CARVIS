@@ -66,84 +66,28 @@
         "additionalProperties": false,
         "properties": {
           "drivetrain": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AttributeIn"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/AttributeIn"
           },
           "engine": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AttributeIn"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/AttributeIn"
           },
           "market": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AttributeIn"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/AttributeIn"
           },
           "production_date": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AttributeIn"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/AttributeIn"
           },
           "production_plant": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AttributeIn"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/AttributeIn"
           },
           "transmission": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AttributeIn"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/AttributeIn"
           },
           "trim": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AttributeIn"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/AttributeIn"
           },
           "wheel_size": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AttributeIn"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/AttributeIn"
           }
         },
         "title": "AttributesIn",
@@ -530,14 +474,7 @@
         "additionalProperties": false,
         "properties": {
           "attributes": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AttributesIn"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/AttributesIn"
           },
           "make": {
             "maxLength": 64,
@@ -618,42 +555,22 @@
         "additionalProperties": false,
         "properties": {
           "attributes": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/AttributesIn"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/AttributesIn"
           },
           "make": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Make"
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Make",
+            "type": "string"
           },
           "model": {
-            "anyOf": [
-              {
-                "maxLength": 64,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Model"
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Model",
+            "type": "string"
           },
           "version": {
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Version",
             "type": "integer"
@@ -670,17 +587,10 @@
             "title": "Vin"
           },
           "year": {
-            "anyOf": [
-              {
-                "maximum": 2100.0,
-                "minimum": 1900.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Year"
+            "maximum": 2100.0,
+            "minimum": 1900.0,
+            "title": "Year",
+            "type": "integer"
           }
         },
         "required": [
@@ -693,6 +603,7 @@
         "additionalProperties": false,
         "properties": {
           "version": {
+            "maximum": 2147483647.0,
             "minimum": 1.0,
             "title": "Version",
             "type": "integer"

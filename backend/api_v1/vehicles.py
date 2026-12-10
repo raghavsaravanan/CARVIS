@@ -71,14 +71,25 @@ _CONFLICT = {409: {"model": ErrorEnvelope, "description": "Conflict: VIN exists,
 
 # --- models -----------------------------------------------------------------------------------------
 
-def _no_nul(value):
-    """PostgreSQL text cannot hold NUL: refuse it as invalid input (422), never let the database answer (503)."""
-    if isinstance(value, str) and "\x00" in value:
-        raise ValueError("text must not contain NUL")
+# Input-class rules (B3b round 5): anything the request validator accepts must be storable, so the database never
+# answers for invalid input (a 503 or 500 instead of 422).
+PG_INT_MAX = 2_147_483_647  # PostgreSQL integer, the type of vehicles.version and vehicle_snapshots.vehicle_version
+
+
+def storable_text(value):
+    """PostgreSQL text holds valid UTF-8 without NUL: refuse NUL and lone surrogates as invalid input (422)."""
+    if isinstance(value, str):
+        if "\x00" in value:
+            raise ValueError("text must not contain NUL")
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("text must be valid UTF-8") from None
     return value
 
 
-Text = Annotated[str, AfterValidator(_no_nul)]
+Text = Annotated[str, AfterValidator(storable_text)]
+Version = Annotated[int, Field(ge=1, le=PG_INT_MAX)]
 
 class AttributeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -94,14 +105,16 @@ class AttributeIn(BaseModel):
 
 class AttributesIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    trim: AttributeIn | None = None
-    engine: AttributeIn | None = None
-    transmission: AttributeIn | None = None
-    drivetrain: AttributeIn | None = None
-    wheel_size: AttributeIn | None = None
-    market: AttributeIn | None = None
-    production_date: AttributeIn | None = None
-    production_plant: AttributeIn | None = None
+    # Optional names, never null: omitting a name means unknown; a supplied name carries its state. The schema says
+    # exactly that (no null), so clients cannot be told null is accepted.
+    trim: AttributeIn = None
+    engine: AttributeIn = None
+    transmission: AttributeIn = None
+    drivetrain: AttributeIn = None
+    wheel_size: AttributeIn = None
+    market: AttributeIn = None
+    production_date: AttributeIn = None
+    production_plant: AttributeIn = None
 
     @model_validator(mode="before")
     @classmethod
@@ -129,23 +142,24 @@ class VehicleCreate(BaseModel):
     year: int = Field(ge=1900, le=2100)
     make: Text = Field(min_length=1, max_length=64)
     model: Text = Field(min_length=1, max_length=64)
-    attributes: AttributesIn | None = None
+    attributes: AttributesIn = None  # optional, never null
     source: Literal["manual", "vin_decode"] = "manual"
 
 
 class VehiclePatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    version: int = Field(ge=1)
-    vin: str | None = None
-    year: int | None = Field(None, ge=1900, le=2100)
-    make: Text | None = Field(None, min_length=1, max_length=64)
-    model: Text | None = Field(None, min_length=1, max_length=64)
-    attributes: AttributesIn | None = None
+    version: Version
+    vin: str | None = None  # the one nullable field: null clears the VIN
+    # Optional, never null: an explicit null would otherwise be a silent no-op that still bumps the version.
+    year: int = Field(None, ge=1900, le=2100)
+    make: Text = Field(None, min_length=1, max_length=64)
+    model: Text = Field(None, min_length=1, max_length=64)
+    attributes: AttributesIn = None
 
 
 class VersionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    version: int = Field(ge=1)
+    version: Version
 
 
 class DecodeRequest(BaseModel):
