@@ -30,64 +30,178 @@
         "title": "Attribute",
         "type": "object"
       },
-      "AttributeIn": {
+      "AttributeWithoutValue": {
         "additionalProperties": false,
         "properties": {
           "state": {
             "enum": [
-              "known",
               "unknown",
               "not_applicable"
             ],
             "title": "State",
             "type": "string"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "maxLength": 100,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Value"
           }
         },
         "required": [
           "state"
         ],
-        "title": "AttributeIn",
+        "title": "AttributeWithoutValue",
         "type": "object"
       },
       "AttributesIn": {
         "additionalProperties": false,
         "properties": {
           "drivetrain": {
-            "$ref": "#/components/schemas/AttributeIn"
+            "discriminator": {
+              "mapping": {
+                "known": "#/components/schemas/KnownAttribute",
+                "not_applicable": "#/components/schemas/AttributeWithoutValue",
+                "unknown": "#/components/schemas/AttributeWithoutValue"
+              },
+              "propertyName": "state"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KnownAttribute"
+              },
+              {
+                "$ref": "#/components/schemas/AttributeWithoutValue"
+              }
+            ],
+            "title": "Drivetrain"
           },
           "engine": {
-            "$ref": "#/components/schemas/AttributeIn"
+            "discriminator": {
+              "mapping": {
+                "known": "#/components/schemas/KnownAttribute",
+                "not_applicable": "#/components/schemas/AttributeWithoutValue",
+                "unknown": "#/components/schemas/AttributeWithoutValue"
+              },
+              "propertyName": "state"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KnownAttribute"
+              },
+              {
+                "$ref": "#/components/schemas/AttributeWithoutValue"
+              }
+            ],
+            "title": "Engine"
           },
           "market": {
-            "$ref": "#/components/schemas/AttributeIn"
+            "discriminator": {
+              "mapping": {
+                "known": "#/components/schemas/KnownAttribute",
+                "not_applicable": "#/components/schemas/AttributeWithoutValue",
+                "unknown": "#/components/schemas/AttributeWithoutValue"
+              },
+              "propertyName": "state"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KnownAttribute"
+              },
+              {
+                "$ref": "#/components/schemas/AttributeWithoutValue"
+              }
+            ],
+            "title": "Market"
           },
           "production_date": {
-            "$ref": "#/components/schemas/AttributeIn"
+            "discriminator": {
+              "mapping": {
+                "known": "#/components/schemas/KnownProductionDate",
+                "not_applicable": "#/components/schemas/AttributeWithoutValue",
+                "unknown": "#/components/schemas/AttributeWithoutValue"
+              },
+              "propertyName": "state"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KnownProductionDate"
+              },
+              {
+                "$ref": "#/components/schemas/AttributeWithoutValue"
+              }
+            ],
+            "title": "Production Date"
           },
           "production_plant": {
-            "$ref": "#/components/schemas/AttributeIn"
+            "discriminator": {
+              "mapping": {
+                "known": "#/components/schemas/KnownAttribute",
+                "not_applicable": "#/components/schemas/AttributeWithoutValue",
+                "unknown": "#/components/schemas/AttributeWithoutValue"
+              },
+              "propertyName": "state"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KnownAttribute"
+              },
+              {
+                "$ref": "#/components/schemas/AttributeWithoutValue"
+              }
+            ],
+            "title": "Production Plant"
           },
           "transmission": {
-            "$ref": "#/components/schemas/AttributeIn"
+            "discriminator": {
+              "mapping": {
+                "known": "#/components/schemas/KnownAttribute",
+                "not_applicable": "#/components/schemas/AttributeWithoutValue",
+                "unknown": "#/components/schemas/AttributeWithoutValue"
+              },
+              "propertyName": "state"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KnownAttribute"
+              },
+              {
+                "$ref": "#/components/schemas/AttributeWithoutValue"
+              }
+            ],
+            "title": "Transmission"
           },
           "trim": {
-            "$ref": "#/components/schemas/AttributeIn"
+            "discriminator": {
+              "mapping": {
+                "known": "#/components/schemas/KnownAttribute",
+                "not_applicable": "#/components/schemas/AttributeWithoutValue",
+                "unknown": "#/components/schemas/AttributeWithoutValue"
+              },
+              "propertyName": "state"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KnownAttribute"
+              },
+              {
+                "$ref": "#/components/schemas/AttributeWithoutValue"
+              }
+            ],
+            "title": "Trim"
           },
           "wheel_size": {
-            "$ref": "#/components/schemas/AttributeIn"
+            "discriminator": {
+              "mapping": {
+                "known": "#/components/schemas/KnownAttribute",
+                "not_applicable": "#/components/schemas/AttributeWithoutValue",
+                "unknown": "#/components/schemas/AttributeWithoutValue"
+              },
+              "propertyName": "state"
+            },
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/KnownAttribute"
+              },
+              {
+                "$ref": "#/components/schemas/AttributeWithoutValue"
+              }
+            ],
+            "title": "Wheel Size"
           }
         },
         "title": "AttributesIn",
@@ -281,6 +395,49 @@
         "title": "ErrorEnvelope",
         "type": "object"
       },
+      "KnownAttribute": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "const": "known",
+            "title": "State",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "value"
+        ],
+        "title": "KnownAttribute",
+        "type": "object"
+      },
+      "KnownProductionDate": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "const": "known",
+            "title": "State",
+            "type": "string"
+          },
+          "value": {
+            "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])$",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "value"
+        ],
+        "title": "KnownProductionDate",
+        "type": "object"
+      },
       "Me": {
         "properties": {
           "created_at": {
@@ -472,6 +629,16 @@
       },
       "VehicleCreate": {
         "additionalProperties": false,
+        "if": {
+          "properties": {
+            "source": {
+              "const": "vin_decode"
+            }
+          },
+          "required": [
+            "source"
+          ]
+        },
         "properties": {
           "attributes": {
             "$ref": "#/components/schemas/AttributesIn"
@@ -520,6 +687,16 @@
           "make",
           "model"
         ],
+        "then": {
+          "properties": {
+            "vin": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "vin"
+          ]
+        },
         "title": "VehicleCreate",
         "type": "object"
       },
@@ -792,6 +969,25 @@
               "title": "Include Archived",
               "type": "boolean"
             }
+          },
+          {
+            "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+              "title": "X-Workspace-Id"
+            }
           }
         ],
         "responses": {
@@ -865,6 +1061,46 @@
       },
       "post": {
         "operationId": "create_vehicle",
+        "parameters": [
+          {
+            "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "description": "Optional retry key: 1-128 of A-Z a-z 0-9 . _ : -, bare or as a quoted string. Send at most once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^([A-Za-z0-9._:-]{1,128}|\"[A-Za-z0-9._:-]{1,128}\")$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional retry key: 1-128 of A-Z a-z 0-9 . _ : -, bare or as a quoted string. Send at most once.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -1060,6 +1296,25 @@
               "title": "Vehicle Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+              "title": "X-Workspace-Id"
+            }
           }
         ],
         "responses": {
@@ -1134,6 +1389,25 @@
             "schema": {
               "title": "Vehicle Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+              "title": "X-Workspace-Id"
             }
           }
         ],
@@ -1216,6 +1490,25 @@
             "schema": {
               "title": "Vehicle Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+              "title": "X-Workspace-Id"
             }
           }
         ],
@@ -1321,6 +1614,44 @@
               "title": "Vehicle Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "description": "Optional retry key: 1-128 of A-Z a-z 0-9 . _ : -, bare or as a quoted string. Send at most once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^([A-Za-z0-9._:-]{1,128}|\"[A-Za-z0-9._:-]{1,128}\")$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional retry key: 1-128 of A-Z a-z 0-9 . _ : -, bare or as a quoted string. Send at most once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -1424,6 +1755,25 @@
             "schema": {
               "title": "Vehicle Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+              "title": "X-Workspace-Id"
             }
           }
         ],

@@ -392,6 +392,134 @@ def test_request_schemas_advertise_null_only_where_it_is_accepted():
     assert spec["VersionBody"]["properties"]["version"]["maximum"] == 2147483647
 
 
+@pytest.mark.parametrize("change", [{}, {"attributes": {}}, {"make": "Ford"},
+                                    {"attributes": {"trim": {"state": "unknown"}}}])
+def test_a_patch_that_changes_nothing_keeps_the_version(scratch, login, change):
+    """Round 6 (input class): an accepted no-op PATCH writes nothing, so another client's version stays current."""
+    async def steps(c, _):
+        v = (await c.post("/v1/vehicles", headers=auth("a"), json=body())).json()
+        patched = await c.patch(f"/v1/vehicles/{v['id']}", headers=auth("a"), json={"version": 1, **change})
+        confirmed = await c.post(f"/v1/vehicles/{v['id']}/confirm", headers=auth("a"), json={"version": 1})
+        return patched, confirmed
+
+    patched, confirmed = call(login, steps)
+    assert patched.status_code == 200 and patched.json()["version"] == 1, patched.text
+    assert confirmed.status_code == 201, confirmed.text
+    assert _sql(scratch.db_admin, "SELECT version FROM carvis.vehicles", fetch=True) == [(1,)]
+
+
+def test_an_exhausted_version_counter_is_422_not_a_database_error(scratch, login):
+    """Round 6 (input class): a vehicle at the integer maximum cannot be written again; every write route answers
+    422, never a database-caused 503 (the state is unreachable in practice: 2^31 - 1 writes)."""
+    top = 2147483647
+
+    async def create(c, _):
+        return (await c.post("/v1/vehicles", headers=auth("a"), json=body())).json()["id"]
+
+    vid = call(login, create)
+    _sql(scratch.db_admin, "SET session_replication_role = replica",  # bypass the guard to reach the edge state
+         f"UPDATE carvis.vehicles SET version = {top}")
+
+    async def writes(c, _):
+        url = f"/v1/vehicles/{vid}"
+        return (await c.patch(url, headers=auth("a"), json={"version": top, "make": "Ram"}),
+                await c.delete(url, headers=auth("a")))
+
+    patched, archived = call(login, writes)
+    _sql(scratch.db_admin, "SET session_replication_role = replica",
+         "UPDATE carvis.vehicles SET archived_at = now()")
+
+    async def restore(c, _):
+        return await c.post(f"/v1/vehicles/{vid}/restore", headers=auth("a"), json={"version": top})
+
+    restored = call(login, restore)
+    for response in (patched, archived, restored):
+        assert (response.status_code, code_of(response)) == (422, "validation_failed"), response.text
+
+
+@pytest.mark.parametrize("attribute", [
+    {"engine": {"state": "known"}},
+    {"engine": {"state": "known", "value": None}},
+    {"engine": {"state": "unknown", "value": "3.0 L"}},
+    {"engine": {"state": "not_applicable", "value": ""}},
+    {"engine": {"state": "guessed"}},
+    {"production_date": {"state": "known", "value": "\uff12\uff10\uff11\uff19-03"}},  # full-width digits
+    {"production_date": {"state": "known", "value": "2019-3"}},
+])
+def test_attribute_items_outside_the_published_schema_are_refused_before_the_database(scratch, login, attribute):
+    """Round 6 (input class): the item schema and the validator agree; nothing they refuse reaches a CHECK."""
+    async def steps(c, _):
+        return await c.post("/v1/vehicles", headers=auth("a"), json=body(attributes=attribute))
+
+    response = call(login, steps)
+    assert (response.status_code, code_of(response)) == (422, "validation_failed"), response.text
+    assert _sql(scratch.db_admin, "SELECT count(*) FROM carvis.vehicles", fetch=True) == [(0,)]
+
+
+@pytest.mark.parametrize("route,payload", [
+    ("create", {"year": "2019", "make": "F", "model": "M"}),
+    ("create", {"year": 2019.0, "make": "F", "model": "M"}),
+    ("create", {"year": 2019, "make": "F", "model": "M", "attributes": {"trim": {"state": "known", "value": 5}}}),
+    ("patch", {"version": "1", "make": "X"}),
+    ("patch", {"version": True, "make": "X"}),
+    ("confirm", {"version": 1.0}),
+    ("decode", {"vin": "1FTFW1E50KFA00000", "model_year": "2019"}),
+])
+def test_json_types_are_not_coerced(scratch, login, route, payload):
+    """Round 6 (input class): the validator accepts exactly the schema's JSON types (C-2)."""
+    async def steps(c, _):
+        if route == "create":
+            return await c.post("/v1/vehicles", headers=auth("a"), json=payload)
+        if route == "decode":
+            return await c.post("/v1/vehicles/decode", headers=auth("a"), json=payload)
+        v = (await c.post("/v1/vehicles", headers=auth("a"), json=body())).json()
+        url = f"/v1/vehicles/{v['id']}"
+        if route == "patch":
+            return await c.patch(url, headers=auth("a"), json=payload)
+        return await c.post(f"{url}/confirm", headers=auth("a"), json=payload)
+
+    response = call(login, steps)
+    assert (response.status_code, code_of(response)) == (422, "validation_failed"), response.text
+    assert _sql(scratch.db_admin, "SELECT count(*), max(version) FROM carvis.vehicles", fetch=True)[0][1] in (None, 1)
+
+
+def test_the_published_contract_states_every_accepted_input():
+    """Round 6 (input class): headers the routes read, the attribute union, the production-date pattern and the
+    vin_decode rule are all in OpenAPI, with the patterns the handlers enforce."""
+    import re as _re
+
+    import main as _main
+    from api_v1 import vehicles as module
+
+    spec = _main.app.openapi()
+    schemas = spec["components"]["schemas"]
+    for path, operations in spec["paths"].items():
+        if not path.startswith("/v1/vehicles"):
+            continue
+        for method, operation in operations.items():
+            headers = {p["name"]: p for p in operation.get("parameters", []) if p["in"] == "header"}
+            expected = set() if path == "/v1/vehicles/decode" else {"X-Workspace-Id"}
+            if operation["operationId"] in ("create_vehicle", "confirm_vehicle"):
+                expected.add("Idempotency-Key")
+            assert set(headers) == expected, (method, path, sorted(headers))
+            assert all(not h.get("required") for h in headers.values())
+    workspace = _re.compile(module.WORKSPACE_HEADER_PATTERN)
+    key = _re.compile(module.KEY_HEADER_PATTERN)
+    sample = "0f8fad5b-d9cb-469f-a165-70867728950e"
+    assert workspace.fullmatch(sample) and workspace.fullmatch(sample.upper()) and not workspace.fullmatch(sample[:-1])
+    for good in ("a", "A.b_c:d-1", "x" * 128, '"quoted"'):
+        assert key.fullmatch(good)
+    for bad in ("", "x" * 129, "a b", '"open', 'tail"', '""'):
+        assert not key.fullmatch(bad)
+    assert schemas["KnownAttribute"]["required"] == ["state", "value"]
+    assert set(schemas["AttributeWithoutValue"]["properties"]) == {"state"}
+    assert schemas["AttributeWithoutValue"]["additionalProperties"] is False
+    date = schemas["KnownProductionDate"]["properties"]["value"]["pattern"]
+    assert _re.fullmatch(date, "2019-03") and not _re.fullmatch(date, "\uff12\uff10\uff11\uff19-03")
+    rule = schemas["VehicleCreate"]
+    assert rule["if"]["properties"]["source"] == {"const": "vin_decode"} and rule["then"]["required"] == ["vin"]
+
+
 def test_a_nul_in_a_vin_is_vin_invalid(scratch, login):
     async def steps(c, _):
         return await c.post("/v1/vehicles", headers=auth("a"), json=body(vin="1M8GDM9AXKP04278\u0000"))

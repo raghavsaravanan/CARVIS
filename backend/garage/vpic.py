@@ -150,7 +150,8 @@ def parse(body: bytes, requested_vin: str) -> Proposal:
     year = int(year_text) if year_text and re.fullmatch(r"[0-9]{4}", year_text) and 1900 <= int(year_text) <= 2100 \
         else None
     codes = [c.strip() for c in result.get("ErrorCode", "").split(",") if c.strip()]
-    warnings = [{"code": c if c.isdigit() else "other", "message": WARNINGS.get(c, GENERIC_WARNING)}
+    # A code is passed on only as 1-4 ASCII digits; anything else is "other" (str.isdigit admits other scripts).
+    warnings = [{"code": c if re.fullmatch(r"[0-9]{1,4}", c) else "other", "message": WARNINGS.get(c, GENERIC_WARNING)}
                 for c in codes if c != "0"]
     return Proposal(requested_vin, year, _value(result, "Make"), _value(result, "Model"), attributes, warnings)
 

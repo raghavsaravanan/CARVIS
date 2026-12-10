@@ -120,6 +120,12 @@ def test_unstorable_provider_text_is_unavailable(bad):
         vpic.parse(raw, VIN)
 
 
+def test_warning_codes_are_short_ascii_digits_or_other():
+    """Round 6 (C-4): a provider code that is not 1-4 ASCII digits is reported as "other"."""
+    result = vpic.parse(json.dumps(body_for(ErrorCode="\u00b2,12345,\u0661,8")).encode(), VIN)
+    assert [w["code"] for w in result.warnings] == ["other", "other", "other", "8"]
+
+
 def test_a_result_for_another_vin_is_refused():
     with pytest.raises(vpic.DecoderUnavailable):
         vpic.parse(json.dumps(body_for(vin="1HGCM82633A004352", Make="Honda")).encode(), VIN)

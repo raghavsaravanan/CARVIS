@@ -30,9 +30,9 @@ import re
 import time
 import uuid
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Literal, Optional
 
-from fastapi import Depends, Query, Request, Response
+from fastapi import Depends, Header, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
@@ -91,20 +91,38 @@ def storable_text(value):
 Text = Annotated[str, AfterValidator(storable_text)]
 Version = Annotated[int, Field(ge=1, le=PG_INT_MAX)]
 
-class AttributeIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    state: Literal["known", "unknown", "not_applicable"]
-    value: Text | None = Field(None, min_length=1, max_length=100)
+# Request models are strict: JSON types are not coerced ("4", 5.0 or true are not integers), so the validator accepts
+# exactly what the published schema describes.
+#
+# Request models are strict: JSON types are not coerced ("4", 5.0 or true are not integers), so the validator accepts
+# exactly what the published schema describes.
+#
+# An attribute's state and value as a discriminated union, so the published schema says exactly what is accepted:
+# a known attribute carries a value, any other state carries none.
+class KnownAttribute(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    state: Literal["known"]
+    value: Text = Field(min_length=1, max_length=100)
 
-    @model_validator(mode="after")
-    def value_iff_known(self):
-        if (self.state == "known") != (self.value is not None):
-            raise ValueError("value is required exactly when state is known")
-        return self
+
+class KnownProductionDate(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    state: Literal["known"]
+    # ASCII digits, exactly the database CHECK (vehicles_production_date_value); \d would also accept other scripts.
+    value: str = Field(pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$")
+
+
+class AttributeWithoutValue(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    state: Literal["unknown", "not_applicable"]
+
+
+AttributeIn = Annotated[KnownAttribute | AttributeWithoutValue, Field(discriminator="state")]
+ProductionDateIn = Annotated[KnownProductionDate | AttributeWithoutValue, Field(discriminator="state")]
 
 
 class AttributesIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     # Optional names, never null: omitting a name means unknown; a supplied name carries its state. The schema says
     # exactly that (no null), so clients cannot be told null is accepted.
     trim: AttributeIn = None
@@ -113,7 +131,7 @@ class AttributesIn(BaseModel):
     drivetrain: AttributeIn = None
     wheel_size: AttributeIn = None
     market: AttributeIn = None
-    production_date: AttributeIn = None
+    production_date: ProductionDateIn = None
     production_plant: AttributeIn = None
 
     @model_validator(mode="before")
@@ -126,18 +144,13 @@ class AttributesIn(BaseModel):
                     raise ValueError(f"attribute {name} must be an object with a state")
         return data
 
-    @model_validator(mode="after")
-    def production_date_format(self):
-        date = self.production_date
-        if date is not None and date.value is not None and not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", date.value):
-            raise ValueError("production_date must be YYYY-MM")
-        return self
-
-
 # VIN fields carry no length limit of their own: every VIN, of any length, goes through garage.vin so an invalid one
 # always answers vin_invalid with its reason (the request body limit bounds the size).
 class VehicleCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    # A decoded vehicle needs its VIN: the route enforces it and the schema states it (OpenAPI 3.1 if/then).
+    model_config = ConfigDict(extra="forbid", strict=True, json_schema_extra={
+        "if": {"properties": {"source": {"const": "vin_decode"}}, "required": ["source"]},
+        "then": {"required": ["vin"], "properties": {"vin": {"type": "string"}}}})
     vin: str | None = None
     year: int = Field(ge=1900, le=2100)
     make: Text = Field(min_length=1, max_length=64)
@@ -147,7 +160,7 @@ class VehicleCreate(BaseModel):
 
 
 class VehiclePatch(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     version: Version
     vin: str | None = None  # the one nullable field: null clears the VIN
     # Optional, never null: an explicit null would otherwise be a silent no-op that still bumps the version.
@@ -158,12 +171,12 @@ class VehiclePatch(BaseModel):
 
 
 class VersionBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     version: Version
 
 
 class DecodeRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     vin: str
     model_year: int | None = Field(None, ge=1900, le=2100)
 
@@ -304,6 +317,26 @@ async def _workspace(request: Request, session, caller: Caller) -> uuid.UUID:
     return rows[0][0]
 
 
+# The headers the routes read are declared for OpenAPI with the same rules the handlers apply (_workspace and
+# _idempotency_key stay authoritative and also refuse a repeated header).
+WORKSPACE_HEADER_PATTERN = r"^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"
+KEY_HEADER_PATTERN = r'^([A-Za-z0-9._:-]{1,128}|"[A-Za-z0-9._:-]{1,128}")$'
+
+
+def workspace_header(x_workspace_id: Annotated[Optional[str], Header(
+        alias="X-Workspace-Id", pattern=WORKSPACE_HEADER_PATTERN,
+        description="Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. "
+                    "Send at most once.")] = None) -> None:
+    return None
+
+
+def idempotency_header(idempotency_key: Annotated[Optional[str], Header(
+        alias="Idempotency-Key", pattern=KEY_HEADER_PATTERN,
+        description="Optional retry key: 1-128 of A-Z a-z 0-9 . _ : -, bare or as a quoted string. Send at most once.")]
+        = None) -> None:
+    return None
+
+
 def _idempotency_key(request: Request) -> str | None:
     values = request.headers.getlist("idempotency-key")
     if not values:
@@ -391,6 +424,10 @@ def _write_error(exc: DBAPIError) -> ApiError | None:
     state, constraint = _sqlstate(exc)
     if state == "23514":
         return ApiError(VALIDATION_FAILED, "invalid_attributes")
+    if state == "22003":
+        # The version counter is exhausted (2^31 - 1 writes; unreachable in practice): the vehicle cannot change
+        # again. Invalid input for this vehicle, never a database-caused 503.
+        return ApiError(VALIDATION_FAILED, "invalid_parameter")
     if constraint == "vehicles_archived_is_terminal":
         return ApiError(VEHICLE_ARCHIVED, "vehicle_archived")
     return None
@@ -405,7 +442,7 @@ def _uuid_or_404(raw: str) -> uuid.UUID:
 # --- routes -----------------------------------------------------------------------------------------
 
 @router.get("/vehicles", response_model=VehiclePage, responses=_ERRORS, operation_id="list_vehicles",
-            summary="Vehicles in the selected workspace")
+            dependencies=[Depends(workspace_header)], summary="Vehicles in the selected workspace")
 async def list_vehicles(request: Request, caller: Caller = Depends(current_caller),
                         limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
                         cursor: str | None = Query(None, max_length=64),
@@ -429,6 +466,7 @@ async def list_vehicles(request: Request, caller: Caller = Depends(current_calle
 
 
 @router.post("/vehicles", status_code=201, response_model=Vehicle, responses={**_ERRORS, **_CONFLICT},
+             dependencies=[Depends(workspace_header), Depends(idempotency_header)],
              operation_id="create_vehicle", summary="Add a technician-confirmed vehicle")
 async def create_vehicle(body: VehicleCreate, request: Request, caller: Caller = Depends(current_caller)):
     vin = _checked_vin(body.vin)
@@ -463,7 +501,7 @@ async def create_vehicle(body: VehicleCreate, request: Request, caller: Caller =
 
 
 @router.get("/vehicles/{vehicle_id}", response_model=Vehicle, responses=_ERRORS, operation_id="get_vehicle",
-            summary="One vehicle in the selected workspace")
+            dependencies=[Depends(workspace_header)], summary="One vehicle in the selected workspace")
 async def get_vehicle(vehicle_id: str, request: Request, caller: Caller = Depends(current_caller)) -> Vehicle:
     vid = _uuid_or_404(vehicle_id)
     async with tenant(request, caller) as session:
@@ -475,6 +513,7 @@ async def get_vehicle(vehicle_id: str, request: Request, caller: Caller = Depend
 
 
 @router.patch("/vehicles/{vehicle_id}", response_model=Vehicle, responses={**_ERRORS, **_CONFLICT},
+              dependencies=[Depends(workspace_header)],
               operation_id="update_vehicle", summary="Edit a vehicle at the version the technician saw")
 async def update_vehicle(vehicle_id: str, body: VehiclePatch, request: Request,
                          caller: Caller = Depends(current_caller)) -> Vehicle:
@@ -501,6 +540,10 @@ async def update_vehicle(vehicle_id: str, body: VehiclePatch, request: Request,
                   "vin": vin if "vin" in sent else row.vin, "year": body.year if "year" in sent else row.year,
                   "make": body.make if "make" in sent else row.make,
                   "model": body.model if "model" in sent else row.model}
+        unchanged = (all(params[c] == getattr(row, c) for c in ("vin", "year", "make", "model", *ATTRIBUTES))
+                     and not_applicable == sorted(row.not_applicable))
+        if unchanged:
+            return _vehicle(row)  # nothing to write: no version bump, so other clients' versions stay current
         result, error = await _savepoint(session, (
             "UPDATE carvis.vehicles AS v SET vin = :vin, year = :year, make = :make, model = :model, "
             + ", ".join(f"{a} = :{a}" for a in ATTRIBUTES) + ", not_applicable = CAST(:na AS text[]) "
@@ -518,6 +561,7 @@ async def update_vehicle(vehicle_id: str, body: VehiclePatch, request: Request,
 
 
 @router.delete("/vehicles/{vehicle_id}", status_code=204, response_class=Response, responses=_ERRORS,
+               dependencies=[Depends(workspace_header)],
                operation_id="archive_vehicle", summary="Archive a vehicle (history is kept)")
 async def archive_vehicle(vehicle_id: str, request: Request, caller: Caller = Depends(current_caller)):
     vid = _uuid_or_404(vehicle_id)
@@ -534,6 +578,7 @@ async def archive_vehicle(vehicle_id: str, request: Request, caller: Caller = De
 
 
 @router.post("/vehicles/{vehicle_id}/restore", response_model=Vehicle, responses={**_ERRORS, **_CONFLICT},
+             dependencies=[Depends(workspace_header)],
              operation_id="restore_vehicle", summary="Restore an archived vehicle (same identity, new version)")
 async def restore_vehicle(vehicle_id: str, body: VersionBody, request: Request,
                           caller: Caller = Depends(current_caller)) -> Vehicle:
@@ -560,7 +605,8 @@ async def restore_vehicle(vehicle_id: str, body: VersionBody, request: Request,
 
 
 @router.post("/vehicles/{vehicle_id}/confirm", status_code=201, response_model=Snapshot,
-             responses={**_ERRORS, **_CONFLICT}, operation_id="confirm_vehicle",
+             responses={**_ERRORS, **_CONFLICT},
+             dependencies=[Depends(workspace_header), Depends(idempotency_header)], operation_id="confirm_vehicle",
              summary="Confirm the vehicle at the version the technician saw (creates a snapshot)")
 async def confirm_vehicle(vehicle_id: str, body: VersionBody, request: Request,
                           caller: Caller = Depends(current_caller)):
