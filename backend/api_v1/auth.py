@@ -151,6 +151,7 @@ class V1Runtime:
     login_gate: LoginGate | None
     deadline_seconds: float = REQUEST_DATABASE_DEADLINE_SECONDS
     closers: list[Callable] = field(default_factory=list)
+    decoder: object | None = None  # garage.vpic.VpicDecoder, or None when VIN decoding is turned off (B3b)
 
     async def close(self) -> None:
         closers, self.closers = self.closers, []
@@ -173,6 +174,13 @@ def build_v1_runtime(settings) -> V1Runtime:
         client = httpx.AsyncClient(trust_env=False, follow_redirects=False)
         runtime.closers.append(client.aclose)
         runtime.verifier = build_verifier(settings.auth, client, settings.environment)
+    decoder_settings = getattr(settings, "decoder", None)
+    if decoder_settings is not None and decoder_settings.kind == "vpic":
+        from garage.vpic import VpicDecoder
+
+        vpic_client = httpx.AsyncClient(trust_env=False, follow_redirects=False)
+        runtime.closers.append(vpic_client.aclose)
+        runtime.decoder = VpicDecoder(vpic_client, decoder_settings.base_url)
     if settings.database_ready_to_probe:
         from db.engine import create_async_app_engine
 

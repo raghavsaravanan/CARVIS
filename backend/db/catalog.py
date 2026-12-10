@@ -45,7 +45,7 @@ from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, ISSUER_ROLES, METADATA_SCHEMA, O
 
 IDENTITY_TABLES = ("users", "workspaces", "memberships")
 # Tenant tables with exact privileges (M2 B3a). Every table with workspace_id needs forced RLS regardless.
-TENANT_TABLES = ("vehicles", "vehicle_snapshots")
+TENANT_TABLES = ("vehicles", "vehicle_snapshots", "idempotency_keys")
 CHECKED_ROLES = (APP_ROLE, WORKER_ROLE, BOOTSTRAP_ROLE, PROVISIONER_ROLE)
 NON_OWNING_ROLES = (APP_ROLE, WORKER_ROLE, BOOTSTRAP_ROLE, PROVISIONER_ROLE)
 DEFINER_OWNERS = (PROVISIONER_ROLE,)
@@ -96,6 +96,10 @@ EXACT_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     (WORKER_ROLE, "vehicles"): {("SELECT", "")},
     (APP_ROLE, "vehicle_snapshots"): {("SELECT", "")} | {("INSERT", c) for c in ("vehicle_id", "vehicle_version")},
     (WORKER_ROLE, "vehicle_snapshots"): {("SELECT", "")},
+    # M2 B3b. carvis_app inserts the key columns and completes a row; nothing else, no other role.
+    (APP_ROLE, "idempotency_keys"): {("SELECT", "")}
+    | {("INSERT", c) for c in ("workspace_id", "user_id", "operation", "key", "fingerprint")}
+    | {("UPDATE", c) for c in ("status_code", "response")},
 }
 ELEVATED = ("rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication", "rolbypassrls", "rolcanlogin")
 NOT_ARRAY = ("NOT (t.typelem <> 0 AND t.typsubscript = "

@@ -117,3 +117,8 @@ async def list_workspaces(request: Request, caller: Caller = Depends(current_cal
                        created_at=utc_timestamp(row.created_at)) for row in page]
     next_cursor = encode_cursor(page[-1].id) if len(rows) > limit else None
     return WorkspacePage(items=items, next_cursor=next_cursor)
+
+
+# Garage routes (M2 B3b) register on this router (same prefix, caller dependency and envelope). Imported last because
+# the vehicles module reuses this module's router, pagination and timestamp helpers.
+import api_v1.vehicles  # noqa: E402,F401

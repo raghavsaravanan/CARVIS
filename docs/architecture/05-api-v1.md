@@ -28,7 +28,13 @@ example payloads in `backend/tests/fixtures/v1/`.
   unsupported version receives HTTP `426` with the `unsupported_client` error code. Until enforcement is
   enabled, the server does not reject requests based on this header. The configuration mechanism for
   `min_supported_version` remains provisional.
-- Mutating create endpoints accept `Idempotency-Key`.
+- Mutating create endpoints accept `Idempotency-Key` (B3b: `POST /v1/vehicles` and `POST /v1/vehicles/{id}/confirm`;
+  IETF draft-ietf-httpapi-idempotency-key-header-09). The value is a UUID (recommended) or any 1–128 characters from
+  `[A-Za-z0-9._:-]`, sent as an sf-string or a bare token; anything else is 422. A key is scoped to the workspace,
+  the user and the operation. Repeating a request with the same key and body replays the first response, with
+  `Idempotency-Replayed: true`; a different body is 422 `idempotency_key_reused`; a concurrent duplicate waits for
+  the first and then replays (instead of the draft's 409). A failed request stores nothing, so a corrected retry may
+  reuse its key. Keys are kept for at least 24 hours (until the B8 retention job, D-4).
 - Cursor pagination: `?cursor=&limit=` (default 25, range 1–100). A page is
   `{"items": [...], "next_cursor": string | null}`; the cursor is an opaque string (clients never parse or
   build one); an invalid cursor or limit is 422.
@@ -71,6 +77,22 @@ Domain codes added by later packages: `vehicle_unconfirmed`, `bind_unverified`, 
 `stale_generation`, `brain_unavailable`. A refusal of a technical question is a **successful answer
 outcome**, not an HTTP error (see turns below).
 
+Garage codes (B3b):
+
+| Status | `code` | `retryable` | When | `details` |
+| --- | --- | --- | --- | --- |
+| 422 | `vin_invalid` | false | The VIN fails the North American rule | `{"reason": "length" \| "character" \| "model_year" \| "check_digit"}` |
+| 409 | `vehicle_vin_exists` | false | An active vehicle in this workspace already has the VIN | `{"vehicle_id"}` |
+| 409 | `vehicle_archived_vin` | false | An archived vehicle in this workspace has the VIN (offer restore) | `{"vehicle_id"}` |
+| 409 | `vehicle_archived` | false | Edit or confirm of an archived vehicle | none |
+| 409 | `vehicle_not_archived` | false | Restore of a vehicle that is not archived | none |
+| 409 | `vehicle_version_conflict` | false | The supplied `version` is not current | none |
+| 422 | `idempotency_key_reused` | false | The same `Idempotency-Key` was used with a different request | none |
+| 503 | `decoder_unavailable` | true (provider failure) / false (decoding turned off) | VIN decode cannot produce a trustworthy result | none |
+
+**Additive envelope field (B3b, ADR-0004):** `error.details` is an optional object, present only for the codes that
+list it above. Its values are server-chosen (an ID or a reason code), never caller input.
+
 ## Endpoints
 
 | Endpoint | Purpose | Status |
@@ -79,9 +101,10 @@ outcome**, not an HTTP error (see turns below).
 | `GET /v1/workspaces` | The caller's memberships: page of `{id, kind, name, role, created_at}` | **Frozen** (B2c) |
 | `PATCH /v1/me` | Profile and preferences (preferences not designed yet) | Provisional |
 | `DELETE /v1/me`, `GET /v1/me/export` | Account deletion and export (B8, D-4) | Provisional |
-| `GET/POST /v1/vehicles`; `GET/PATCH/DELETE /v1/vehicles/{id}` | Garage (DELETE archives; archiving is terminal in the B3a schema). Open item for B3b: how a returning car whose VIN belongs to an archived vehicle is handled; the owner prefers restoring the existing vehicle, which needs this contract and doc 03 to define a restore operation before archive semantics change | Provisional (path reserved; B3b; persistence in B3a) |
-| `POST /v1/vehicles/decode` | VIN validation + decode behind a provider interface | Provisional (provider) |
-| `POST /v1/vehicles/{id}/confirm` | Creates the immutable `vehicle_snapshot`, the only way to establish vehicle context; binds to the vehicle version the technician saw; refuses an archived vehicle | Provisional (path reserved; B3) |
+| `GET/POST /v1/vehicles`; `GET/PATCH/DELETE /v1/vehicles/{id}` | Garage, workspace-scoped (B3b). Create takes technician-confirmed values only: `{vin?, year, make, model, attributes?, source?}`, each attribute `{state: known \| unknown \| not_applicable, value?}`. PATCH takes the `version` the technician saw and merges attributes by name. DELETE archives (204, idempotent). List: non-archived by default, `?include_archived=true`, cursor over `id` | Provisional (B3b; frozen once iOS agreement is recorded) |
+| `POST /v1/vehicles/{id}/restore` | Explicit restore of an archived vehicle, body `{version}`. Same identity (ID, VIN) and historical snapshots kept; `version` increments, so earlier confirmations are stale and the technician must confirm again (owner, 2026-11-25) | Provisional (B3b) |
+| `POST /v1/vehicles/decode` | NHTSA vPIC decode (owner-approved, 2026-11-25), user-scoped: `{vin, model_year?}` → a **provisional** proposal `{vin, provider, provisional: true, proposal: {year, make, model, attributes}, warnings[]}`. Nothing is persisted or cached; empty or placeholder provider values are `unknown`, never `not_applicable`. `warnings` is empty only when vPIC reports its sole clean code `0`; any other `ErrorCode` (blank included) gives de-duplicated `{code, message}` warnings with fixed messages (`code` is 1–4 digits or `other`; provider text is never passed on), and a response with more than 8 distinct codes is `decoder_unavailable`. 422 `vin_invalid`; 429 `rate_limited`; 503 `decoder_unavailable` | Provisional (provider) |
+| `POST /v1/vehicles/{id}/confirm` | Creates the immutable `vehicle_snapshot`, the only way to establish vehicle context; body `{version}`; binds to the vehicle version the technician saw; refuses an archived vehicle; only a vehicle in the selected workspace | Provisional (B3b) |
 | `POST /v1/conversations`; `GET /v1/conversations`; `GET /v1/conversations/{id}` | Lifecycle, history list and detail; a conversation is bound to one confirmed vehicle snapshot for its whole life, and a vehicle switch ends it; history detail shows each turn with its own vehicle snapshot (vehicle and resolved configuration) | Provisional (path reserved; B4) |
 | `POST /v1/conversations/{id}/calls` | Starts a call generation; returns `{call_id, generation, vapi_variables, bind_nonce, bind_expires_at}` | Provisional (D-9, G-V1…G-V6) |
 | `POST /v1/calls/{id}/bind` | Body `{vapi_call_id, bind_nonce}`; see [06-vapi-ingress.md](06-vapi-ingress.md) | Provisional (D-9) |

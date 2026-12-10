@@ -146,6 +146,50 @@ def load_auth_settings(environment: str, environ: Mapping[str, str] | None = Non
                         values[AUTH_JWKS_URL_ENV])
 
 
+VIN_DECODER_ENV = "CARVIS_VIN_DECODER"
+VPIC_BASE_URL_ENV = "CARVIS_VPIC_BASE_URL"
+
+
+class DecoderConfigurationError(RuntimeError):
+    """The VIN decoder settings are invalid; boot is refused outside local."""
+
+
+@dataclass(frozen=True)
+class DecoderSettings:
+    """``kind`` is ``vpic`` (NHTSA, the default, owner-approved 2026-11-25) or ``none`` (decode answers 503)."""
+
+    kind: str = "none"
+    base_url: str = ""
+
+
+def load_decoder_settings(environment: str, environ: Mapping[str, str] | None = None) -> DecoderSettings:
+    from garage.vpic import DEFAULT_BASE_URL
+
+    environ = os.environ if environ is None else environ
+    kind = (environ.get(VIN_DECODER_ENV) or "vpic").strip().lower()
+    base = (environ.get(VPIC_BASE_URL_ENV) or DEFAULT_BASE_URL).strip()
+    problem = None
+    if kind not in ("vpic", "none"):
+        problem = f"{VIN_DECODER_ENV} must be vpic or none"
+    elif kind == "vpic":
+        parts = urlsplit(base)
+        # The decode path carries the full VIN, so the destination is pinned: outside local it is exactly NHTSA's
+        # vPIC API (owner approval, 2026-11-25); local may point at a test server. Never a fragment, query,
+        # credentials or explicit port, which would misroute the VIN or the decode path.
+        malformed = (not parts.hostname or parts.username or parts.password or parts.query or parts.fragment
+                     or "#" in base or "?" in base or parts.port is not None)
+        if environment != LOCAL:
+            if base.rstrip("/") != DEFAULT_BASE_URL:
+                problem = f"{VPIC_BASE_URL_ENV} must be {DEFAULT_BASE_URL} outside local"
+        elif parts.scheme not in ("https", "http") or malformed:
+            problem = f"{VPIC_BASE_URL_ENV} must be an http(s):// URL without credentials, port, query or fragment"
+    if problem is not None:
+        if environment != LOCAL:
+            raise DecoderConfigurationError(problem + ".")
+        return DecoderSettings("none")
+    return DecoderSettings(kind, base if kind == "vpic" else "")
+
+
 @dataclass(frozen=True)
 class Settings:
     environment: str
@@ -154,6 +198,7 @@ class Settings:
     readiness_timeout_seconds: float = READINESS_TIMEOUT_SECONDS
     local_defaults: tuple[str, ...] = ()
     auth: AuthSettings = AuthSettings("unconfigured")
+    decoder: DecoderSettings = DecoderSettings("none")
 
     @property
     def database_ready_to_probe(self) -> bool:
@@ -168,5 +213,6 @@ def load_settings() -> Settings:
     if status == "invalid" and environment != LOCAL:
         raise DatabaseConfigurationError(f"{DATABASE_URL_ENV} is not a supported PostgreSQL URL.")
     auth = load_auth_settings(environment)
+    decoder = load_decoder_settings(environment)
     return Settings(environment=environment, database_status=status, database_url=url,
-                    local_defaults=local_defaults, auth=auth)
+                    local_defaults=local_defaults, auth=auth, decoder=decoder)

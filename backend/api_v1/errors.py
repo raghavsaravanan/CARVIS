@@ -66,23 +66,47 @@ SERVICE_UNAVAILABLE = ErrorCode("service_unavailable", 503, True, "The service i
 
 CODES = (UNAUTHORIZED, FORBIDDEN, NOT_FOUND, METHOD_NOT_ALLOWED, PAYLOAD_TOO_LARGE, VALIDATION_FAILED,
          UNSUPPORTED_CLIENT, RATE_LIMITED, SERVER_ERROR, SERVICE_UNAVAILABLE)
+
+# Domain codes (M2 B3b). Messages are fixed; ``details`` (additive, ADR-0004) never carries caller input.
+VIN_INVALID = ErrorCode("vin_invalid", 422, False, "The VIN is not valid.")
+VEHICLE_VIN_EXISTS = ErrorCode("vehicle_vin_exists", 409, False, "A vehicle with this VIN already exists.")
+VEHICLE_ARCHIVED_VIN = ErrorCode("vehicle_archived_vin", 409, False,
+                                 "An archived vehicle has this VIN. Restore it instead.")
+VEHICLE_ARCHIVED = ErrorCode("vehicle_archived", 409, False, "The vehicle is archived.")
+VEHICLE_NOT_ARCHIVED = ErrorCode("vehicle_not_archived", 409, False, "The vehicle is not archived.")
+VEHICLE_VERSION_CONFLICT = ErrorCode("vehicle_version_conflict", 409, False,
+                                     "The vehicle has changed. Reload it and try again.")
+IDEMPOTENCY_KEY_REUSED = ErrorCode("idempotency_key_reused", 422, False,
+                                   "This Idempotency-Key was already used for a different request.")
+DECODER_UNAVAILABLE = ErrorCode("decoder_unavailable", 503, True,
+                                "VIN decoding is temporarily unavailable. Enter the vehicle manually.")
+DECODER_NOT_CONFIGURED = ErrorCode("decoder_unavailable", 503, False,
+                                   "VIN decoding is not available. Enter the vehicle manually.")
+DOMAIN_CODES = (VIN_INVALID, VEHICLE_VIN_EXISTS, VEHICLE_ARCHIVED_VIN, VEHICLE_ARCHIVED, VEHICLE_NOT_ARCHIVED,
+                VEHICLE_VERSION_CONFLICT, IDEMPOTENCY_KEY_REUSED, DECODER_UNAVAILABLE)
 _BY_STATUS = {code.status: code for code in CODES}
 
 # Reason codes are for logs only, never for the response body.
 REASONS = ("v1_not_started", "auth_unconfigured", "database_unconfigured", "missing_credentials",
            "invalid_credentials", "token_rejected", "auth_unavailable", "login_unsafe", "database_unavailable",
-           "request_deadline", "inactive_user", "invalid_parameter", "unhandled_error")
+           "request_deadline", "inactive_user", "invalid_parameter", "unhandled_error",
+           # M2 B3b
+           "workspace_not_member", "vehicle_not_found", "vin_invalid", "vin_conflict", "vehicle_archived",
+           "vehicle_not_archived", "version_conflict", "idempotency_key_reused", "invalid_attributes",
+           "decoder_unavailable", "decoder_not_configured", "decode_rate_limited")
 register_values("reason", REASONS)
 
 
 class ApiError(Exception):
     """An error a ``/v1`` route or dependency raises deliberately; ``reason`` is logged, never sent."""
 
-    def __init__(self, error: ErrorCode, reason: str, headers: dict[str, str] | None = None) -> None:
+    def __init__(self, error: ErrorCode, reason: str, headers: dict[str, str] | None = None,
+                 details: dict[str, str] | None = None) -> None:
         super().__init__(reason)
         self.error = error
         self.reason = reason
         self.headers = headers or {}
+        self.details = details  # server-chosen values only (an ID, a reason code), never caller input
 
 
 class ErrorBody(BaseModel):
@@ -90,6 +114,7 @@ class ErrorBody(BaseModel):
     message: str
     request_id: str
     retryable: bool
+    details: dict[str, str] | None = None  # additive (B3b): present only for codes that document it
 
 
 class ErrorEnvelope(BaseModel):
@@ -114,9 +139,12 @@ def code_for_status(status: int) -> ErrorCode:
     return ErrorCode(SERVER_ERROR.code, status, False, SERVER_ERROR.message)
 
 
-def envelope_response(request: Request, error: ErrorCode, headers: dict[str, str] | None = None) -> JSONResponse:
+def envelope_response(request: Request, error: ErrorCode, headers: dict[str, str] | None = None,
+                      details: dict[str, str] | None = None) -> JSONResponse:
     body = {"error": {"code": error.code, "message": error.message, "request_id": request_id_of(request),
                       "retryable": error.retryable}}
+    if details:
+        body["error"]["details"] = dict(details)
     return JSONResponse(body, status_code=error.status, headers={**(headers or {}), "cache-control": NO_STORE})
 
 
@@ -149,7 +177,7 @@ def v1_route_class(limits: dict[str, BodyLimit], default: BodyLimit):
                     return await handler(request)
                 except ApiError as exc:
                     log_event(logger, logging.INFO, "v1_request_refused", code=exc.error.code, reason=exc.reason)
-                    return envelope_response(request, exc.error, exc.headers)
+                    return envelope_response(request, exc.error, exc.headers, exc.details)
                 except (StarletteHTTPException, RequestValidationError):
                     raise
                 except Exception as exc:  # noqa: BLE001 - any other failure is a generic 500, type name only
