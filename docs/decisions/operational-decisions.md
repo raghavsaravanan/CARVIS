@@ -26,6 +26,12 @@ remain authoritative; these resolve no D-item.
   [`../development-workflow.md`](../development-workflow.md), "Review budget, findings and stopping". Only
   blocking findings are corrected within a task; budgets never waive a mandatory gate.
 
+## Accepted by the owner on 2026-12-11
+
+- **Autopilot and automated merge gate parked.** Owner's words: "Park Autopilot and the automated
+  merge gate indefinitely. I will manually merge reviewed package PRs. Preserve existing mandatory
+  security, review, testing and CI requirements."
+
 ## Recorded elsewhere
 
 - **A3 interim session limits and refuse-instead-of-evict** (owner, 2026-11-16) remain with the
