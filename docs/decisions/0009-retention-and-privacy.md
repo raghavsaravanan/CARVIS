@@ -1,6 +1,6 @@
 # 0009. Retention and privacy
 
-- **Status:** proposed (owner decision D-12 / roadmap D-4)
+- **Status:** accepted (owner, 2026-12-11; roadmap D-4)
 - **Date:** 2026-11-15
 - **Resolves:** contract D-12
 - **Supersedes:** none
@@ -32,3 +32,24 @@ Rollback: lengthen retention by configuration; shortening requires a purge run.
 
 Deletion and export verified in staging (G8); log-capture test; retention job tests against seeded
 data.
+
+## Owner note (2026-12-11)
+
+Roadmap D-4, owner's words: "Approved: transcript text retained for 90 days, then metadata only; no
+raw audio storage; audit logs retained for one year; deletion grace period of 30 days. Ensure external
+processor retention settings, privacy disclosures and deletion behavior are reconciled with this
+policy. Record D-4 as a B5 dependency."
+
+Reconciliation checklist (this note changes no provider setting; each item lands with its package):
+
+- [ ] **B5:** Vapi recording off (no raw audio), transcript and call-log storage at the minimum or
+  Zero-Data-Retention, and Vapi's retention of call records (and of its transcriber, model and voice
+  sub-processors) compared with the 90-day limit; observed under gate G-V4 in the D-9 staging call.
+- [ ] **B5:** turn text stored only in `turns`, never in logs, and nulled after 90 days while
+  metadata and outcome remain.
+- [ ] **B10:** Supabase backup and log retention, the nightly dump's retention (ADR-0008) and the
+  error tracker's retention and scrubbing (no transcripts) set and documented against this policy.
+- [ ] **B8:** deletion behaviour: soft delete, 30-day grace, purge, audit anonymization and one-year
+  audit expiry, plus deletion or expiry of provider-side call records; verified in staging (G8).
+- [ ] **B8:** privacy disclosure text stating these periods, the processors involved and how long
+  purged data persists in backups, ready for the iOS surface (M4) before field use.
