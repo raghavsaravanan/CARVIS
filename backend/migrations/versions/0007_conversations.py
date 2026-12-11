@@ -14,14 +14,20 @@ B4 is non-serving: nothing at runtime writes these tables until B5 wires the sto
   lock serializes creates; the partial unique index ``conversations_one_open_per_user`` is the structural backstop).
 - ``conversations_guard``: an ended conversation is terminal; identity and the snapshot are immutable; every update
   needs the conversation's owner, except the archive cascade: a non-owner may only end it, with ``vehicle_archived``,
-  when its vehicle was archived by the same transaction (re-derived in the guard from the vehicle row version, never
-  inferred from trigger depth, which a caller can raise with a trigger on its own temporary table). Ending clears the derived state and bumps
+  when its vehicle was archived by the same transaction. ``vehicles_guard`` (replaced here) stamps
+  ``vehicles.archived_xact := pg_current_xact_id()`` on archive and clears it on restore; the guard admits the
+  non-owner end only when that stamp equals the current top-level transaction ID (a SAVEPOINT archive matches; a
+  rolled-back one rolls its stamp back). Never inferred from trigger depth, which a caller can raise with a trigger on
+  its own temporary table. Ending clears the derived state and bumps
   ``state_version``.
 - Ending a conversation ends its open calls (``conversations_end_calls``); archiving a vehicle ends the open
   conversations on its snapshots (``vehicles_end_conversations``), both in the same transaction.
 - A call is created only on an open, owned conversation of a current, non-archived vehicle and supersedes the open call
   (``calls_admit``); ``calls_guard`` keeps ended calls terminal and allows only the owner's end, or a non-owner end
-  with ``conversation_ended`` when the call's conversation was ended by the same transaction (re-derived).
+  with ``conversation_ended`` when the call's conversation was ended by the same transaction
+  (``conversations.ended_xact``, stamped only by ``conversations_guard``).
+- Every refusal whose condition can involve a NULL is written fail closed (``IF NOT COALESCE(<allow>, false)``), and
+  every row lookup a later check depends on refuses when nothing is found (class sweep r3).
 - A turn or a webhook event is admitted only while its call is the conversation's open call, the conversation is
   open and owned, and the vehicle is not archived and still at the snapshot's version, checked under row locks taken in
   the global order vehicle → conversation → call (``turns_admit``, ``webhook_events_admit``).
@@ -120,6 +126,10 @@ def _preflight() -> None:
         if _scalar("SELECT count(*) FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n "
                    "ON n.oid = t.typnamespace WHERE n.nspname = :s AND t.typname = :n", s=S, n=name):
             raise ConversationsMigrationError(f"A type named {S}.{name} already exists; refusing to adopt it.")
+    if _scalar("SELECT count(*) FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid "
+               "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = :s "
+               "AND c.relname = 'vehicles' AND a.attname = 'archived_xact' AND NOT a.attisdropped", s=S):
+        raise ConversationsMigrationError(f"{S}.vehicles.archived_xact already exists; refusing to adopt it.")
     for routine in ROUTINES:
         if _scalar("SELECT count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n "
                    "ON n.oid = p.pronamespace WHERE n.nspname = :s AND p.proname = :n",
@@ -143,6 +153,9 @@ def _no_control(column: str) -> str:
 
 
 TABLE_DDL = [
+    # The archive stamp (additive, nullable): the top-level transaction that archived the vehicle, written only by
+    # vehicles_guard (no role is granted the column), cleared on restore. NULL for archives before 0007.
+    f"ALTER TABLE {S}.vehicles ADD COLUMN archived_xact pg_catalog.xid8 NULL",
     f"""CREATE TABLE {S}.conversations (
         id uuid PRIMARY KEY DEFAULT {S}.uuid_v7(),
         workspace_id uuid NOT NULL REFERENCES {S}.workspaces (id) ON DELETE RESTRICT,
@@ -151,6 +164,8 @@ TABLE_DDL = [
         created_at timestamptz NOT NULL DEFAULT now(),
         last_activity_at timestamptz NOT NULL DEFAULT now(),
         ended_at timestamptz NULL,
+        -- The end stamp: the top-level transaction that ended the conversation, written only by conversations_guard.
+        ended_xact pg_catalog.xid8 NULL,
         end_reason text NULL CONSTRAINT conversations_end_reason_value
             CHECK (end_reason IN ('superseded', 'vehicle_archived', 'user')),
         {_code_column("conversations", "work_component")},
@@ -249,7 +264,7 @@ HEADER = "RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg
 
 def _read_committed(name: str) -> str:
     return f"""
-  IF pg_catalog.current_setting('transaction_isolation') <> 'read committed' THEN
+  IF NOT COALESCE(pg_catalog.current_setting('transaction_isolation') = 'read committed', false) THEN
     RAISE EXCEPTION USING ERRCODE = '55000', CONSTRAINT = '{name}_read_committed',
       MESSAGE = '{name} refused: READ COMMITTED isolation is required';
   END IF;"""
@@ -262,21 +277,6 @@ def _principal(name: str) -> str:
     RAISE EXCEPTION USING ERRCODE = '42501', CONSTRAINT = '{name}_principal',
       MESSAGE = '{name} refused: no verified principal';
   END IF;"""
-
-
-def _written_here(xmin: str) -> str:
-    """True when the row version with this ``xmin`` was written by the current transaction or one of its
-    subtransactions (a SAVEPOINT, as the archive route uses).
-
-    A row version a statement can see (or lock) has a committed ``xmin`` or one of the current transaction's own; so its
-    ``xmin`` is "in progress" exactly when this transaction wrote it. The 32-bit ``xmin`` is widened to ``xid8`` against
-    the current transaction's ID by the signed 32-bit difference (an unfrozen xid is within 2^31 of any running
-    transaction); the special xids (frozen, bootstrap) are below 3 and never this transaction's. This is not caller
-    state: a member can make it true only by writing the row in this transaction, and the guards bound that write."""
-    current = "pg_catalog.pg_current_xact_id()::pg_catalog.text::pg_catalog.int8"
-    low = f"{xmin}::pg_catalog.text::pg_catalog.int8"
-    return (f"({low} >= 3 AND pg_catalog.pg_xact_status(({current} + (({low} - {current} % 4294967296 + 6442450944) "
-            f"% 4294967296 - 2147483648))::pg_catalog.text::pg_catalog.xid8) = 'in progress')")
 
 
 def _refuse(code: str, name: str, message: str) -> str:
@@ -309,7 +309,7 @@ BEGIN
   IF v_vehicle.archived_at IS NOT NULL THEN
     {_refuse("55000", "conversations_vehicle_not_archived", "conversation refused: vehicle is archived")}
   END IF;
-  IF v_vehicle.version <> v_snapshot.vehicle_version THEN
+  IF NOT COALESCE(v_vehicle.version = v_snapshot.vehicle_version, false) THEN
     {_refuse("55000", "conversations_snapshot_current", "conversation refused: snapshot is not current")}
   END IF;
   -- N3: the user's other open conversations (every workspace in the context) end in this transaction; their calls
@@ -323,6 +323,7 @@ BEGIN
   NEW.created_at := pg_catalog.now();
   NEW.last_activity_at := pg_catalog.now();
   NEW.ended_at := NULL;
+  NEW.ended_xact := NULL;
   NEW.end_reason := NULL;
   {" ".join(f"NEW.{name} := NULL;" for name in DERIVED)}
   NEW.state_version := 0;
@@ -335,7 +336,7 @@ CREATE FUNCTION {S}.conversations_guard() {HEADER}
 DECLARE
   v_user pg_catalog.uuid := {USER};
   v_archived pg_catalog.timestamptz;
-  v_vehicle_xmin pg_catalog.xid;
+  v_archived_xact pg_catalog.xid8;
 BEGIN
   -- 1. An ended conversation is terminal for every role (nothing reopens it).
   IF OLD.ended_at IS NOT NULL THEN
@@ -349,40 +350,44 @@ BEGIN
   END IF;
   -- 3. The end transition: nothing else may change; the owner may end for any reason (a switch ends only the
   --    caller's own conversations). A non-owner end is admitted only as the archive cascade: reason vehicle_archived
-  --    and the conversation's vehicle archived *by this transaction* (its row version written here, so an archive
-  --    done out of band, which ended nothing, never lets a member end a co-member's conversation). The vehicle is read
+  --    and the conversation's vehicle archived *by this transaction* (vehicles.archived_xact, stamped by vehicles_guard,
+  --    equals pg_current_xact_id(); an archive done out of band, which ended nothing, never lets a member end a
+  --    co-member's conversation, and a missing or NULL stamp refuses). The vehicle is read
   --    without a lock: on the cascade path this transaction already holds it, and any other caller is refused at once
   --    rather than waiting on the vehicle while holding the conversation (lock order: vehicle, then conversation).
   --    Trigger depth is no authority: a caller can raise it with a trigger on its own temporary table. The clearing
   --    below is the guard's own work and is never checked against the owner.
   IF NEW.ended_at IS NOT NULL THEN
-    IF (pg_catalog.to_jsonb(NEW) - ARRAY['ended_at', 'end_reason']::pg_catalog.text[])
-       IS DISTINCT FROM (pg_catalog.to_jsonb(OLD) - ARRAY['ended_at', 'end_reason']::pg_catalog.text[]) THEN
+    IF (pg_catalog.to_jsonb(NEW) - ARRAY['ended_at', 'end_reason', 'ended_xact']::pg_catalog.text[])
+       IS DISTINCT FROM (pg_catalog.to_jsonb(OLD) - ARRAY['ended_at', 'end_reason', 'ended_xact']::pg_catalog.text[])
+    THEN
       {_refuse("55000", "conversations_end_only", "conversation refused: ending changes nothing else")}
     END IF;
-    IF v_user IS NULL OR OLD.user_id <> v_user THEN
+    IF NOT COALESCE(OLD.user_id = v_user, false) THEN
       IF NEW.end_reason IS DISTINCT FROM 'vehicle_archived' THEN
         {_refuse("42501", "conversations_owner_only", "conversation refused: only its owner may change it")}
       END IF;
-      SELECT v.archived_at, v.xmin INTO v_archived, v_vehicle_xmin FROM {S}.vehicle_snapshots AS s
+      SELECT v.archived_at, v.archived_xact INTO v_archived, v_archived_xact FROM {S}.vehicle_snapshots AS s
         JOIN {S}.vehicles AS v ON v.id = s.vehicle_id AND v.workspace_id = s.workspace_id
         WHERE s.id = OLD.vehicle_snapshot_id AND s.workspace_id = OLD.workspace_id;
-      IF v_archived IS NULL OR NOT {_written_here("v_vehicle_xmin")} THEN
+      IF NOT COALESCE(v_archived IS NOT NULL AND v_archived_xact = pg_catalog.pg_current_xact_id(), false) THEN
         {_refuse("42501", "conversations_owner_only", "conversation refused: only its owner may change it")}
       END IF;
     END IF;
     NEW.ended_at := pg_catalog.now();
+    NEW.ended_xact := pg_catalog.pg_current_xact_id();
     {" ".join(f"NEW.{name} := NULL;" for name in DERIVED)}
     NEW.state_version := OLD.state_version + 1;
     RETURN NEW;
   END IF;
-  -- 4. Any other update (derived state, activity): the owner only.
-  IF v_user IS NULL OR OLD.user_id <> v_user THEN
+  -- 4. Any other update (derived state, activity): the owner only. The end stamp is never taken from the caller.
+  IF NOT COALESCE(OLD.user_id = v_user, false) THEN
     {_refuse("42501", "conversations_owner_only", "conversation refused: only its owner may change it")}
   END IF;
   IF NEW.end_reason IS DISTINCT FROM OLD.end_reason THEN
     {_refuse("55000", "conversations_end_only", "conversation refused: an end reason needs an end")}
   END IF;
+  NEW.ended_xact := OLD.ended_xact;
   IF {" OR ".join(f"NEW.{name} IS DISTINCT FROM OLD.{name}" for name in DERIVED)} THEN
     NEW.state_version := OLD.state_version + 1;
   ELSE
@@ -416,7 +421,7 @@ BEGIN
   -- Another user's conversation is refused exactly like an invisible one.
   SELECT c.id, c.workspace_id, c.user_id, c.vehicle_snapshot_id INTO v_conversation
     FROM {S}.conversations AS c WHERE c.id = NEW.conversation_id;
-  IF NOT FOUND OR v_conversation.user_id <> v_user THEN
+  IF NOT FOUND OR NOT COALESCE(v_conversation.user_id = v_user, false) THEN
     {_refuse("23503", "calls_conversation_visible", "call refused: conversation not found")}
   END IF;
   SELECT s.vehicle_id, s.vehicle_version INTO v_snapshot FROM {S}.vehicle_snapshots AS s
@@ -424,14 +429,17 @@ BEGIN
   -- Lock order: vehicle, then conversation (section 4 of the design).
   SELECT v.archived_at, v.version INTO v_vehicle FROM {S}.vehicles AS v
     WHERE v.id = v_snapshot.vehicle_id AND v.workspace_id = v_conversation.workspace_id FOR SHARE;
+  IF NOT FOUND THEN
+    {_refuse("23503", "calls_conversation_visible", "call refused: conversation not found")}
+  END IF;
   SELECT c.ended_at INTO v_ended FROM {S}.conversations AS c WHERE c.id = v_conversation.id FOR NO KEY UPDATE;
-  IF v_ended IS NOT NULL THEN
+  IF NOT FOUND OR v_ended IS NOT NULL THEN
     {_refuse("55000", "calls_conversation_open", "call refused: the conversation has ended")}
   END IF;
   IF v_vehicle.archived_at IS NOT NULL THEN
     {_refuse("55000", "calls_vehicle_not_archived", "call refused: vehicle is archived")}
   END IF;
-  IF v_vehicle.version IS DISTINCT FROM v_snapshot.vehicle_version THEN
+  IF NOT COALESCE(v_vehicle.version = v_snapshot.vehicle_version, false) THEN
     {_refuse("55000", "calls_snapshot_current", "call refused: snapshot is not current")}
   END IF;
   -- A new call supersedes the open one in the same transaction; generations are never reused.
@@ -457,7 +465,7 @@ DECLARE
   v_user pg_catalog.uuid := {USER};
   v_owner pg_catalog.uuid;
   v_conversation_ended pg_catalog.timestamptz;
-  v_conversation_xmin pg_catalog.xid;
+  v_conversation_ended_xact pg_catalog.xid8;
 BEGIN
   -- 1. Ended and failed calls are terminal.
   IF OLD.status IN ('ended', 'failed') THEN
@@ -470,22 +478,23 @@ BEGIN
     {_refuse("55000", "calls_identity_immutable", "call refused: identity columns are immutable")}
   END IF;
   -- 3. In B4 the only transition is open -> ended or failed, changing nothing else.
-  IF NEW.status NOT IN ('ended', 'failed')
+  IF NOT COALESCE(NEW.status IN ('ended', 'failed'), false)
      OR (pg_catalog.to_jsonb(NEW) - ARRAY['status', 'ended_at', 'end_reason']::pg_catalog.text[])
         IS DISTINCT FROM (pg_catalog.to_jsonb(OLD) - ARRAY['status', 'ended_at', 'end_reason']::pg_catalog.text[]) THEN
     {_refuse("55000", "calls_end_only", "call refused: only ending a call is allowed")}
   END IF;
   -- 4. The owner rule on every update. A non-owner end is admitted only as the conversation-end cascade: status
-  --    ended, reason conversation_ended, and the call's conversation ended *by this transaction* (its row version
-  --    written here; a call left open on a conversation ended elsewhere is never ended by a member). No lock is
+  --    ended, reason conversation_ended, and the call's conversation ended *by this transaction* (conversations.ended_xact,
+  --    stamped by conversations_guard, equals pg_current_xact_id(); a call left open on a conversation ended elsewhere
+  --    is never ended by a member, and a NULL stamp or owner refuses). No lock is
   --    needed: on the cascade path this transaction holds the conversation, and any other caller is refused at once.
   --    Trigger depth is no authority.
-  SELECT c.user_id, c.ended_at, c.xmin INTO v_owner, v_conversation_ended, v_conversation_xmin
+  SELECT c.user_id, c.ended_at, c.ended_xact INTO v_owner, v_conversation_ended, v_conversation_ended_xact
     FROM {S}.conversations AS c
     WHERE c.id = OLD.conversation_id AND c.workspace_id = OLD.workspace_id;
-  IF NOT ((v_user IS NOT NULL AND v_owner = v_user)
-          OR (NEW.status = 'ended' AND NEW.end_reason = 'conversation_ended' AND v_conversation_ended IS NOT NULL
-              AND {_written_here("v_conversation_xmin")})) THEN
+  IF NOT COALESCE(v_owner = v_user
+                  OR (NEW.status = 'ended' AND NEW.end_reason = 'conversation_ended' AND v_conversation_ended IS NOT NULL
+                      AND v_conversation_ended_xact = pg_catalog.pg_current_xact_id()), false) THEN
     {_refuse("42501", "calls_owner_only", "call refused: only its owner may change it")}
   END IF;
   NEW.ended_at := pg_catalog.now();
@@ -525,7 +534,7 @@ BEGIN
   END IF;
   SELECT c.user_id, c.vehicle_snapshot_id INTO v_conversation FROM {S}.conversations AS c
     WHERE c.id = v_call.conversation_id AND c.workspace_id = v_call.workspace_id;
-  IF NOT FOUND OR v_conversation.user_id <> v_user THEN
+  IF NOT FOUND OR NOT COALESCE(v_conversation.user_id = v_user, false) THEN
     {_refuse("23503", f"{table}_call_visible", f"{noun} refused: call not found")}
   END IF;
   SELECT s.vehicle_id, s.vehicle_version INTO v_snapshot FROM {S}.vehicle_snapshots AS s
@@ -535,18 +544,24 @@ BEGIN
   -- sequence number; the foreign key's KEY SHARE alone would not).
   SELECT v.archived_at, v.version INTO v_vehicle FROM {S}.vehicles AS v
     WHERE v.id = v_snapshot.vehicle_id AND v.workspace_id = v_call.workspace_id FOR SHARE;
+  IF NOT FOUND THEN
+    {_refuse("23503", f"{table}_call_visible", f"{noun} refused: call not found")}
+  END IF;
   SELECT c.ended_at INTO v_ended FROM {S}.conversations AS c WHERE c.id = v_call.conversation_id FOR NO KEY UPDATE;
+  IF NOT FOUND THEN
+    v_ended := pg_catalog.now();  -- a conversation that cannot be locked is treated as ended (fail closed)
+  END IF;
   SELECT k.status INTO v_status FROM {S}.calls AS k WHERE k.id = v_call.id FOR NO KEY UPDATE;
   IF v_ended IS NOT NULL THEN
     {_refuse("55000", f"{table}_conversation_open", f"{noun} refused: the conversation has ended")}
   END IF;
-  IF v_status IS NULL OR v_status NOT IN {OPEN_CALL} THEN
+  IF NOT COALESCE(v_status IN {OPEN_CALL}, false) THEN
     {_refuse("55000", f"{table}_call_current", f"{noun} refused: the call is not current")}
   END IF;
   IF v_vehicle.archived_at IS NOT NULL THEN
     {_refuse("55000", f"{table}_vehicle_not_archived", f"{noun} refused: vehicle is archived")}
   END IF;
-  IF v_vehicle.version IS DISTINCT FROM v_snapshot.vehicle_version THEN
+  IF NOT COALESCE(v_vehicle.version = v_snapshot.vehicle_version, false) THEN
     {_refuse("55000", f"{table}_snapshot_current", f"{noun} refused: snapshot is not current")}
   END IF;
   {derive}
@@ -572,7 +587,58 @@ BEGIN
 END
 $fn$"""
 
+# vehicles_guard (0006) with the archive stamp: set to the current top-level transaction on archive, cleared on restore,
+# and otherwise kept from OLD, so the caller's value is never taken (no role is granted the column either). The restore
+# comparison ignores the stamp like version and updated_at. Downgrade puts the 0006 body back.
+VEHICLES_GUARD = f"""
+CREATE OR REPLACE FUNCTION {S}.vehicles_guard() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $fn$
+BEGIN
+  IF OLD.archived_at IS NOT NULL THEN
+    -- The only update an archived vehicle accepts is the restore: archived_at cleared, nothing else changed.
+    IF NEW.archived_at IS NULL
+       AND (pg_catalog.to_jsonb(NEW) - ARRAY['archived_at', 'archived_xact', 'version', 'updated_at']::pg_catalog.text[])
+         = (pg_catalog.to_jsonb(OLD) - ARRAY['archived_at', 'archived_xact', 'version', 'updated_at']::pg_catalog.text[])
+    THEN
+      NEW.version := OLD.version + 1;
+      NEW.updated_at := pg_catalog.now();
+      NEW.archived_xact := NULL;
+      RETURN NEW;
+    END IF;
+    RAISE EXCEPTION USING ERRCODE = '55000', CONSTRAINT = 'vehicles_archived_is_terminal',
+      MESSAGE = 'vehicle refused: an archived vehicle can only be restored';
+  END IF;
+  IF NEW.id IS DISTINCT FROM OLD.id OR NEW.workspace_id IS DISTINCT FROM OLD.workspace_id
+     OR NEW.source IS DISTINCT FROM OLD.source OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    RAISE EXCEPTION USING ERRCODE = '23514', CONSTRAINT = 'vehicles_identity_immutable',
+      MESSAGE = 'vehicle refused: identity columns are immutable';
+  END IF;
+  -- Every update, archiving included, is exactly one new version; the caller's values are ignored.
+  NEW.version := OLD.version + 1;
+  NEW.updated_at := pg_catalog.now();
+  NEW.archived_xact := OLD.archived_xact;
+  IF NEW.archived_at IS NOT NULL THEN
+    NEW.archived_at := pg_catalog.now();
+    NEW.archived_xact := pg_catalog.pg_current_xact_id();
+  END IF;
+  RETURN NEW;
+END
+$fn$"""
+
+
+def _previous_vehicles_guard() -> str:
+    """The 0006 body of vehicles_guard, read from that revision so the downgrade restores it exactly."""
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location("garage_api_0006", Path(__file__).with_name("0006_garage_api.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.RESTORABLE_GUARD
+
+
 TRIGGERS = [
+    VEHICLES_GUARD,
     CONVERSATIONS_ADMIT,
     f"CREATE TRIGGER conversations_admit BEFORE INSERT ON {S}.conversations "
     f"FOR EACH ROW EXECUTE FUNCTION {S}.conversations_admit()",
@@ -682,4 +748,7 @@ def downgrade() -> None:
         for routine in ROUTINES:
             if routine != "vehicles_end_conversations()":
                 _exec(f"DROP FUNCTION {S}.{routine}")
+        # The 0006 guard first (it does not reference the stamp), then the stamp column (derived data only).
+        _exec(_previous_vehicles_guard())
+        _exec(f"ALTER TABLE {S}.vehicles DROP COLUMN archived_xact")
     _postconditions()
