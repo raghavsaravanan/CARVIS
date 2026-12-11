@@ -56,7 +56,9 @@ architecture that scales without fundamental redesign, nothing more than necessa
 | [12-m2-roadmap.md](12-m2-roadmap.md) | Track A / Track B PR sequence, B7a–f, R3, M3 acquisition, owner decisions, B1 contract |
 
 Decision records: [`../decisions/`](../decisions/) 0001–0010. ADR-0001 was accepted by the owner on
-2026-11-22 and ADR-0002 to ADR-0004 on 2026-11-23; ADR-0005 to ADR-0010 remain `proposed`.
+2026-11-22 and ADR-0002 to ADR-0004 on 2026-11-23. On 2026-12-11 the owner accepted ADR-0006 as amended by ADR-0010
+at the architectural level (detailed evidence protocol still proposed, D-13) and ADR-0009 for the D-4 retention values
+only; ADR-0005, ADR-0007 and ADR-0008 remain `proposed`. Each record's status line is authoritative.
 
 ## Scope guard for V1
 

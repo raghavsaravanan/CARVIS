@@ -168,7 +168,7 @@ The v2 application refuses legacy numeric answers until migration is complete. D
   ([ADR-0001](../decisions/0001-single-store-postgresql.md)) and Supabase Auth as the OIDC issuer
   ([ADR-0002](../decisions/0002-identity-provider-and-token-model.md)), both accepted.
 - Decide SpacetimeDB's future (its retirement is proposed in
-  [ADR-0007](../decisions/0007-retire-spacetimedb.md)) and, if it is kept, whether future iOS
+  [ADR-0007](../decisions/0007-retire-spacetimedb.md) and conditionally approved by the owner, D-6, 2026-12-11) and, if it is kept, whether future iOS
   access is direct or mediated through authenticated FastAPI. No integration is approved yet.
 - Approve the phone-first Vapi/audio lifecycle and transcript/audio retention policy.
 - Define rights-cleared pilot vehicle and repair-information coverage.

@@ -36,20 +36,33 @@ Not in Track A: authenticating `/vision-query` or `/conversation/sessions`, remo
 | B5 | Vapi ingress v2 ([06](06-vapi-ingress.md)): credential, bind proof, `resolve_call`, dedupe, `call_not_ready`; flagged removal of payload-trusting bind and sessionless path; `confirm_vehicle` without authority; replay only on the current call; acceptance: replay after a switch and a model claiming spoken confirmation change nothing. carry-forward: validate that ending a call cuts in-flight audio (G-V6 covers only tool-call retries; add the check to the gate set or the D-14 spoken-output tests); CAR-019 proposal tool only under D-19, with its confirmation on P06. Owner, 2026-12-11: transcript text stored under D-4 retention (ADR-0009); N-8, database-level user-scoped transcript read isolation, after design review and with cross-user access tests | B4; D-4; gates G-V1…G-V6 (D-9; sequencing below) |
 | B6 | Evidence references, history, feedback endpoints | B4 |
 | B7a–f | Brain in PostgreSQL ([07](07-brain.md)), split below | B2c, D-8 architecture (D-8 split below) |
-| B8 | Account deletion/export and retention jobs; D-4 deletion and disclosure reconciliation ([ADR-0009](../decisions/0009-retention-and-privacy.md)) | B2c–B6, D-4 |
+| B8 | Account deletion/export and retention jobs; D-4 deletion and disclosure reconciliation (below) | B2c–B6, D-4 |
 | B9 | Authenticate `/vision-query`, `/upload`→internal, `/conversation/sessions`; SpacetimeDB retirement ([08](08-migration-and-spacetimedb.md)) | B5, iOS ready, D-3, D-6 |
-| B10 | Staging and production pipeline, nightly dump, restore drill, alerts, runbooks; D-4 processor retention reconciliation (ADR-0009) | B1; D-5, D-7 (provisioning needs explicit owner authorization) |
+| B10 | Staging and production pipeline, nightly dump, restore drill, alerts, runbooks; D-4 processor retention reconciliation (below) | B1; D-5, D-7 (provisioning needs explicit owner authorization) |
 
 Parallel: M3 corpus work after the B7 contract; iOS M4 consumes the contracts frozen at B2c.
 
 **B5 and the live Vapi validation (D-9 sequencing, checked 2026-12-11).** There is no circular dependency. The
-single owner-approved staging call observes provider behaviour (G-V1…G-V6) and needs nothing B5 produces: it needs a
-staging deployment (B10, which depends only on B1, plus D-7 provisioning authorization), a staging assistant and
-credential (D-9 provider authorization), an iOS client able to attempt the G-V5 join, and the owner's approval of the
-call; G-V4 is observed under the D-4 settings. B5 is built and tested on its branch
-against mocked provider shapes; the call's captured payloads become its fixtures, the adversarial bind tests then run
-against them (G15), and only then does B5 merge ([06](06-vapi-ingress.md) "Implementation gates", unchanged) and
-ADR-0005 become final. Hence B5's merge, not its implementation, waits for B10 and the authorizations above.
+single owner-approved staging call observes provider behaviour (G-V1…G-V6) and does not need B5: it needs a staging
+assistant and credential (D-9 provider authorization), a reachable endpoint that captures the payloads, and the
+owner's approval of the call. B10's staging environment is one way to provide that endpoint. B5 is built and tested on
+its branch against mocked provider shapes; the captured payloads become its fixtures and the adversarial bind tests run
+against them (G15) before B5 merges ([06](06-vapi-ingress.md) "Implementation gates", unchanged), which also makes
+ADR-0005 final. Open points for B5's design: what creates the server-created call that G-V5 needs before B5 merges
+(for example a harness), and whether the spoken-output-integrity check can be observed before B5 merges. This adds no
+merge dependency.
+
+**D-4 reconciliation (owner, 2026-12-11).** Each package reconciles its part with the D-4 values (transcript text 90
+days then metadata only, no raw audio storage, audit logs one year, 30-day deletion grace); no provider setting
+changes outside its package and authorization.
+
+- **B5:** Vapi recording, transcript and call-log storage settings, and the retention of Vapi and its
+  sub-processors, reconciled with D-4 (observed under G-V4 in the D-9 call); turn text kept and expired per D-4.
+- **B8:** deletion behaviour reconciled with the 30-day grace, including provider-side call records; privacy
+  disclosure text stating the D-4 periods and the processors involved, for the iOS surface (M4). ADR-0009's other
+  mechanics (soft delete, anonymization, export, purge schedules) remain proposed.
+- **B10:** Supabase backup and log retention, the nightly dump's retention and the error tracker's retention
+  reconciled with D-4, including how long purged data persists in backups.
 
 **Bounded B3–B5 design review (2026-11-24, T4; owner direction of that date).** Vehicle context is
 backend-authoritative end to end: one snapshot-creation path (B3), a conversation bound to one snapshot with a
@@ -58,7 +71,8 @@ and call generation captured when a request begins (B7d, B7e). The rules are in
 [03-data-model.md](03-data-model.md) "Vehicle context rules", [06-vapi-ingress.md](06-vapi-ingress.md) steps 6 and 7
 and [07-brain.md](07-brain.md) "Outcomes and response compiler". Conversational vehicle identification (CAR-019)
 is a conditional enhancement limited to proposals inside a confirmed conversation (D-19) and needs no B3 or B4
-change; the Stage S requirement is approved and its serving mechanism stays open for B7a (D-20). B4 now depends on B3,
+change; the Stage S requirement is approved, the owner approved the serving mechanism's direction on 2026-12-11, and B7a's
+design review finalizes it (D-20). B4 now depends on B3,
 whose snapshot table its foreign keys reference.
 
 B3 is split into serial rows B3a and B3b (owner, 2026-11-24), each its own draft PR titled `(M2 B3a)` and
@@ -244,11 +258,11 @@ the decision records are marked `accepted` or the dependent PR starts:
 | D-1 | PostgreSQL as the single store | **Accepted** by the owner on 2026-11-22 (ADR-0001) | B1 (cleared) |
 | D-2 | Issuer and host: Supabase Auth and Supabase PostgreSQL for V1; FastAPI the only application API | **Accepted** by the owner on 2026-11-23 (ADR-0002); Apple Developer account, custom SMTP, paid plan and other provisioning choices remain deferred to provisioning | ADR-0002, B2a–B2c (cleared; not B1: owner, 2026-11-22) |
 | D-3 | Break legacy unauthenticated routes on a date agreed with the iOS worktree | Approve after B2 contract | B9 |
-| D-4 | Retention: transcript text 90 days then metadata, no raw audio, audit 1 year, deletion grace 30 days | **Approved by the owner on 2026-12-11** (ADR-0009 accepted for these four values only; its other defaults remain proposed); external processor retention settings, privacy disclosures and deletion behaviour must be reconciled with it (checklist in ADR-0009) | ADR-0009 (D-4 values cleared), B5, B8, B10 |
+| D-4 | Retention: transcript text 90 days then metadata, no raw audio, audit 1 year, deletion grace 30 days | **Approved by the owner on 2026-12-11** (ADR-0009 accepted for these four values only; its other defaults remain proposed); external processor retention settings, privacy disclosures and deletion behaviour must be reconciled with it ("D-4 reconciliation" after the Track B table) | ADR-0009 (D-4 values cleared), B5, B8, B10 |
 | D-5 | Backups: provider daily plus nightly external dump; PITR add-on yes or no | **Approved in principle by the owner on 2026-12-11:** provider daily backups plus nightly encrypted external dumps, no PITR for the initial pilot, subject to documented recovery objectives and successful restore validation | ADR-0008, B10 |
 | D-6 | Export `hackutd` table counts read-only; approve retirement; owner decides on live database | **Conditionally approved by the owner on 2026-12-11:** retire SpacetimeDB after the required read-only export, dependency verification and successful cutover; no live database change without authorization | ADR-0007, B9 |
 | D-7 | Hosting: Render paid production instance and a staging instance; error-tracker vendor; budget (~$70–150/month) | **Approved in principle by the owner on 2026-12-11** for deployment planning with the $70–150/month operating budget; actual provider pricing and variable costs to be verified; no purchase or provisioning without explicit authorization | ADR-0008, B10 |
-| D-8 | Brain: serve-time PostgreSQL gate, tombstone-first withdrawal, quarantine and reapproval rule; pilot corpus and rights owner; knowledge model and benchmark-gated retrieval | Approve ADR-0006 as amended by ADR-0010; name the pilot corpus and rights owner. **Partly resolved (owner, 2026-11-24):** the owner is the initial rights owner; the pilot corpus is not yet named and no real source has a recorded rights basis. **Architecture accepted by the owner on 2026-12-11:** ADR-0006 as amended by ADR-0010, at the architectural level, with D-13's detailed protocol gate preserved. Real-corpus acquisition is split off (B7 "D-8 split"); commercial connector architecture is deferred beyond V1. The Connected Apps page and landing page may communicate the future integration vision, clearly labeled as planned and subject to provider approval | B7a–f engineering (cleared); real ingestion, publication and real-world field testing (acquisition) |
+| D-8 | Brain: serve-time PostgreSQL gate, tombstone-first withdrawal, quarantine and reapproval rule; pilot corpus and rights owner; knowledge model and benchmark-gated retrieval | Approve ADR-0006 as amended by ADR-0010; name the pilot corpus and rights owner. **Partly resolved (owner, 2026-11-24):** the owner is the initial rights owner; the pilot corpus is not yet named and no real source has a recorded rights basis. **Architecture accepted by the owner on 2026-12-11:** ADR-0006 as amended by ADR-0010, at the architectural level, with D-13's detailed protocol gate preserved. Real-corpus acquisition is split off (B7 "D-8 split"); commercial connector architecture is deferred beyond V1. The Connected Apps page and landing page may communicate the future integration vision, clearly labeled as planned and subject to provider approval | B7a–f engineering (D-8 part cleared; D-13 still gates B7c–f); real ingestion, publication and real-world field testing (acquisition) |
 | D-9 | One staging Vapi assistant and one live call to validate G-V1…G-V6 and spoken-output integrity | Direction approved by the owner on 2026-11-22; no live call or provider change authorized yet | ADR-0005 final, B5 |
 | D-10 | Contract defaults D-06, D-07, D-09 | Approve | scope |
 | D-11 | Track A may start after this PR merges; A1 first | Approved | — |
@@ -260,7 +274,7 @@ the decision records are marked `accepted` or the dependent PR starts:
 | D-17 | Named qualified technical reviewer and publisher | Name before any real-scope publication. **Partly resolved (owner, 2026-11-24):** the owner may serve as authorized publisher, subject to the role requirements; the separate qualified technical reviewer is still outstanding | M3 publication |
 | D-18 | Include conditional TSB/recall discovery in V1 | Decide per rights, coverage, quality and cost; not a release gate. **Open (owner, 2026-11-24; reaffirmed 2026-11-25):** stays conditional within V1 and non-release-blocking under the public-data-first strategy; it needs its own implementation approval (caching and storage rights unconfirmed) | CAR-042 |
 | D-19 | Include conversational vehicle identification in V1 (CAR-019) | **Direction set by the owner on 2026-11-24:** manual Garage and VIN identification with explicit in-app confirmation is the mandatory V1 baseline; voice proposals inside a confirmed conversation may remain a conditional enhancement; pre-vehicle conversations and spoken confirmation are not in V1, and any expansion needs explicit owner approval and reconciliation of the affected contracts (spoken confirmation would also need a speech-input validation and acknowledgment gate; D-14 covers output only). Inclusion of the proposal form stays open | CAR-019 proposal tool (B5 or later); not B3, B4 or base B5 |
-| D-20 | Stage S synthetic-evidence serving mechanism (07 "Stage S synthetic evidence") | **Requirement approved by the owner on 2026-11-24** (controlled Stage S validation through the real application with isolated, explicitly labeled synthetic evidence that can never authorize real repair guidance); the implementation decision stays open for B7a. Recommendation: a server-issued Stage S mode bound to a dedicated synthetic workspace, excluded from real and global scope resolution, durably labeled simulated, never verified, separate metrics. **Owner, 2026-11-24:** the serving mechanism is left to B7a design. **Direction approved by the owner on 2026-12-11:** that server-issued mechanism bound to a dedicated synthetic workspace; synthetic evidence isolated from real scopes, durably labeled simulated, never presented as verified repair guidance and measured separately; finalized in B7a's design review | Stage S serving runs; B7a design acceptance and B7c publication decisions that encode the synthetic partition; not B3–B6 |
+| D-20 | Stage S synthetic-evidence serving mechanism (07 "Stage S synthetic evidence") | **Requirement approved by the owner on 2026-11-24** (controlled Stage S validation through the real application with isolated, explicitly labeled synthetic evidence that can never authorize real repair guidance); **Direction approved by the owner on 2026-12-11:** the proposed server-issued Stage S mechanism bound to a dedicated synthetic workspace, excluded from real and global scope resolution; synthetic evidence isolated from real scopes, durably labeled simulated, never presented as verified repair guidance and measured separately. The mechanism's details are finalized in B7a's design review (owner, 2026-11-24: left to B7a design) | Stage S serving runs; B7a design acceptance and B7c publication decisions that encode the synthetic partition; not B3–B6 |
 
 D-9, D-3, D-15, D-18 and D-19 keep their recommended deferred or conditional directions (owner, 2026-12-11) and return to the owner when their prerequisites become relevant. D-10 was not accepted and stays open.
 

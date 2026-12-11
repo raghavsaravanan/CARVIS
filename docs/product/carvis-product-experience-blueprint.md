@@ -43,7 +43,7 @@ At this baseline the PRD is revision 1.3 and the V1 contract is revision 1.4. Ma
 
 The V1 pilot is a native iPhone application with Home, Garage, CARVIS, History, and Profile. The mandatory identification path is saved Garage vehicle, VIN entry/decode, or manual configuration followed by explicit in-app confirmation. A VIN does not settle every service variant. The voice call is explicitly started and can use an ordinary connected headset as its audio route. The Brain is operator configured. V1 needs reviewed, rights-cleared evidence for actual technical answers, complete selected procedures, durable authorized history, feedback, privacy controls, and the PRD §15 release gates. Meta, custom wake listening, repair-order integration, diagnostic autonomy, and shop management are outside mandatory V1.
 
-**Merged requirement (PRD 1.3, contract 1.4, roadmap D-19/D-20):** conversational vehicle identification is only a conditional proposal inside an already confirmed conversation; it cannot create a snapshot or replace in-app confirmation, and its inclusion in V1 remains open under roadmap D-19. The Stage S requirement (controlled evaluation through the real application with isolated, explicitly labeled synthetic evidence) is approved by owner direction, but its serving mechanism remains open under roadmap D-20. The design assumes that no technical answer is released from a prior vehicle context after a switch, and that no synthetic evidence can authorize real repair guidance (principle P-09).
+**Merged requirement (PRD 1.3, contract 1.4, roadmap D-19/D-20):** conversational vehicle identification is only a conditional proposal inside an already confirmed conversation; it cannot create a snapshot or replace in-app confirmation, and its inclusion in V1 remains open under roadmap D-19. The Stage S requirement (controlled evaluation through the real application with isolated, explicitly labeled synthetic evidence) is approved by owner direction, and the owner approved its serving mechanism's direction on 2026-12-11 (roadmap D-20); B7a's design review finalizes the mechanism. The design assumes that no technical answer is released from a prior vehicle context after a switch, and that no synthetic evidence can authorize real repair guidance (principle P-09).
 
 ## 3. Experience inventory and journeys
 
@@ -237,7 +237,7 @@ A business model **hypothesis** is needed now to decide what to measure; final p
 | Core value | Less lookup interruption and elapsed time on exact vehicle-specific facts/procedures. | Matched supported task timing, refusal mix, repeat voluntary use, trust interviews. |
 | Revenue | Recurring B2B subscription; compare per-technician seat and per-shop tier. | Ask for a concrete paid pilot/quote after observed use; test usage limits and seats without promising unlimited licensed data. |
 | Distribution | Founder-led pilot and referrals before channel partnerships. | Track lead source, demo-to-trial, trial-to-paid, sales cycle and onboarding hours across additional shops. |
-| Major variable costs | Licensed content, voice minutes, model calls, transcription, hosting, support and technical review. | Instrument cost per supported/verified answer and per active shop. Proposed ADR-0008 estimates $70 to $150/month platform cost before provider usage, but that ADR is unaccepted and prices require fresh verification. |
+| Major variable costs | Licensed content, voice minutes, model calls, transcription, hosting, support and technical review. | Instrument cost per supported/verified answer and per active shop. Proposed ADR-0008 estimates $70 to $150/month platform cost before provider usage; the owner approved that budget in principle for deployment planning (D-7, 2026-12-11), but the ADR is unaccepted and prices require fresh verification. |
 | Gross economics | Price must cover direct data/voice/cloud/support cost plus review amortization at actual usage. | Compute monthly contribution margin = recognized subscription revenue − direct variable serving/licensing/support costs; report one-time onboarding/review separately and show sensitivity to low/high usage. |
 | Retention | Continued use requires useful coverage and trust, not a polished demo alone. | Cohort weekly active technicians, repeated tasks, renewal intent and reasons for nonuse. |
 
@@ -262,13 +262,13 @@ This section describes dependency logic only. It carries no dates or deadlines; 
 | Decision or evidence | Needed for | State at baseline |
 | --- | --- | --- |
 | D-19 inclusion of the conditional conversational proposal (CAR-019) | Any CAR-019 implementation | Owner direction recorded 2026-11-24: manual Garage/VIN plus in-app confirmation is the mandatory baseline; inclusion of the proposal form remains open. |
-| D-20 synthetic serving mechanism and partition gate | B7a/B7c design acceptance and Stage S serving | Requirement approved by the owner on 2026-11-24; mechanism open; no synthetic real repair advice. |
+| D-20 synthetic serving mechanism and partition gate | B7a/B7c design acceptance and Stage S serving | Requirement approved by the owner on 2026-11-24; mechanism direction approved 2026-12-11, finalized in B7a design review; no synthetic real repair advice. |
 | D-4 / contract D-12 / ADR-0009 retention | B5, B8, B10, privacy disclosures, V1 release | D-4 values approved (owner, 2026-12-11); ADR-0009's other defaults proposed. |
-| D-8 and D-13 Brain protocol, rights owner and qualified reviewer/publisher (D-17) | B7 and real corpus publication | Proposed or partly owner-directed; no real-scope publication without approval and records. |
+| D-8 and D-13 Brain protocol, rights owner and qualified reviewer/publisher (D-17) | B7 and real corpus publication | D-8 architecture accepted (owner, 2026-12-11); D-13 detailed protocol awaits owner acceptance after B7a's design review; real-source acquisition and D-17 reviewer still outstanding; no real-scope publication without approval and records. |
 | D-9 Vapi provider validation, G-V1 to G-V6, D-14 spoken-output integrity | B5 and M5 technical voice | Direction recorded; live provider call and release validation still require their gates. |
 | D-16 confirmed tasks/configurations and pilot/shop consent | M3 coverage plan and real V1 field test | Proposed targets, not confirmed. |
 | D-18 conditional TSB/recall inclusion | CAR-042 | Open; not a V1 release gate. |
-| Apple account, hosting/backups/ops decisions D-5/D-7, naming clearance, incident owner | M5/TestFlight | Outstanding or proposed. |
+| Apple account, hosting/backups/ops decisions D-5/D-7, naming clearance, incident owner | M5/TestFlight | D-5 and D-7 approved in principle (owner, 2026-12-11; no provisioning without authorization); the rest outstanding. |
 | Real connector agreements and buyer evidence | Post-V1 themes | Unverified; no approved post-V1 version plan. |
 
 Roadmap D-numbers and contract D-numbers are separate series; verify the current state of each in the roadmap and contract before relying on this table.
@@ -287,8 +287,8 @@ Roadmap D-numbers and contract D-numbers are separate series; verify the current
 | --- | --- | --- |
 | E01–E09 inventory and meaningful variants | Drafted | Product owner review of taxonomy and priorities. |
 | Concrete journeys, failures and recovery | Drafted | Technician observation and design prototype validation. |
-| Cross-experience UX/safety/privacy rules | Drafted against merged V1 contract | Revisit after the retention decision (D-4/D-12). |
-| Real/simulated dependency map | Drafted | D-20 mechanism and rights/access evidence. |
+| Cross-experience UX/safety/privacy rules | Drafted against merged V1 contract | Reconcile with D-4 (approved 2026-12-11); ADR-0009's other defaults stay proposed. |
+| Real/simulated dependency map | Drafted | D-20 mechanism finalization (B7a) and rights/access evidence. |
 | V1 release acceptance/measurable validation | Mapped to authoritative gates | Execute gates; do not mark targets achieved before data. |
 | Future product directions | Proposed only | Owner prioritization after V1 evidence; no committed releases, versions or dates. |
 | Business model/economics | Hypotheses recorded | Gather real usage cost and buyer purchasing assessment. |
