@@ -170,7 +170,9 @@ The v2 application refuses legacy numeric answers until migration is complete. D
 - Decide SpacetimeDB's future (its retirement is proposed in
   [ADR-0007](../decisions/0007-retire-spacetimedb.md) and conditionally approved by the owner, D-6, 2026-12-11) and, if it is kept, whether future iOS
   access is direct or mediated through authenticated FastAPI. No integration is approved yet.
-- Approve the phone-first Vapi/audio lifecycle and transcript/audio retention policy.
+- Approve the phone-first Vapi/audio lifecycle. The retention values are approved (roadmap D-4, 2026-12-11: transcript
+  text 90 days then metadata only, no raw audio storage, audit logs one year, 30-day deletion grace); ADR-0009's other
+  defaults stay proposed.
 - Define rights-cleared pilot vehicle and repair-information coverage.
 - Decide whether guided-repair and simulated shop UI remain development-only or become future
   source-grounded product features.

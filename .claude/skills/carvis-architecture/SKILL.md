@@ -15,7 +15,7 @@ configuration, Qdrant aliases, SpacetimeDB publishes, and cloud resources stay u
 1. `AGENTS.md`, then the scoped `backend/AGENTS.md`, `backend/spacetimedb/AGENTS.md`, `ios/AGENTS.md`.
 2. `docs/README.md` for precedence. `docs/PRD.md` = requirements. `docs/product/v1-product-experience-contract.md`
    = approved V1 pilot scope: §7 (data/access contract), §8 (V1 and post-V1 boundaries), §11 (required first deliverables, milestone M1),
-   §12 (open questions). Decisions D-06 to D-09 are proposed defaults; **D-11 and D-12 are unresolved.**
+   §12 (open questions). Decisions D-06 to D-09 are proposed defaults; **D-11 is resolved (ADR-0001, ADR-0002); D-12 is partly resolved by roadmap D-4 (ADR-0009, D-4 values only).**
    Do not silently resolve them; write a proposed ADR and ask the owner.
 3. `docs/audits/2026-11-15-p0-readiness-audit.md` is a **historical snapshot**. Use its gap matrix (§4)
    and security blockers (§7) as a checklist of claims to re-verify, never as current fact.

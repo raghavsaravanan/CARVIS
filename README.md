@@ -61,7 +61,9 @@ flowchart LR
 
 The repository also contains a SpacetimeDB module (`backend/spacetimedb/`). Today it receives only
 best-effort telemetry, and the target design does not depend on it; its retirement is proposed in
-[ADR-0007](docs/decisions/0007-retire-spacetimedb.md) and not yet decided. The full design, with trust boundaries and
+[ADR-0007](docs/decisions/0007-retire-spacetimedb.md) and conditionally approved by the owner (roadmap D-6, 2026-12-11):
+it follows the required read-only export, dependency verification and successful cutover, and no live database change
+happens without authorization. The full design, with trust boundaries and
 flows, is in [`docs/architecture/`](docs/architecture/README.md).
 
 ## Knowledge safety

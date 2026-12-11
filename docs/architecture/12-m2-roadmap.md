@@ -47,17 +47,18 @@ single owner-approved staging call observes provider behaviour (G-V1…G-V6) and
 assistant and credential (D-9 provider authorization), a reachable endpoint that captures the payloads, and the
 owner's approval of the call. B10's staging environment is one way to provide that endpoint. B5 is built and tested on
 its branch against mocked provider shapes; the captured payloads become its fixtures and the adversarial bind tests run
-against them (G15) before B5 merges ([06](06-vapi-ingress.md) "Implementation gates", unchanged), which also makes
-ADR-0005 final. Open points for B5's design: what creates the server-created call that G-V5 needs before B5 merges
-(for example a harness), and whether the spoken-output-integrity check can be observed before B5 merges. This adds no
-merge dependency.
+against them (G15) before B5 merges ([06](06-vapi-ingress.md) "Implementation gates", unchanged), which also clears
+ADR-0005's provisional points (its acceptance stays with the owner). Open points for B5's design: what creates the
+server-created call that G-V5 needs before B5 merges (for example a harness), and whether the spoken-output-integrity
+check can be observed before B5 merges; if it cannot, a further owner-approved call validates it before the D-14
+release gate. This adds no merge dependency.
 
 **D-4 reconciliation (owner, 2026-12-11).** Each package reconciles its part with the D-4 values (transcript text 90
 days then metadata only, no raw audio storage, audit logs one year, 30-day deletion grace); no provider setting
 changes outside its package and authorization.
 
 - **B5:** Vapi recording, transcript and call-log storage settings, and the retention of Vapi and its
-  sub-processors, reconciled with D-4 (observed under G-V4 in the D-9 call); turn text kept and expired per D-4.
+  sub-processors, reconciled with D-4 (observed under G-V4 in the D-9 call); turn text stored for D-4 expiry (the expiry job is in B8).
 - **B8:** deletion behaviour reconciled with the 30-day grace, including provider-side call records; privacy
   disclosure text stating the D-4 periods and the processors involved, for the iOS surface (M4). ADR-0009's other
   mechanics (soft delete, anonymization, export, purge schedules) remain proposed.
@@ -262,7 +263,7 @@ the decision records are marked `accepted` or the dependent PR starts:
 | D-5 | Backups: provider daily plus nightly external dump; PITR add-on yes or no | **Approved in principle by the owner on 2026-12-11:** provider daily backups plus nightly encrypted external dumps, no PITR for the initial pilot, subject to documented recovery objectives and successful restore validation | ADR-0008, B10 |
 | D-6 | Export `hackutd` table counts read-only; approve retirement; owner decides on live database | **Conditionally approved by the owner on 2026-12-11:** retire SpacetimeDB after the required read-only export, dependency verification and successful cutover; no live database change without authorization | ADR-0007, B9 |
 | D-7 | Hosting: Render paid production instance and a staging instance; error-tracker vendor; budget (~$70–150/month) | **Approved in principle by the owner on 2026-12-11** for deployment planning with the $70–150/month operating budget; actual provider pricing and variable costs to be verified; no purchase or provisioning without explicit authorization | ADR-0008, B10 |
-| D-8 | Brain: serve-time PostgreSQL gate, tombstone-first withdrawal, quarantine and reapproval rule; pilot corpus and rights owner; knowledge model and benchmark-gated retrieval | Approve ADR-0006 as amended by ADR-0010; name the pilot corpus and rights owner. **Partly resolved (owner, 2026-11-24):** the owner is the initial rights owner; the pilot corpus is not yet named and no real source has a recorded rights basis. **Architecture accepted by the owner on 2026-12-11:** ADR-0006 as amended by ADR-0010, at the architectural level, with D-13's detailed protocol gate preserved. Real-corpus acquisition is split off (B7 "D-8 split"); commercial connector architecture is deferred beyond V1. The Connected Apps page and landing page may communicate the future integration vision, clearly labeled as planned and subject to provider approval | B7a–f engineering (D-8 part cleared; D-13 still gates B7c–f); real ingestion, publication and real-world field testing (acquisition) |
+| D-8 | Brain: serve-time PostgreSQL gate, tombstone-first withdrawal, quarantine and reapproval rule; pilot corpus and rights owner; knowledge model and benchmark-gated retrieval | Approve ADR-0006 as amended by ADR-0010; name the pilot corpus and rights owner. **Partly resolved (owner, 2026-11-24):** the owner is the initial rights owner; the pilot corpus is not yet named and no real source has a recorded rights basis. **Architecture accepted by the owner on 2026-12-11:** ADR-0006 as amended by ADR-0010, at the architectural level, with D-13's detailed protocol gate preserved. Real-corpus acquisition is split off (B7 "D-8 split"); commercial connector architecture is deferred beyond V1. The Connected Apps page and landing page may communicate the future integration vision, clearly labeled as planned and subject to provider approval | B7a–f engineering (D-8 part cleared; D-13 still gates B7c–f and B7a's publication-status and decision-counter schema elements); real ingestion, publication and real-world field testing (acquisition) |
 | D-9 | One staging Vapi assistant and one live call to validate G-V1…G-V6 and spoken-output integrity | Direction approved by the owner on 2026-11-22; no live call or provider change authorized yet | ADR-0005 final, B5 |
 | D-10 | Contract defaults D-06, D-07, D-09 | Approve | scope |
 | D-11 | Track A may start after this PR merges; A1 first | Approved | — |

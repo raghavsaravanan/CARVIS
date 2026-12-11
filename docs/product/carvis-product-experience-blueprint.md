@@ -6,6 +6,8 @@
 
 **Repository baseline:** `main` at `e807df7` (PR #27 merged); PRD revision 1.3 and V1 Product Experience Contract revision 1.4
 
+**Decision-state rows updated 2026-12-11** (owner decisions of that date); other statements remain at the baseline.
+
 **Owner:** Product/repository owner; acceptance pending
 
 ## 1. How to use this blueprint
