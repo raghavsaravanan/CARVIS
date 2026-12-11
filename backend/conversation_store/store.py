@@ -15,8 +15,10 @@ row locks. The store adds the application layer: every read filters by the calle
 any SQL (``invalid_input``). Refusals are mapped by constraint name only; any other database error propagates with the
 transaction rolled back.
 
-**Minimization.** Stored responses carry no vehicle text (the configuration stays in the snapshot, referenced by ID),
-and logs carry only fixed event names, codes, counts, an 8-hex conversation prefix and fingerprinted tool-call IDs.
+**Minimization.** The configuration stays in the snapshot, referenced by ID. A stored response is refused when it
+carries one of an exact, case-insensitive denylist of vehicle-bearing keys (``VEHICLE_KEYS``) at any depth or JSON
+encoded inside a string; other keys and free text are not inspected (B5 builds stored results from an allowlist). Logs
+carry only fixed event names, codes, counts, an 8-hex conversation prefix and fingerprinted tool-call IDs.
 
 Every SQL statement is a module constant, so tests that step a race on a raw connection replay exactly these
 statements.
@@ -68,7 +70,10 @@ for _table in ("conversations", "calls", "turns", "webhook_events"):
                       f"{_table}_conversation_open": CONVERSATION_ENDED,
                       f"{_table}_call_current": CALL_NOT_CURRENT})
 _REFUSALS.update({"conversations_snapshot_visible": NOT_FOUND, "calls_conversation_visible": NOT_FOUND,
-                  "turns_call_visible": NOT_FOUND, "webhook_events_call_visible": NOT_FOUND})
+                  "turns_call_visible": NOT_FOUND, "webhook_events_call_visible": NOT_FOUND,
+                  # A grounded_turn_id that is not a turn of this conversation (the only foreign key the store's input
+                  # can reach; every other link column is derived by an admit trigger before its FK is checked).
+                  "conversations_grounded_turn_fk": INVALID_INPUT})
 # The database's input bounds (CHECK constraints named ``<table>_<column>_value``) are a second layer behind the checks
 # below; reaching one is still invalid input, never a database failure.
 _INPUT_CHECKS = ("conversations_", "turns_", "webhook_events_")
@@ -563,11 +568,17 @@ class DurableConversationStore:
     async def _persist(self, session, user, capture, turn_sql, turn_params, event_params, changes):
         workspaces = self._workspaces(session)
         turn_id = None
+        updated = None
+        update = update_conversation(tuple(changes))
         try:
+            # One SAVEPOINT for the turn, the event and the state: a refusal of any of them undoes all three.
             async with session.begin_nested():
                 if turn_sql is not None:
                     turn_id = (await session.execute(text(turn_sql), turn_params)).scalar_one()
                 await session.execute(text(INSERT_EVENT), event_params)
+                updated = (await session.execute(text(update), {
+                    "conversation": capture.conversation_id, "call": capture.call_id, "u": user.user_id,
+                    "ws": workspaces, **changes})).first()
         except DBAPIError as exc:
             _, constraint = _diagnostics(exc)
             if constraint in DUPLICATE_KEYS:
@@ -581,9 +592,7 @@ class DurableConversationStore:
             if code is None:
                 raise
             return Refused(code)
-        update = update_conversation(tuple(changes))
-        if (await session.execute(text(update), {"conversation": capture.conversation_id, "call": capture.call_id,
-                                                 "u": user.user_id, "ws": workspaces, **changes})).first() is None:
+        if updated is None:
             raise ConversationRefused(CONVERSATION_ENDED)  # unreachable: the admit trigger holds the conversation
         return Released({}, turn_id)
 
