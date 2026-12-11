@@ -37,9 +37,12 @@ alert, load-measured sizing.
 
 ## Owner note (2026-12-11)
 
-Owner's words. D-5: "Approved in principle: Provider daily backups plus nightly encrypted external
-dumps. No PITR for the initial pilot, subject to documented recovery objectives and successful
-restore validation." D-7: "Approved in principle: deployment planning with the proposed $70–150/month
-operating budget. Verify actual provider pricing and variable costs. No purchases or provisioning
-without explicit authorization." The record stays proposed until those conditions are met and the
-owner accepts it.
+Roadmap D-5, approved in principle. The owner's words: "Provider daily backups plus nightly encrypted external
+dumps. No PITR for the initial pilot, subject to documented recovery objectives and successful restore
+validation."
+
+Roadmap D-7, approved in principle. The owner's words: "Proceed with deployment planning using the proposed
+$70–150/month operating budget. Verify actual provider pricing and variable costs. No purchases or provisioning
+without explicit authorization."
+
+The record stays proposed until those conditions are met and the owner accepts it.

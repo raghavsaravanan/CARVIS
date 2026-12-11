@@ -35,27 +35,16 @@ data.
 
 ## Owner note (2026-12-11)
 
-Roadmap D-4, owner's words: "Approved: transcript text retained for 90 days, then metadata only; no
-raw audio storage; audit logs retained for one year; deletion grace period of 30 days. Ensure external
-processor retention settings, privacy disclosures and deletion behavior are reconciled with this
-policy. Record D-4 as a B5 dependency."
+Roadmap D-4, approved. The owner's words:
 
-Accepted (D-4 only): transcript text kept 90 days, then metadata only; no raw audio stored; audit
-events kept one year; account deletion grace of 30 days. Still proposed (not decided by the owner):
-feedback kept until the user deletes it or the account, audit anonymization on account deletion,
-shop-workspace transfer or refusal, the export endpoint, webhook dedupe rows purged after 14 days and
-jobs after 30.
+> Approve the proposed retention policy:
+> - transcript text retained for 90 days, then metadata only;
+> - no raw audio storage;
+> - audit logs retained for one year;
+> - deletion grace period of 30 days.
+>
+> Ensure external processor retention settings, privacy disclosures and deletion behavior are reconciled with this
+> policy. Record D-4 as a B5 dependency.
 
-Reconciliation checklist (this note changes no provider setting; each item lands with its package):
-
-- [ ] **B5:** Vapi recording off (no raw audio), transcript and call-log storage at the minimum or
-  Zero-Data-Retention, and Vapi's retention of call records (and of its transcriber, model and voice
-  sub-processors) compared with the 90-day limit; observed under gate G-V4 in the D-9 staging call.
-- [ ] **B5:** turn text stored only in `turns`, never in logs, and nulled after 90 days while
-  metadata and outcome remain.
-- [ ] **B10:** Supabase backup and log retention, the nightly dump's retention (ADR-0008) and the
-  error tracker's retention and scrubbing (no transcripts) set and documented against this policy.
-- [ ] **B8:** deletion behaviour: soft delete, 30-day grace, purge, audit anonymization and one-year
-  audit expiry, plus deletion or expiry of provider-side call records; verified in staging (G8).
-- [ ] **B8:** privacy disclosure text stating these periods, the processors involved and how long
-  purged data persists in backups, ready for the iOS surface (M4) before field use.
+Scope: only those four values are accepted; every other default in this record remains proposed. Reconciliation
+work is assigned in [`12-m2-roadmap.md`](../architecture/12-m2-roadmap.md) (B5, B8, B10).
