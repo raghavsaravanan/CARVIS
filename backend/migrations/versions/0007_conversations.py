@@ -13,12 +13,15 @@ B4 is non-serving: nothing at runtime writes these tables until B5 wires the sto
   creating one ends the user's other open conversations and their calls in the same transaction (a per-user advisory
   lock serializes creates; the partial unique index ``conversations_one_open_per_user`` is the structural backstop).
 - ``conversations_guard``: an ended conversation is terminal; identity and the snapshot are immutable; every update
-  needs the conversation's owner, except an *internal cascade* (``pg_trigger_depth() > 1``) that only ends the
-  conversation with a cascade reason (switch, archive). Ending clears the derived state and bumps ``state_version``.
+  needs the conversation's owner, except the archive cascade: a non-owner may only end it, with ``vehicle_archived``,
+  while its vehicle is archived in the database at that moment (re-derived in the guard, never inferred from trigger
+  depth, which a caller can raise with a trigger on its own temporary table). Ending clears the derived state and bumps
+  ``state_version``.
 - Ending a conversation ends its open calls (``conversations_end_calls``); archiving a vehicle ends the open
   conversations on its snapshots (``vehicles_end_conversations``), both in the same transaction.
 - A call is created only on an open, owned conversation of a current, non-archived vehicle and supersedes the open call
-  (``calls_admit``); ``calls_guard`` keeps ended calls terminal and allows only the owner's end, or a cascade end.
+  (``calls_admit``); ``calls_guard`` keeps ended calls terminal and allows only the owner's end, or a non-owner end
+  with ``conversation_ended`` once the call's conversation has ended (the cascade's precondition, re-derived).
 - A turn or a webhook event is admitted only while its call is the conversation's open call, the conversation is
   open and owned, and the vehicle is not archived and still at the snapshot's version, checked under row locks taken in
   the global order vehicle → conversation → call (``turns_admit``, ``webhook_events_admit``).
@@ -316,6 +319,7 @@ CONVERSATIONS_GUARD = f"""
 CREATE FUNCTION {S}.conversations_guard() {HEADER}
 DECLARE
   v_user pg_catalog.uuid := {USER};
+  v_archived pg_catalog.timestamptz;
 BEGIN
   -- 1. An ended conversation is terminal for every role (nothing reopens it).
   IF OLD.ended_at IS NOT NULL THEN
@@ -327,17 +331,27 @@ BEGIN
      OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
     {_refuse("55000", "conversations_identity_immutable", "conversation refused: identity columns are immutable")}
   END IF;
-  -- 3. The end transition: nothing else may change; the owner may end for any reason, an internal cascade (a CARVIS
-  --    trigger's statement, never the caller's own) only for a cascade reason. The clearing below is the guard's own
-  --    work and is never checked against the owner.
+  -- 3. The end transition: nothing else may change; the owner may end for any reason (a switch ends only the
+  --    caller's own conversations). A non-owner end is admitted only as the archive cascade, by its precondition
+  --    re-derived here: reason vehicle_archived and the conversation's vehicle archived now, read FOR SHARE (the
+  --    archiving transaction already holds the row; anyone else waits for a concurrent restore). Trigger depth is no
+  --    authority: a caller can raise it with a trigger on its own temporary table. The clearing below is the guard's
+  --    own work and is never checked against the owner.
   IF NEW.ended_at IS NOT NULL THEN
     IF (pg_catalog.to_jsonb(NEW) - ARRAY['ended_at', 'end_reason']::pg_catalog.text[])
        IS DISTINCT FROM (pg_catalog.to_jsonb(OLD) - ARRAY['ended_at', 'end_reason']::pg_catalog.text[]) THEN
       {_refuse("55000", "conversations_end_only", "conversation refused: ending changes nothing else")}
     END IF;
-    IF NOT ((v_user IS NOT NULL AND OLD.user_id = v_user)
-            OR (pg_catalog.pg_trigger_depth() > 1 AND NEW.end_reason IN ('superseded', 'vehicle_archived'))) THEN
-      {_refuse("42501", "conversations_owner_only", "conversation refused: only its owner may change it")}
+    IF v_user IS NULL OR OLD.user_id <> v_user THEN
+      IF NEW.end_reason IS DISTINCT FROM 'vehicle_archived' THEN
+        {_refuse("42501", "conversations_owner_only", "conversation refused: only its owner may change it")}
+      END IF;
+      SELECT v.archived_at INTO v_archived FROM {S}.vehicle_snapshots AS s
+        JOIN {S}.vehicles AS v ON v.id = s.vehicle_id AND v.workspace_id = s.workspace_id
+        WHERE s.id = OLD.vehicle_snapshot_id AND s.workspace_id = OLD.workspace_id FOR SHARE OF v;
+      IF v_archived IS NULL THEN
+        {_refuse("42501", "conversations_owner_only", "conversation refused: only its owner may change it")}
+      END IF;
     END IF;
     NEW.ended_at := pg_catalog.now();
     {" ".join(f"NEW.{name} := NULL;" for name in DERIVED)}
@@ -424,6 +438,7 @@ CREATE FUNCTION {S}.calls_guard() {HEADER}
 DECLARE
   v_user pg_catalog.uuid := {USER};
   v_owner pg_catalog.uuid;
+  v_conversation_ended pg_catalog.timestamptz;
 BEGIN
   -- 1. Ended and failed calls are terminal.
   IF OLD.status IN ('ended', 'failed') THEN
@@ -441,12 +456,14 @@ BEGIN
         IS DISTINCT FROM (pg_catalog.to_jsonb(OLD) - ARRAY['status', 'ended_at', 'end_reason']::pg_catalog.text[]) THEN
     {_refuse("55000", "calls_end_only", "call refused: only ending a call is allowed")}
   END IF;
-  -- 4. The owner rule on every update; conversations.user_id is immutable, so it is read without a lock.
-  SELECT c.user_id INTO v_owner FROM {S}.conversations AS c
+  -- 4. The owner rule on every update. A non-owner end is admitted only as the conversation-end cascade, by its
+  --    precondition re-derived here: status ended, reason conversation_ended, and the call's conversation ended. Both
+  --    columns read are monotonic (user_id immutable; ended_at terminal once set), so no lock is needed: an end not
+  --    yet committed by another transaction reads as open and is refused. Trigger depth is no authority.
+  SELECT c.user_id, c.ended_at INTO v_owner, v_conversation_ended FROM {S}.conversations AS c
     WHERE c.id = OLD.conversation_id AND c.workspace_id = OLD.workspace_id;
   IF NOT ((v_user IS NOT NULL AND v_owner = v_user)
-          OR (pg_catalog.pg_trigger_depth() > 1 AND NEW.status = 'ended'
-              AND NEW.end_reason IN ('superseded', 'conversation_ended'))) THEN
+          OR (NEW.status = 'ended' AND NEW.end_reason = 'conversation_ended' AND v_conversation_ended IS NOT NULL)) THEN
     {_refuse("42501", "calls_owner_only", "call refused: only its owner may change it")}
   END IF;
   NEW.ended_at := pg_catalog.now();

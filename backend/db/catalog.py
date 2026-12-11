@@ -36,8 +36,9 @@ Rules (both CARVIS schemas, ``carvis`` and ``carvis_migrations``):
 - while ``carvis.conversations`` exists (M2 B4, revision 0007 on), the conversation triggers match
   :data:`CONVERSATION_TRIGGERS` exactly (function, full ``tgtype``, ``UPDATE OF`` columns, presence of ``WHEN``,
   enabled), and the non-internal triggers on the conversation tables and on ``vehicles`` are exactly those plus
-  ``vehicles_guard``. The guards admit a non-owner end only from a trigger's own statement
-  (``pg_trigger_depth() > 1``), which is sound only while no other trigger can issue DML on these tables. Earlier
+  ``vehicles_guard``. (The guards admit a non-owner end only when the cascade's precondition holds in the database,
+  re-derived in the guard; they do not rely on trigger depth, which a caller can raise through a trigger on its own
+  temporary table, so this rule guards drift rather than authority.) Earlier
   revisions (0005, 0006) have ``vehicles`` without these triggers, so the rule is conditional, like
   :data:`GARAGE_ROUTINE_ACLS`.
 """
