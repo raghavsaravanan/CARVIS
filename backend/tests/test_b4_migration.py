@@ -1222,6 +1222,8 @@ def test_no_principal_cannot_update_a_conversation_or_call(scratch, people):
     for statement, constraint in (
             (f"UPDATE carvis.conversations SET pending_question = 'x' WHERE id = '{c['conversation']}'",
              "conversations_owner_only"),
+            (f"UPDATE carvis.conversations SET ended_at = now(), end_reason = 'user' WHERE id = '{c['conversation']}'",
+             "conversations_owner_only"),
             (f"UPDATE carvis.calls SET status = 'ended', ended_at = now(), end_reason = 'app' "
              f"WHERE id = '{c['call']}'", "calls_owner_only")):
         with psycopg.connect(scratch.db_admin) as conn:
@@ -1230,7 +1232,8 @@ def test_no_principal_cannot_update_a_conversation_or_call(scratch, people):
             with pytest.raises(psycopg.Error) as exc:
                 conn.execute(statement)
         assert refused(exc) == ("42501", constraint), statement
-    assert conversation_row(scratch, c["conversation"])["pending_question"] is None
+    row = conversation_row(scratch, c["conversation"])
+    assert row["pending_question"] is None and row["ended_at"] is None
     assert call_row(scratch, c["call"])["status"] == "created"
 
 
