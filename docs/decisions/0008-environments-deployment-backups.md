@@ -1,6 +1,6 @@
 # 0008. Environments, deployment, backups and cost
 
-- **Status:** proposed (prices and plan limits to be re-verified)
+- **Status:** proposed (approved in principle by the owner, 2026-12-11; roadmap D-5 and D-7; prices and plan limits to be re-verified; owner note below)
 - **Date:** 2026-11-15
 - **Resolves:** PRD §15.2 engineering gates; contract §10 device/deployment
 - **Supersedes:** none
@@ -34,3 +34,15 @@ expand/contract rules in ADR-0001.
 
 Gates G3–G7 and G13: staging live-call, timed restore, migration rollback, secret rotation, synthetic
 alert, load-measured sizing.
+
+## Owner note (2026-12-11)
+
+Roadmap D-5, approved in principle. The owner's words: "Provider daily backups plus nightly encrypted external
+dumps. No PITR for the initial pilot, subject to documented recovery objectives and successful restore
+validation."
+
+Roadmap D-7, approved in principle. The owner's words: "Proceed with deployment planning using the proposed
+$70–150/month operating budget. Verify actual provider pricing and variable costs. No purchases or provisioning
+without explicit authorization."
+
+Recorder's note: the record stays proposed until those conditions are met and the owner accepts it.
