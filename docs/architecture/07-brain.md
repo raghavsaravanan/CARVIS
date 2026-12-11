@@ -333,8 +333,8 @@ reconcile.
   served to validate the experience only through a server-issued Stage S mode bound to a dedicated synthetic
   workspace: never part of any real workspace's or the global scope resolution; labeled "simulated" in spoken
   and displayed output and durably in turns, history, evidence cards and feedback; never shown as verified;
-  never counted as coverage or as Stage R or C evidence. The owner approved this direction on 2026-12-11 (roadmap D-20);
-  B7a's design review finalizes the mechanism, which must be settled before B7a design acceptance, any B7c publication decision that encodes the synthetic partition, or
+  never counted as coverage or as Stage R or C evidence. The mechanism is open (roadmap D-20) and must be
+  settled before B7a design acceptance, any B7c publication decision that encodes the synthetic partition, or
   any Stage S serving run.
 
 ## Retrieval layers
