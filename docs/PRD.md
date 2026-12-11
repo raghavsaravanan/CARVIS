@@ -2,7 +2,7 @@
 ## Product Requirements Document
 **Conversational Automotive Repair & Visual Intelligence System**
 
-**Document revision:** 1.3 — Draft for Review (revision 1.0: November 14, 2026)
+**Document revision:** 1.4 — Draft for Review (revision 1.0: November 14, 2026)
 **Date:** November 14, 2026 · terminology revised November 15, 2026
 **Product stage:** Hackathon prototype → Field-testable product
 **V1:** The first complete field-testable CARVIS release — iOS / Audio-First / TestFlight
@@ -14,6 +14,8 @@
 **Revision 1.2** (November 23, 2026) refers to the pilot participant by role ("the pilot technician") instead of by name, and marks the two §18 decisions that accepted decision records have resolved. All requirement IDs, priorities, acceptance criteria, and scope are unchanged.
 
 **Revision 1.3** (November 24, 2026) records the owner's product direction of that date: CARVIS's positioning as a conversational intelligence layer (§2.2), development principle P-09 (§5), validation stages S, R and C as provenance labels (§14.0), and conversational vehicle identification as a conditional V1 enhancement (CAR-019, §7.2, §8.2). V1 scope, existing requirement IDs, priorities, acceptance criteria and §14.3 targets are unchanged.
+
+**Revision 1.4** (December 11, 2026) marks the §18 audio/transcript retention decision partly resolved by the owner's roadmap D-4 decision of that date (ADR-0009 accepted for those values only). All requirement IDs, priorities, acceptance criteria, and scope are unchanged.
 
 ---
 
@@ -905,7 +907,7 @@ The following decisions, except those marked resolved, remain unresolved and sho
 | Initial vehicle data coverage | Select specific supported configurations based on the pilot technician's work | Pilot preparation |
 | Repair-information licensing | Contact ALLDATA and alternative authorized providers | Business / external |
 | First shop integration | Defer until a supported authorization route exists | Post-V1 or earlier if available |
-| Audio/transcript retention | Minimal retention with clear consent and deletion rules | Security / legal review |
+| Audio/transcript retention | Minimal retention with clear consent and deletion rules. **Partly resolved:** roadmap D-4 (owner, 2026-12-11; [ADR-0009](decisions/0009-retention-and-privacy.md) accepted for these values only): transcript text 90 days then metadata only, no raw audio storage, audit logs one year, 30-day deletion grace; consent wording and ADR-0009's other defaults stay open | Security / legal review |
 | Team ownership and contributions | Confirm responsibilities and IP arrangements | Before major development |
 | Public App Store release | Decide after TestFlight evidence and compliance review | Post-V1 |
 | Pricing and commercial packaging | Base on measured value, provider costs, and customer willingness to pay | Post-V1 |

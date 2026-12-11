@@ -56,7 +56,7 @@ PostgreSQL with SQLAlchemy 2 and Alembic. Supabase is the host and OIDC issuer (
 with Apple; accepted ADR-0002) **used strictly as plain PostgreSQL plus an OIDC issuer**: the Data API is disabled,
 `anon`/`authenticated` privileges are revoked, the service-role key never reaches iOS, and our
 Alembic chain owns the schema. FastAPI validates JWTs provider-agnostically (issuer, audience,
-expiry, JWKS) so the issuer can be replaced. SpacetimeDB retirement is proposed ([ADR-0007](../decisions/0007-retire-spacetimedb.md)) and not yet decided.
+expiry, JWKS) so the issuer can be replaced. SpacetimeDB retirement is proposed ([ADR-0007](../decisions/0007-retire-spacetimedb.md)) and conditionally approved by the owner (D-6, 2026-12-11): after the read-only export, dependency verification and successful cutover.
 
 ## External reference review (pattern level only)
 

@@ -1,6 +1,6 @@
 # 0007. Retire SpacetimeDB
 
-- **Status:** proposed
+- **Status:** proposed (conditionally approved by the owner, 2026-12-11; roadmap D-6; owner note below)
 - **Date:** 2026-11-15
 - **Resolves:** PRD open decision on realtime store; contract D-08
 - **Supersedes:** none
@@ -31,3 +31,9 @@ PRs; no data is lost because nothing authoritative is stored.
 ## Verification
 
 Suite green with `SPACETIMEDB_*` unset; `/vision-query` contract test unchanged; gate G12.
+
+## Owner note (2026-12-11)
+
+Roadmap D-6, conditionally approved. The owner's words: "Retire SpacetimeDB after the required read-only
+export, dependency verification and successful cutover. No live database changes without authorization."
+Recorder's note: the record stays proposed until those conditions are met and the owner accepts it.

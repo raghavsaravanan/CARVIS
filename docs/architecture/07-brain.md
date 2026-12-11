@@ -15,7 +15,7 @@ gains Postgres-backed decisions and an authenticated reviewer identity.
 
 ## Serve-time rule (mandatory requirements; detailed protocol proposed)
 
-Status: ADR-0006 and ADR-0010 are `proposed` (roadmap D-8 open). The requirements below were
+Status: ADR-0006 as amended by ADR-0010 is accepted at the architectural level (owner, 2026-12-11, roadmap D-8). The requirements below were
 approved by the owner on 2026-11-22 (roadmap D-13, at requirement level, including the
 delivery-window residual for V1). The detailed evidence-state and distributed-consistency protocol
 that implements them (record-class decision table, evaluation-stage precedence, witness protocol and
@@ -91,7 +91,7 @@ missing from the projection must never hide a conflict, a withdrawal or a missin
    operation mapping, which re-enters requirement 1, or order equivalent citations inside the
    evaluated set. It never adds a record, removes one, or chooses the scope.
 9. **No bypass.** If the gate cannot run, the outcome is `brain_unavailable` (quarantine). This
-   replaces the "disable the gate by flag" rollback in proposed
+   replaces the "disable the gate by flag" rollback in
    [ADR-0006](../decisions/0006-brain-ownership-and-restore-safety.md) for the serve path
    ([ADR-0010](../decisions/0010-brain-knowledge-model-and-retrieval.md)). Proposed records authorize
    no implementation; ADR-0006 is accepted only as amended by ADR-0010 (roadmap D-8), and where their
@@ -333,8 +333,8 @@ reconcile.
   served to validate the experience only through a server-issued Stage S mode bound to a dedicated synthetic
   workspace: never part of any real workspace's or the global scope resolution; labeled "simulated" in spoken
   and displayed output and durably in turns, history, evidence cards and feedback; never shown as verified;
-  never counted as coverage or as Stage R or C evidence. The mechanism is open (roadmap D-20) and must be
-  settled before B7a design acceptance, any B7c publication decision that encodes the synthetic partition, or
+  never counted as coverage or as Stage R or C evidence. The owner approved this direction on 2026-12-11 (roadmap
+  D-20); its details are left to B7a's design review and must be settled before B7a design acceptance, any B7c publication decision that encodes the synthetic partition, or
   any Stage S serving run.
 
 ## Retrieval layers

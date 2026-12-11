@@ -1,6 +1,6 @@
 # CARVIS V1 backend architecture (milestone M1)
 
-**Status:** proposed for owner review, except the accepted decision records [ADR-0001](../decisions/0001-single-store-postgresql.md) (owner, 2026-11-22), [ADR-0002](../decisions/0002-identity-provider-and-token-model.md), [ADR-0003](../decisions/0003-tenancy-and-row-level-security.md) and [ADR-0004](../decisions/0004-api-versioning-and-error-envelope.md) (owner, 2026-11-23). Proposed ADR-0006's serve path is amended by proposed ADR-0010. Documentation only: no application code, migration, provider
+**Status:** proposed for owner review, except the accepted decision records [ADR-0001](../decisions/0001-single-store-postgresql.md) (owner, 2026-11-22), [ADR-0002](../decisions/0002-identity-provider-and-token-model.md), [ADR-0003](../decisions/0003-tenancy-and-row-level-security.md) and [ADR-0004](../decisions/0004-api-versioning-and-error-envelope.md) (owner, 2026-11-23), and [ADR-0009](../decisions/0009-retention-and-privacy.md) for the roadmap D-4 retention values only, its other defaults still proposed (owner, 2026-12-11). ADR-0006, as amended by ADR-0010, is accepted at the architectural level (owner, 2026-12-11); the detailed evidence protocol stays proposed (roadmap D-13). Documentation only: no application code, migration, provider
 configuration, or infrastructure changed in the PR that introduces these files. The owner approved
 the direction in principle on 2026-11-15; each decision record stays `proposed` until the owner moves
 it to `accepted` ([`../decisions/README.md`](../decisions/README.md)).
@@ -9,7 +9,7 @@ Authority: this set refines, and never overrides, [`../PRD.md`](../PRD.md) and t
 [V1 Product Experience Contract](../product/v1-product-experience-contract.md) (§7 data/access, §8
 V1 boundary, §11 M1 deliverables). Contract decision D-11 (identity/database vendors) is resolved by accepted ADR-0001 and ADR-0002,
 and the store half of D-08 (single transactional store) by accepted ADR-0001. D-12 (retention)
-remains a **proposal** only (ADR-0009).
+is partly resolved by roadmap D-4 (owner, 2026-12-11); the rest of ADR-0009, including feedback retention, remains a **proposal**.
 
 ## Evidence labels
 
@@ -56,7 +56,9 @@ architecture that scales without fundamental redesign, nothing more than necessa
 | [12-m2-roadmap.md](12-m2-roadmap.md) | Track A / Track B PR sequence, B7a–f, R3, M3 acquisition, owner decisions, B1 contract |
 
 Decision records: [`../decisions/`](../decisions/) 0001–0010. ADR-0001 was accepted by the owner on
-2026-11-22 and ADR-0002 to ADR-0004 on 2026-11-23; ADR-0005 to ADR-0010 remain `proposed`.
+2026-11-22 and ADR-0002 to ADR-0004 on 2026-11-23. On 2026-12-11 the owner accepted ADR-0006 as amended by ADR-0010
+at the architectural level (detailed evidence protocol still proposed, D-13) and ADR-0009 for the D-4 retention values
+only; ADR-0005, ADR-0007 and ADR-0008 remain `proposed`. Each record's status line is authoritative.
 
 ## Scope guard for V1
 

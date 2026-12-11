@@ -54,14 +54,16 @@ flowchart LR
 | FastAPI backend (`backend/`) | The single application API and policy enforcement point: authentication, tenant authorization, conversation orchestration, verification and refusals | [ADR-0002](docs/decisions/0002-identity-provider-and-token-model.md), [ADR-0004](docs/decisions/0004-api-versioning-and-error-envelope.md) (accepted) |
 | PostgreSQL | The single transactional store for users, workspaces, vehicles, conversations and audit data, with forced row-level security as a second isolation layer | [ADR-0001](docs/decisions/0001-single-store-postgresql.md), [ADR-0003](docs/decisions/0003-tenancy-and-row-level-security.md) (accepted) |
 | Supabase | Hosts PostgreSQL and acts only as the OIDC token issuer; the app never talks to the database | [ADR-0002](docs/decisions/0002-identity-provider-and-token-model.md) (accepted) |
-| Qdrant | Evidence index for reviewed knowledge; never holds identity or transactions | [ADR-0001](docs/decisions/0001-single-store-postgresql.md) (accepted); its role as a rebuildable projection of PostgreSQL knowledge is part of the proposed Brain design below |
-| CARVIS Brain | Operator-reviewed knowledge with PostgreSQL as its authority and Qdrant as a rebuildable projection, checked at serve time; whether a discovery layer beyond exact retrieval is adopted is decided by benchmark | [ADR-0006](docs/decisions/0006-brain-ownership-and-restore-safety.md), [ADR-0010](docs/decisions/0010-brain-knowledge-model-and-retrieval.md) (proposed) |
+| Qdrant | Evidence index for reviewed knowledge; never holds identity or transactions | [ADR-0001](docs/decisions/0001-single-store-postgresql.md) (accepted); its role as a rebuildable projection of PostgreSQL knowledge is part of the Brain architecture below |
+| CARVIS Brain | Operator-reviewed knowledge with PostgreSQL as its authority and Qdrant as a rebuildable projection, checked at serve time; whether a discovery layer beyond exact retrieval is adopted is decided by benchmark | [ADR-0006](docs/decisions/0006-brain-ownership-and-restore-safety.md), [ADR-0010](docs/decisions/0010-brain-knowledge-model-and-retrieval.md) (accepted at the architectural level; detailed evidence protocol proposed) |
 | Vapi | Conversational voice transport; it calls FastAPI tools and is never an authority for tenant, vehicle or facts | [PRD](docs/PRD.md); webhook authentication and call binding in [ADR-0005](docs/decisions/0005-vapi-ingress-and-call-binding.md) (proposed) |
 | NVIDIA Nemotron, Meta Wearables | Optional visual context and an optional wearable adapter; neither is a V1 prerequisite or a source of repair facts | [PRD](docs/PRD.md) |
 
 The repository also contains a SpacetimeDB module (`backend/spacetimedb/`). Today it receives only
 best-effort telemetry, and the target design does not depend on it; its retirement is proposed in
-[ADR-0007](docs/decisions/0007-retire-spacetimedb.md) and not yet decided. The full design, with trust boundaries and
+[ADR-0007](docs/decisions/0007-retire-spacetimedb.md) and conditionally approved by the owner (roadmap D-6, 2026-12-11):
+it follows the required read-only export, dependency verification and successful cutover, and no live database change
+happens without authorization. The full design, with trust boundaries and
 flows, is in [`docs/architecture/`](docs/architecture/README.md).
 
 ## Knowledge safety

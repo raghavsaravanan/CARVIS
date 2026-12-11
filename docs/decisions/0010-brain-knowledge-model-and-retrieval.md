@@ -1,6 +1,6 @@
 # 0010. Brain knowledge model, authoritative scope and benchmark-gated retrieval
 
-- **Status:** proposed
+- **Status:** accepted at the architectural level as the amendment to [ADR-0006](0006-brain-ownership-and-restore-safety.md) (owner, 2026-12-11; roadmap D-8); the detailed evidence protocol stays proposed until the owner's D-13 acceptance, and the R3 thresholds stay proposed (D-15)
 - **Date:** 2026-11-22
 - **Resolves:** nothing alone. Contributes to roadmap D-8 with
   [ADR-0006](0006-brain-ownership-and-restore-safety.md); D-8 stays open (it also covers the pilot
@@ -73,3 +73,10 @@ The authoritative-scope, tombstone, alias-swap and restore acceptance cases in
 instance; the existing `test_specs_v2.py` and `test_ride_height.py` safety contract unchanged; the R3
 safety suite with zero unsupported numerical, wrong-vehicle, conflicting or incomplete-as-complete
 answers.
+
+## Owner note (2026-12-11)
+
+Roadmap D-8, owner's words: "Accept ADR-0006 as amended by ADR-0010 at the architectural level,
+preserving D-13's outstanding detailed protocol acceptance gate." D-13: "Proceed with the T4 evidence
+protocol design review as part of B7a. Resolve F1–F3 and present the reviewed protocol for my explicit
+acceptance before implementing dependent behavior."
