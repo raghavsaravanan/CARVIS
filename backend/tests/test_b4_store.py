@@ -684,3 +684,16 @@ def test_an_open_conversation_in_a_workspace_the_user_left_blocks_creates(scratc
     assert run_store(login, steps) == "conversation_conflict"
     assert conversation_row(scratch, c["conversation"])["ended_at"] is None
     assert count(scratch, "conversations") == 1
+
+
+def test_the_state_update_statement_never_targets_another_members_conversation(scratch, people):
+    """T-STATE-2 (I-24, I-30), statement level: ``update_conversation`` run by a on c's conversation (shared workspace,
+    visible under RLS) matches no row, so the store sees "not current" rather than the guard's refusal."""
+    from tests.test_b4_migration import ctx, driver, tenant_connection
+    c = chain(scratch, people, "c", workspace=people["ws"])
+    with tenant_connection(scratch, people, "a") as conn:
+        row = conn.execute(driver(cs.update_conversation(("work_component",))), {
+            "conversation": c["conversation"], "call": c["call"], "u": people["a"], "work_component": "brakes",
+            "ws": [uuid.UUID(w) for w in ctx(people, "a")["app.workspace_ids"].strip("{}").split(",")]}).fetchone()
+    assert row is None
+    assert conversation_row(scratch, c["conversation"])["work_component"] is None

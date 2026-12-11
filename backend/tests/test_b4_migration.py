@@ -633,6 +633,16 @@ def test_grounded_turn_must_belong_to_the_conversation(scratch, people):
                                   f"WHERE id = '{c2['conversation']}'", fetch=False)
 
 
+def test_an_end_reason_needs_an_end(scratch, people):
+    """T-TERM-1 (I-19): the guard refuses an end reason on an open conversation before the CHECK would."""
+    c = chain(scratch, people, "a")
+    with pytest.raises(psycopg.Error) as exc:
+        app(scratch, people, "a", f"UPDATE carvis.conversations SET end_reason = 'user' WHERE id = '{c['conversation']}'",
+            fetch=False)
+    assert refused(exc) == ("55000", "conversations_end_only")
+    assert conversation_row(scratch, c["conversation"])["end_reason"] is None
+
+
 def test_an_ended_conversation_is_terminal_for_every_role(scratch, people):
     """T-TERM-1 (I-19): as carvis_app and as the owner with forced RLS lifted."""
     c = chain(scratch, people, "a")
@@ -781,6 +791,42 @@ def test_event_is_refused(scratch, people, condition, suffix):
     with pytest.raises(psycopg.Error) as exc:
         add_event(scratch, people, "a", c["call"])
     assert refused(exc) == ("55000", f"webhook_events_{suffix}")
+    assert count(scratch, "webhook_events") == 0
+
+
+def _foreign(scratch, people, whose):
+    """Another tenant's chain (b's, invisible to a) or a co-member's (c's, in the shop workspace a also belongs to)."""
+    return chain(scratch, people, "b") if whose == "other_tenant" else chain(scratch, people, "c", workspace=people["ws"])
+
+
+@pytest.mark.parametrize("whose", ["other_tenant", "co_member"])
+def test_start_call_is_refused_for_an_invisible_or_foreign_conversation(scratch, people, whose):
+    """T-CALL-1 (I-29, I-30): a's call on another tenant's conversation, or on a co-member's, is refused exactly like a
+    missing conversation (23503 calls_conversation_visible), and nothing changes."""
+    c = _foreign(scratch, people, whose)
+    with pytest.raises(psycopg.Error) as exc:
+        add_call(scratch, people, "a", c["conversation"])
+    assert refused(exc) == ("23503", "calls_conversation_visible")
+    assert count(scratch, "calls") == 1 and call_row(scratch, c["call"])["status"] == "created"
+
+
+@pytest.mark.parametrize("whose", ["other_tenant", "co_member"])
+def test_turn_is_refused_for_an_invisible_or_foreign_call(scratch, people, whose):
+    """T-TURN-1 (I-29, I-30): the same for a turn (23503 turns_call_visible)."""
+    c = _foreign(scratch, people, whose)
+    with pytest.raises(psycopg.Error) as exc:
+        add_turn(scratch, people, "a", c["call"])
+    assert refused(exc) == ("23503", "turns_call_visible")
+    assert count(scratch, "turns") == 0
+
+
+@pytest.mark.parametrize("whose", ["other_tenant", "co_member"])
+def test_event_is_refused_for_an_invisible_or_foreign_call(scratch, people, whose):
+    """T-WH-3 (I-29, I-30): the same for a webhook event (23503 webhook_events_call_visible)."""
+    c = _foreign(scratch, people, whose)
+    with pytest.raises(psycopg.Error) as exc:
+        add_event(scratch, people, "a", c["call"])
+    assert refused(exc) == ("23503", "webhook_events_call_visible")
     assert count(scratch, "webhook_events") == 0
 
 

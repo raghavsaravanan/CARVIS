@@ -591,3 +591,59 @@ def test_a_concurrent_duplicate_waits_and_replays_the_stored_response(scratch, l
     outcome = joined(thread, result)["value"]
     assert isinstance(outcome, cs.Released) and outcome.replayed and outcome.response == RESPONSE
     assert count(scratch, "turns") == 1 and count(scratch, "webhook_events") == 1
+
+
+# --- a turn on its own (turns_admit's locks, which the event's identical locks mask in the release path) ------------
+
+def _lone_turn(conn, p, world, tool_call_id="lone-1"):
+    return conn.execute(driver(cs.INSERT_TURN), release_params(p, "a", world["call"], tool_call_id))
+
+
+@pytest.mark.parametrize("holder,constraint", [("edit", "turns_snapshot_current"), ("switch", "turns_conversation_open"),
+                                               ("end_call", "turns_call_current")])
+def test_a_lone_turn_waits_for_a_holder_and_is_refused(scratch, people, world, holder, constraint):
+    """turns_admit's own vehicle, conversation and call locks (I-13, I-15, I-16): with the edit, switch or end_call
+    uncommitted, a turn inserted on its own waits, then is refused."""
+    conn = _holders(scratch, people, world)[holder]()
+    turn = tenant_connection(scratch, people, "a")
+    thread, result = in_thread(lambda: _lone_turn(turn, people, world))
+    wait_until_blocked(scratch, turn.info.backend_pid)
+    conn.commit()
+    conn.close()
+    error = joined(thread, result).get("error")
+    assert error is not None and (error.sqlstate, error.diag.constraint_name) == ("55000", constraint)
+    turn.close()
+    assert count(scratch, "turns") == 0
+
+
+@pytest.mark.parametrize("holder", ["edit", "switch", "end_call"])
+def test_a_holder_waits_for_a_lone_turn(scratch, people, world, holder):
+    """The reverse order: an uncommitted turn makes the edit, switch or end_call wait; the turn commits first."""
+    turn = tenant_connection(scratch, people, "a")
+    _lone_turn(turn, people, world)
+    holders = {"edit": lambda c: c.execute("UPDATE carvis.vehicles SET make = 'Changed' WHERE id = %s",
+                                           (world["vehicle"],)),
+               "switch": lambda c: c.execute("INSERT INTO carvis.conversations (vehicle_snapshot_id) VALUES (%s)",
+                                             (world["snapshot2"],)),
+               "end_call": lambda c: c.execute(driver(cs.END_CALL), _end_call_params(people, "a", world["call"]))}
+    conn = tenant_connection(scratch, people, "a")
+    thread, result = in_thread(lambda: holders[holder](conn))
+    wait_until_blocked(scratch, conn.info.backend_pid)
+    turn.commit()
+    turn.close()
+    assert "error" not in joined(thread, result)
+    conn.commit()
+    conn.close()
+    assert count(scratch, "turns") == 1
+
+
+@pytest.mark.parametrize("isolation", ["REPEATABLE READ", "SERIALIZABLE"])
+def test_a_first_conversation_requires_read_committed(scratch, people, isolation):
+    """T-CONC-6 (I-35), conversations_admit on its own: with no open conversation to end, no cascade runs, so only the
+    admit trigger's own check can refuse."""
+    s = add_snapshot(scratch, people, "a", add_vehicle(scratch, people, "a"))
+    with tenant_connection(scratch, people, "a", isolation=isolation) as conn:
+        with pytest.raises(psycopg.Error) as exc:
+            conn.execute("INSERT INTO carvis.conversations (vehicle_snapshot_id) VALUES (%s)", (s,))
+    assert refused(exc) == ("55000", "conversations_read_committed")
+    assert count(scratch, "conversations") == 0
