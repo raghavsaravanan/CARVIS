@@ -1,6 +1,6 @@
 # 0009. Retention and privacy
 
-- **Status:** accepted (owner, 2026-12-11; roadmap D-4)
+- **Status:** accepted for the roadmap D-4 retention values only (owner, 2026-12-11); the record's other defaults remain proposed
 - **Date:** 2026-11-15
 - **Resolves:** contract D-12
 - **Supersedes:** none
@@ -39,6 +39,12 @@ Roadmap D-4, owner's words: "Approved: transcript text retained for 90 days, the
 raw audio storage; audit logs retained for one year; deletion grace period of 30 days. Ensure external
 processor retention settings, privacy disclosures and deletion behavior are reconciled with this
 policy. Record D-4 as a B5 dependency."
+
+Accepted (D-4 only): transcript text kept 90 days, then metadata only; no raw audio stored; audit
+events kept one year; account deletion grace of 30 days. Still proposed (not decided by the owner):
+feedback kept until the user deletes it or the account, audit anonymization on account deletion,
+shop-workspace transfer or refusal, the export endpoint, webhook dedupe rows purged after 14 days and
+jobs after 30.
 
 Reconciliation checklist (this note changes no provider setting; each item lands with its package):
 
