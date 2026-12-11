@@ -697,3 +697,25 @@ def test_the_state_update_statement_never_targets_another_members_conversation(s
             "ws": [uuid.UUID(w) for w in ctx(people, "a")["app.workspace_ids"].strip("{}").split(",")]}).fetchone()
     assert row is None
     assert conversation_row(scratch, c["conversation"])["work_component"] is None
+
+
+def test_a_grounded_turn_of_another_conversation_is_invalid_input(scratch, login, people):
+    """Claude r2 N-2: a grounded_turn_id that is not a turn of this conversation (the composite FK) is invalid input,
+    not a database failure; the turn and event of that release are not stored."""
+    other = chain(scratch, people, "a")
+    other_turn = add_turn(scratch, people, "a", other["call"])
+    c = chain(scratch, people, "a")
+    a = principal(people, "a")
+
+    async def steps(store):
+        cap = await store.capture(a, U(c["call"]))
+        released = await release(store, a, cap, state={"grounded_turn_id": U(other_turn)})
+        try:
+            await store.update_state(a, cap, grounded_turn_id=U(other_turn))
+            updated = "written"
+        except cs.ConversationRefused as refused:
+            updated = refused.code
+        return released, updated
+
+    assert run_store(login, steps) == (cs.Refused("invalid_input"), "invalid_input")
+    assert count(scratch, "turns") == 1 and count(scratch, "webhook_events") == 0
