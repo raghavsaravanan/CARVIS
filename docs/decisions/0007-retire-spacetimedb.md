@@ -36,4 +36,4 @@ Suite green with `SPACETIMEDB_*` unset; `/vision-query` contract test unchanged;
 
 Roadmap D-6, conditionally approved. The owner's words: "Retire SpacetimeDB after the required read-only
 export, dependency verification and successful cutover. No live database changes without authorization."
-The record stays proposed until those conditions are met and the owner accepts it.
+Recorder's note: the record stays proposed until those conditions are met and the owner accepts it.

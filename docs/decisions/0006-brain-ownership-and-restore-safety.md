@@ -59,5 +59,7 @@ outage, conflict and procedure-completeness tests, listed in the architecture do
 ## Owner note (2026-12-11)
 
 Roadmap D-8, owner's words: "Accept ADR-0006 as amended by ADR-0010 at the architectural level,
-preserving D-13's outstanding detailed protocol acceptance gate." Real-corpus acquisition is a
+preserving D-13's outstanding detailed protocol acceptance gate."
+
+Recorder's note: real-corpus acquisition is a
 separate dependency ([`12-m2-roadmap.md`](../architecture/12-m2-roadmap.md), "D-8 split").

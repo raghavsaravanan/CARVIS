@@ -45,4 +45,4 @@ Roadmap D-7, approved in principle. The owner's words: "Proceed with deployment 
 $70–150/month operating budget. Verify actual provider pricing and variable costs. No purchases or provisioning
 without explicit authorization."
 
-The record stays proposed until those conditions are met and the owner accepts it.
+Recorder's note: the record stays proposed until those conditions are met and the owner accepts it.

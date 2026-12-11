@@ -46,5 +46,5 @@ Roadmap D-4, approved. The owner's words:
 > Ensure external processor retention settings, privacy disclosures and deletion behavior are reconciled with this
 > policy. Record D-4 as a B5 dependency.
 
-Scope: only those four values are accepted; every other default in this record remains proposed. Reconciliation
+Recorder's note (scope): only those four values are accepted; every other default in this record remains proposed. Reconciliation
 work is assigned in [`12-m2-roadmap.md`](../architecture/12-m2-roadmap.md) (B5, B8, B10).
