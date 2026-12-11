@@ -959,9 +959,8 @@ def _quote(value: str) -> str:
 
 
 def test_an_internal_cascade_cannot_be_imitated(scratch, people, poke):
-    """T-OWN-3 (I-42): at depth 1 a non-owner is refused whatever the reason (T-OWN-1); at depth > 1 an end
-    transition that also changes another column is refused (end-only), for conversations and calls. The positive
-    control shows why the catalog must pin the trigger set: a depth > 1 end-only cascade is admitted."""
+    """T-OWN-3 (I-42): from inside a trigger (depth > 1) a non-owner end is still refused unless its cascade
+    precondition holds; an end transition that also changes another column is refused (end-only)."""
     c = chain(scratch, people, "c", workspace=people["ws"])
     with pytest.raises(psycopg.Error) as exc:
         poke(people, "a", "UPDATE carvis.conversations SET ended_at = now(), end_reason = 'vehicle_archived', "
@@ -970,15 +969,113 @@ def test_an_internal_cascade_cannot_be_imitated(scratch, people, poke):
     with pytest.raises(psycopg.Error) as exc:
         poke(people, "a", "UPDATE carvis.calls SET status = 'active' WHERE id = '" + c["call"] + "'")
     assert refused(exc) == ("55000", "calls_end_only")
-    with pytest.raises(psycopg.Error) as exc:
-        poke(people, "a", "UPDATE carvis.calls SET status = 'ended', ended_at = now(), end_reason = 'app' "
-                          f"WHERE id = '{c['call']}'")
-    assert refused(exc) == ("42501", "calls_owner_only")  # not a cascade reason
+    for statement, constraint in (
+            (f"UPDATE carvis.conversations SET ended_at = now(), end_reason = 'vehicle_archived' "
+             f"WHERE id = '{c['conversation']}'", "conversations_owner_only"),
+            (f"UPDATE carvis.conversations SET ended_at = now(), end_reason = 'superseded' "
+             f"WHERE id = '{c['conversation']}'", "conversations_owner_only"),
+            (f"UPDATE carvis.calls SET status = 'ended', ended_at = now(), end_reason = 'conversation_ended' "
+             f"WHERE id = '{c['call']}'", "calls_owner_only"),
+            (f"UPDATE carvis.calls SET status = 'ended', ended_at = now(), end_reason = 'superseded' "
+             f"WHERE id = '{c['call']}'", "calls_owner_only")):
+        with pytest.raises(psycopg.Error) as exc:
+            poke(people, "a", statement)
+        assert refused(exc) == ("42501", constraint), statement
     assert conversation_row(scratch, c["conversation"])["ended_at"] is None
     assert call_row(scratch, c["call"])["status"] == "created"
-    poke(people, "a", "UPDATE carvis.conversations SET ended_at = now(), end_reason = 'vehicle_archived' "
-                      f"WHERE id = '{c['conversation']}'")
+
+
+FORGERIES = {
+    "conversation_vehicle_archived": ("UPDATE carvis.conversations SET ended_at = now(), end_reason = "
+                                      "'vehicle_archived' WHERE id = '{conversation}'", "conversations_owner_only"),
+    "conversation_superseded": ("UPDATE carvis.conversations SET ended_at = now(), end_reason = 'superseded' "
+                                "WHERE id = '{conversation}'", "conversations_owner_only"),
+    "call_conversation_ended": ("UPDATE carvis.calls SET status = 'ended', ended_at = now(), end_reason = "
+                                "'conversation_ended' WHERE id = '{call}'", "calls_owner_only"),
+    "call_superseded": ("UPDATE carvis.calls SET status = 'ended', ended_at = now(), end_reason = 'superseded' "
+                        "WHERE id = '{call}'", "calls_owner_only"),
+}
+
+
+@pytest.mark.parametrize("forgery", list(FORGERIES))
+def test_a_caller_installed_temp_trigger_cannot_forge_a_cascade(scratch, people, forgery):
+    """T-OWN-3 (I-42; pre-review PR-1): as carvis_app, member a creates a temporary table and a pg_temp trigger that
+    ends co-member c's conversation or call at trigger depth 2; the guard refuses it (the cascade's precondition does
+    not hold), and nothing changes."""
+    c = chain(scratch, people, "c", workspace=people["ws"])
+    statement, constraint = FORGERIES[forgery]
+    body = statement.format(**c).replace("'", "''")
+    with tenant_connection(scratch, people, "a") as conn:
+        conn.execute("CREATE TEMP TABLE b4_forge (x int)")
+        conn.execute("CREATE FUNCTION pg_temp.b4_forge() RETURNS trigger LANGUAGE plpgsql AS "
+                     f"'BEGIN {body}; RETURN NULL; END'")
+        conn.execute("CREATE TRIGGER b4_forge AFTER INSERT ON pg_temp.b4_forge FOR EACH ROW "
+                     "EXECUTE FUNCTION pg_temp.b4_forge()")
+        with pytest.raises(psycopg.Error) as exc:
+            conn.execute("INSERT INTO pg_temp.b4_forge VALUES (1)")
+    assert refused(exc) == ("42501", constraint)
+    assert conversation_row(scratch, c["conversation"])["ended_at"] is None
+    assert call_row(scratch, c["call"])["status"] == "created"
+
+
+def test_a_non_owner_end_is_admitted_only_while_its_precondition_holds(scratch, people):
+    """T-OWN-3 (I-42): every non-owner end the guards admit is bound to a precondition in the database. With c's
+    vehicle archived (outside the runtime, so nothing was ended), a's end of c's conversation is admitted only with
+    vehicle_archived, and its cascade then ends c's call (conversation_ended, the call's conversation now ended)."""
+    c = chain(scratch, people, "c", workspace=people["ws"])
+    owner_archive(scratch, c["vehicle"])
+    for reason in ("superseded", "user"):
+        with pytest.raises(psycopg.Error) as exc:
+            app(scratch, people, "a", f"UPDATE carvis.conversations SET ended_at = now(), end_reason = '{reason}' "
+                                      f"WHERE id = '{c['conversation']}'", fetch=False)
+        assert refused(exc) == ("42501", "conversations_owner_only"), reason
+    with pytest.raises(psycopg.Error) as exc:  # the conversation is still open: no call cascade precondition
+        app(scratch, people, "a", "UPDATE carvis.calls SET status = 'ended', ended_at = now(), "
+                                  f"end_reason = 'conversation_ended' WHERE id = '{c['call']}'", fetch=False)
+    assert refused(exc) == ("42501", "calls_owner_only")
+    app(scratch, people, "a", "UPDATE carvis.conversations SET ended_at = now(), end_reason = 'vehicle_archived' "
+                              f"WHERE id = '{c['conversation']}'", fetch=False)
     assert conversation_row(scratch, c["conversation"])["end_reason"] == "vehicle_archived"
+    assert call_row(scratch, c["call"])["end_reason"] == "conversation_ended"
+
+
+def test_a_non_owner_call_end_needs_the_cascade_reason_and_status(scratch, people):
+    """T-OWN-3 (I-42, I-43): with c's conversation ended but its call left open (set up with triggers off, a state the
+    cascade never leaves), a's end of the call is admitted only as status ended with conversation_ended."""
+    c = chain(scratch, people, "c", workspace=people["ws"])
+    with psycopg.connect(scratch.db_admin) as conn:
+        conn.execute("SET LOCAL session_replication_role = replica")
+        conn.execute("UPDATE carvis.conversations SET ended_at = now(), end_reason = 'user' WHERE id = %s",
+                     (c["conversation"],))
+    for status, reason in (("ended", "app"), ("ended", "superseded"), ("ended", "provider"),
+                           ("failed", "conversation_ended")):
+        with pytest.raises(psycopg.Error) as exc:
+            app(scratch, people, "a", f"UPDATE carvis.calls SET status = '{status}', ended_at = now(), "
+                                      f"end_reason = '{reason}' WHERE id = '{c['call']}'", fetch=False)
+        assert refused(exc) == ("42501", "calls_owner_only"), (status, reason)
+    app(scratch, people, "a", "UPDATE carvis.calls SET status = 'ended', ended_at = now(), "
+                              f"end_reason = 'conversation_ended' WHERE id = '{c['call']}'", fetch=False)
+    assert call_row(scratch, c["call"])["end_reason"] == "conversation_ended"
+
+
+def test_a_non_owner_archive_end_waits_for_a_concurrent_restore(scratch, people):
+    """T-OWN-3 (I-42): the guard reads the vehicle FOR SHARE, so with a restore uncommitted a's end of c's
+    conversation waits, then sees the vehicle restored and is refused."""
+    c = chain(scratch, people, "c", workspace=people["ws"])
+    owner_archive(scratch, c["vehicle"])
+    restore = tenant_connection(scratch, people, "c")
+    restore.execute("UPDATE carvis.vehicles SET archived_at = NULL WHERE id = %s", (c["vehicle"],))
+    conn = tenant_connection(scratch, people, "a")
+    thread, result = in_thread(lambda: conn.execute(
+        "UPDATE carvis.conversations SET ended_at = now(), end_reason = 'vehicle_archived' WHERE id = %s",
+        (c["conversation"],)))
+    wait_until_blocked(scratch, conn.info.backend_pid)
+    restore.commit()
+    restore.close()
+    error = joined(thread, result).get("error")
+    assert error is not None and (error.sqlstate, error.diag.constraint_name) == ("42501", "conversations_owner_only")
+    conn.close()
+    assert conversation_row(scratch, c["conversation"])["ended_at"] is None
 
 
 # --- isolation negatives (T-ISO-1 … T-ISO-5; I-47) and indexes (T-IDX-1; I-34) --------------------------------
