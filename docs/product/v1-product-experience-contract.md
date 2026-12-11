@@ -1,6 +1,6 @@
 # CARVIS — V1 Product Experience Contract
 
-**Document revision:** 1.4 · Approved V1 scope; items marked Proposed or Open remain unresolved (1.2, 2026-11-22: §6.5 and gate additions; 1.3, 2026-11-23: the pilot participant is named by role, and D-11 and the matching §7 and §12 entries record their resolution by accepted ADR-0001 and ADR-0002; no decision ID, journey, acceptance criterion, or scope item changed; 1.4, 2026-11-24: owner direction of that date adds the conditional CAR-019 note to J-02 and the validation-stage labels to §6.5; no decision ID, acceptance criterion or scope item changed)  
+**Document revision:** 1.5 · Approved V1 scope; items marked Proposed or Open remain unresolved (1.2, 2026-11-22: §6.5 and gate additions; 1.3, 2026-11-23: the pilot participant is named by role, and D-11 and the matching §7 and §12 entries record their resolution by accepted ADR-0001 and ADR-0002; no decision ID, journey, acceptance criterion, or scope item changed; 1.4, 2026-11-24: owner direction of that date adds the conditional CAR-019 note to J-02 and the validation-stage labels to §6.5; no decision ID, acceptance criterion or scope item changed; 1.5, 2026-12-11: D-12 records its resolution by accepted ADR-0009, roadmap D-4; no other decision, acceptance criterion or scope item changed)  
 **Date:** November 15, 2026 (terminology revised November 15, 2026)  
 **Purpose:** Define the exact experience to validate whether CARVIS is useful to working automotive technicians before Claude Max designs the canonical multi-tenant platform and before the pilot technician receives an independent TestFlight build.  
 **Authority:** CARVIS PRD (document revision 1.1; first drafted Nov 14, 2026); CARVIS P0 Readiness Audit (Nov 15, 2026); historical architecture/consolidation reports; verified phone-to-knowledge demonstration.  
@@ -36,7 +36,7 @@
 | D-09 | Brain dashboard is internal/read-only and optional before the technician pilot | **Proposed default** | Coverage can initially be inspected with CLI/report |
 | D-10 | Pilot sources must be specifically authorized for CARVIS's intended processing and presentation | **Required by PRD** | ALLDATA subscription is not permission to copy/index |
 | D-11 | Provider-agnostic auth contracts; OIDC and database vendors | **Resolved:** database store PostgreSQL (ADR-0001, owner 2026-11-22); OIDC issuer Supabase Auth (ADR-0002, owner 2026-11-23, roadmap D-2); auth contracts stay provider-agnostic | Define experience before implementation |
-| D-12 | Duration of conversation history, transcripts, feedback and raw audio retention | **Open policy choice** | Consent, deletion and vendor settings required |
+| D-12 | Duration of conversation history, transcripts, feedback and raw audio retention | **Resolved:** ADR-0009 (owner, 2026-12-11, roadmap D-4): transcript text 90 days then metadata only, no raw audio storage, audit logs one year, 30-day deletion grace | Consent, deletion and vendor settings required |
 
 **Change-control rule:** If a proposed default is rejected, change this contract and its entity/API implications **before** asking Claude to implement the database. Do not silently expand V1.
 

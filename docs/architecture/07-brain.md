@@ -15,7 +15,7 @@ gains Postgres-backed decisions and an authenticated reviewer identity.
 
 ## Serve-time rule (mandatory requirements; detailed protocol proposed)
 
-Status: ADR-0006 and ADR-0010 are `proposed` (roadmap D-8 open). The requirements below were
+Status: ADR-0006 as amended by ADR-0010 is accepted at the architectural level (owner, 2026-12-11, roadmap D-8). The requirements below were
 approved by the owner on 2026-11-22 (roadmap D-13, at requirement level, including the
 delivery-window residual for V1). The detailed evidence-state and distributed-consistency protocol
 that implements them (record-class decision table, evaluation-stage precedence, witness protocol and
@@ -333,8 +333,8 @@ reconcile.
   served to validate the experience only through a server-issued Stage S mode bound to a dedicated synthetic
   workspace: never part of any real workspace's or the global scope resolution; labeled "simulated" in spoken
   and displayed output and durably in turns, history, evidence cards and feedback; never shown as verified;
-  never counted as coverage or as Stage R or C evidence. The mechanism is open (roadmap D-20) and must be
-  settled before B7a design acceptance, any B7c publication decision that encodes the synthetic partition, or
+  never counted as coverage or as Stage R or C evidence. The owner approved this direction on 2026-12-11 (roadmap D-20);
+  B7a's design review finalizes the mechanism, which must be settled before B7a design acceptance, any B7c publication decision that encodes the synthetic partition, or
   any Stage S serving run.
 
 ## Retrieval layers
