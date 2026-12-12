@@ -135,7 +135,7 @@ for gate_name, jobs in gate.GATES.items():
         check(f"{gate_name}/{job} skipped while its category is true fails", gate.decide(gate_name, n) != [])
 for result in ("failure", "cancelled", "neutral", ""):
     check(f"unit {result!r} fails", gate.decide("backend", needs("backend", {"unit": result}, outputs(backend=True))))
-docs_only = {j: "skipped" for j in ("lockfile", "unit", "db-1", "db-2", "db-3")}
+docs_only = {j: "skipped" for j in ("lockfile", "unit", "db-1", "db-2", "db-3", "db-4", "db-5", "db-6")}
 check("docs-only skips pass", gate.decide("backend", needs("backend", docs_only, outputs())) == [])
 check("skip with category true fails", gate.decide("backend", needs("backend", docs_only, outputs(backend=True))))
 check("skip under full fails", gate.decide("backend", needs("backend", docs_only, {**outputs(), "full": "true"})))

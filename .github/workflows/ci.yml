@@ -300,6 +300,117 @@ jobs:
       - name: No test skipped, errored or missing
         run: python scripts/ci-plan.py junit /tmp/junit.xml
 
+  db-4:
+    name: Backend tests (db-4)
+    needs: plan
+    if: needs.plan.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        env:
+          POSTGRES_PASSWORD: ci-scratch-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      CARVIS_TEST_POSTGRES_URL: postgresql://postgres:ci-scratch-only@127.0.0.1:5432/postgres
+      CARVIS_REQUIRE_POSTGRES: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - name: Install backend dependencies
+        run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Run database tests
+        run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-4)
+      - name: No test skipped, errored or missing
+        run: python scripts/ci-plan.py junit /tmp/junit.xml
+
+  db-5:
+    name: Backend tests (db-5)
+    needs: plan
+    if: needs.plan.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        env:
+          POSTGRES_PASSWORD: ci-scratch-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      CARVIS_TEST_POSTGRES_URL: postgresql://postgres:ci-scratch-only@127.0.0.1:5432/postgres
+      CARVIS_REQUIRE_POSTGRES: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - name: Install backend dependencies
+        run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Run database tests
+        run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-5)
+      - name: No test skipped, errored or missing
+        run: python scripts/ci-plan.py junit /tmp/junit.xml
+
+  db-6:
+    name: Backend tests (db-6)
+    needs: plan
+    if: needs.plan.outputs.backend == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        env:
+          POSTGRES_PASSWORD: ci-scratch-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      CARVIS_TEST_POSTGRES_URL: postgresql://postgres:ci-scratch-only@127.0.0.1:5432/postgres
+      CARVIS_REQUIRE_POSTGRES: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+      - name: Install backend dependencies
+        run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Run database tests
+        run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-6)
+      - name: No test skipped, errored or missing
+        run: python scripts/ci-plan.py junit /tmp/junit.xml
+
   swift:
     name: Swift tests
     needs: plan
@@ -372,7 +483,7 @@ jobs:
 
   gate-backend:
     name: Backend and hygiene
-    needs: [plan, hygiene, lockfile, unit, db-1, db-2, db-3]
+    needs: [plan, hygiene, lockfile, unit, db-1, db-2, db-3, db-4, db-5, db-6]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

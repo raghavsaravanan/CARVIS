@@ -21,7 +21,7 @@ way with existing tests, not that the V1 design exists.
 | CAR-014/015 Garage, safe switching | P04 | vehicles, conversations | `/v1/vehicles`, new conversation on switch | switch invalidates conversation memory | B3, B4 | Not started |
 | CAR-019 conversational vehicle identification (conditional V1 enhancement) | P04, P07 | vehicles (candidate only) | proposal tool; `/confirm` | proposal never creates a snapshot; model-claimed confirmation changes nothing | B5 if included (D-19) | Not started; conditional |
 | CAR-020–026 voice | P07 | calls | `/calls`, bind, end, Vapi | `test_conversation.py` plus physical-device checks | B4, B5 | Not started |
-| CAR-027 persistence | P07, P10 | conversations, calls, turns | `/v1/conversations` | restart-durability integration test | B4 | Not started |
+| CAR-027 persistence | P07, P10 | conversations, calls, turns | `/v1/conversations` | restart-durability integration test | B4 (schema, store, restart-durability tests), B5 (route and live persistence) | B4 in progress |
 | CAR-030–036 retrieval, verification, refusal | P08, P09 | evidence_* | webhook tool | `test_specs_v2.py`, `test_ride_height.py` unchanged | B7d, B7e | Prototype (legacy Qdrant path, tests exist) |
 | CAR-033/037 evidence display | P08 | evidence_references | `GET /v1/turns/{id}` | revision-validity test | B6 | Not started |
 | CAR-038 coverage | P02 | coverage_* | `/v1/coverage` | manifest vs Qdrant consistency | B7e | Not started |
