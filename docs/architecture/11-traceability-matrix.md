@@ -4,8 +4,8 @@ Requirement IDs are from [`../PRD.md`](../PRD.md); screens P01–P14 from the
 [V1 contract §4](../product/v1-product-experience-contract.md). M2 PR references are in
 [12-m2-roadmap.md](12-m2-roadmap.md).
 
-Status reflects merged `main` as of 2026-11-24: Track B packages B1, B2a, B2b-1, B2b-2 and B2c are
-merged (PRs #17, #19, #22, #24, #25). Rows are updated only
+Status reflects merged `main` as of 2026-12-12: Track B packages B1, B2a, B2b-1, B2b-2, B2c, B3a, B3b
+and B4 are merged (PRs #17, #19, #22, #24, #25, #29, #32, #34). Rows are updated only
 where merged tests cover part of the requirement. "Prototype" means today's legacy path behaves this
 way with existing tests, not that the V1 design exists.
 
@@ -16,17 +16,17 @@ way with existing tests, not that the V1 design exists.
 | CAR-003 workspace | P12 | workspaces, memberships | `/v1/workspaces` | one personal workspace per user | B2b-1, B2c | Partial: tables and `ensure_principal` provisioning merged (B2b-1, `test_b2b1_identity.py`); `/v1/workspaces` merged (B2c, `test_b2c_v1_postgres.py`); iOS side not started |
 | CAR-004 authorization | all | memberships, RLS | all | IDOR matrix, RLS-only test | B2b-1, B2b-2, B2c | Partial: forced RLS and session-context isolation merged (`test_b2b1_identity.py`, `test_b2b2_context.py`); B2c route tests cover cross-user isolation and ignored caller-supplied IDs on `/v1/me` and `/v1/workspaces` (`test_b2c_v1_postgres.py`); later routes' IDOR tests come with their packages |
 | CAR-005 deletion | P12 | users and cascade | `DELETE /v1/me`, `/v1/me/export` | purge and export tests | B8 | Not started |
-| CAR-010/011/012 VIN, decode, manual | P05 | vehicles | `/v1/vehicles`, `/decode` | VIN check-digit vectors, decode fake | B3a (schema, VIN rule), B3b (routes, vPIC decode) | B3a merged; B3b in progress |
-| CAR-013/016 confirm, unresolved details | P06 | vehicle_snapshots | `/confirm`, `/restore` | snapshot immutability, stale confirm after restore | B3a, B3b | B3a merged; B3b in progress |
-| CAR-014/015 Garage, safe switching | P04 | vehicles, conversations | `/v1/vehicles`, new conversation on switch | switch invalidates conversation memory | B3, B4 | Not started |
+| CAR-010/011/012 VIN, decode, manual | P05 | vehicles | `/v1/vehicles`, `/decode` | VIN check-digit vectors, decode fake | B3a (schema, VIN rule), B3b (routes, vPIC decode) | Backend merged: B3a (#29, `test_b3a_vin.py`, `test_b3a_garage.py`), B3b (#32, `test_b3b_vehicles.py`, `test_b3b_vpic.py`); iOS screen not started (M4) |
+| CAR-013/016 confirm, unresolved details | P06 | vehicle_snapshots | `/confirm`, `/restore` | snapshot immutability, stale confirm after restore | B3a, B3b | Backend merged: B3a (#29), B3b (#32, `test_b3b_vehicles.py` restore cases); iOS screen not started (M4) |
+| CAR-014/015 Garage, safe switching | P04 | vehicles, conversations | `/v1/vehicles`, new conversation on switch | switch invalidates conversation memory | B3, B4 | Partial: Garage routes merged (B3b, #32); a switch ends the conversation and its call in the store (B4, #34, `test_b4_store.py`, `test_b4_concurrency.py`); the new-conversation route is B5 |
 | CAR-019 conversational vehicle identification (conditional V1 enhancement) | P04, P07 | vehicles (candidate only) | proposal tool; `/confirm` | proposal never creates a snapshot; model-claimed confirmation changes nothing | B5 if included (D-19) | Not started; conditional |
-| CAR-020–026 voice | P07 | calls | `/calls`, bind, end, Vapi | `test_conversation.py` plus physical-device checks | B4, B5 | Not started |
-| CAR-027 persistence | P07, P10 | conversations, calls, turns | `/v1/conversations` | restart-durability integration test | B4 (schema, store, restart-durability tests), B5 (route and live persistence) | B4 in progress |
+| CAR-020–026 voice | P07 | calls | `/calls`, bind, end, Vapi | `test_conversation.py` plus physical-device checks | B4, B5 | Partial: calls table and store merged (B4, #34, `test_b4_store.py`); bind, end and Vapi ingress (B5) not started |
+| CAR-027 persistence | P07, P10 | conversations, calls, turns | `/v1/conversations` | restart-durability integration test | B4 (schema, store, restart-durability tests), B5 (route and live persistence) | Partial: B4 merged (#34; schema, store, `test_b4_store.py` restart cases); B5 route and live persistence not started |
 | CAR-030–036 retrieval, verification, refusal | P08, P09 | evidence_* | webhook tool | `test_specs_v2.py`, `test_ride_height.py` unchanged | B7d, B7e | Prototype (legacy Qdrant path, tests exist) |
-| CAR-033/037 evidence display | P08 | evidence_references | `GET /v1/turns/{id}` | revision-validity test | B6a (references, recorded versions), B7f (resolved display fields) | B6a in progress: references written only with their turn, recorded versions in citation order, status `unresolved` (`test_b6_history.py::test_history_shows_the_recorded_versions_in_citation_order`, `test_b6_migration.py`) |
+| CAR-033/037 evidence display | P08 | evidence_references | `GET /v1/turns/{id}` | revision-validity test | B6a (references, recorded versions), B7f (resolved display fields) | Partial, backend (B6a): references written only with their turn, recorded versions in citation order, status `unresolved` (`test_b6_history.py::test_history_shows_the_recorded_versions_in_citation_order`, `test_b6_migration.py`) |
 | CAR-038 coverage | P02 | coverage_* | `/v1/coverage` | manifest vs Qdrant consistency | B7e | Not started |
-| CAR-050–052 history | P10, P11 | conversations, turns | list and detail | cursor and scope tests | B6a | B6a in progress: list, detail and turn routes, owner and workspace filters in every statement, cursor walks (`test_b6_history.py`) |
-| CAR-053/054 feedback | P13 | feedback | `/feedback` | tenant and idempotency tests | B6 | Not started |
+| CAR-050–052 history | P10, P11 | conversations, turns | list and detail | cursor and scope tests | B6a | Partial, backend (B6a): list, detail and turn routes, owner and workspace filters in every statement, cursor walks (`test_b6_history.py`) |
+| CAR-053/054 feedback | P13 | feedback | `/feedback` | tenant and idempotency tests | B6b | Not started |
 | CAR-041 spoken output preserves approved facts, units, qualifications, refusals | P07, P08 | answers, evidence_references | webhook tool, controlled delivery path or blocked technical voice | staging real-speech checks (D-9, live call needs approval), physical-device checks | B5, B7e, M5 | Not started (release gate D-14) |
 | CAR-043 selected complete reviewed procedures | P08 | procedures, steps | webhook tool | 07 serve-time requirements 1 and 3 (complete procedures), acceptance requirements; incomplete refusal tests | B7a–e | Prototype (procedure completeness in legacy path) |
 | CAR-042 known-issue, TSB and recall discovery (conditional V1 enhancement) | P08 | manufacturer communications | webhook tool | rights-cleared or labeled synthetic cases (R3) | B7a–e if included (D-18) | Not started; conditional |
