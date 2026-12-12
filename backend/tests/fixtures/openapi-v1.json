@@ -1915,7 +1915,7 @@
                 }
               }
             },
-            "description": "Invalid body, X-Workspace-Id or Idempotency-Key"
+            "description": "Invalid X-Workspace-Id"
           },
           "500": {
             "content": {
