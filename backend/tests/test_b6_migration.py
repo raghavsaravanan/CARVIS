@@ -266,8 +266,15 @@ def test_exact_privileges_forced_rls_and_no_public_acl(scratch, migrator):
     runtime role may update, delete, truncate, reference or trigger; the admit function and row type are not PUBLIC."""
     _sql(scratch.admin, "CREATE ROLE anon NOLOGIN", "CREATE ROLE authenticated NOLOGIN",
          "CREATE ROLE service_role NOLOGIN")
+    # A hosted-platform style default ACL (as Supabase installs): every new table is granted to the issuer roles unless
+    # the migration revokes it. Removed again before the catalog check, which reports default ACLs themselves.
+    default_acl = ("ALTER DEFAULT PRIVILEGES FOR ROLE carvis_owner IN SCHEMA carvis {} SELECT, UPDATE, DELETE ON TABLES "
+                   "{} anon, authenticated, service_role")
     try:
+        ok(run_alembic(migrator, "upgrade", PREVIOUS))  # carvis_owner exists from here on
+        _sql(scratch.db_admin, default_acl.format("GRANT", "TO"))
         ok(run_alembic(migrator, "upgrade", HEAD))
+        _sql(scratch.db_admin, default_acl.format("REVOKE", "FROM"))
         assert violations(scratch.db_admin) == []
         assert admin(scratch, "SELECT relrowsecurity, relforcerowsecurity FROM pg_class "
                               f"WHERE oid = 'carvis.{TABLE}'::regclass") == [(True, True)]

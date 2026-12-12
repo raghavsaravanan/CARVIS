@@ -268,9 +268,11 @@ def test_text_present_absent_or_expired(scratch, login, people, case, question, 
 
 
 def test_preview_is_bounded_to_120_characters(scratch, login, people):
-    """I-07, section 4: the preview is the first 120 characters of the first question."""
+    """I-07, section 4: the preview is the first 120 characters of the first question still held: a first turn
+    without a question (answer only) is skipped."""
     c = chain(scratch, people, "a")
-    released(login, people, "a", c["call"], [{"question_text": "é" * 200}])
+    released(login, people, "a", c["call"], [{"answer_text": "answer only"}, {"question_text": "é" * 200},
+                                             {"question_text": "later"}])
     (listed,) = [ok_json(r) for r in get(login, ("/v1/conversations", headers("a")))]
     assert listed["items"][0]["preview"] == "é" * 120
 
@@ -446,7 +448,7 @@ def test_caller_supplied_identity_changes_nothing(scratch, login, people):
 @pytest.mark.parametrize("params,status", [
     ({}, 200), ({"limit": "1"}, 200), ({"limit": "100"}, 200), ({"limit": "0"}, 422), ({"limit": "101"}, 422),
     ({"limit": "+5"}, 422), ({"limit": "5.0"}, 422), ({"limit": " 5"}, 422), ({"limit": "1_0"}, 422),
-    ([("limit", "5"), ("limit", "6")], 422), ([("cursor", "x"), ("cursor", "y")], 422),
+    ([("limit", "5"), ("limit", "6")], 422),
 ])
 def test_limit_and_repeated_parameters(scratch, login, people, params, status):
     """T-PAGE-1 (I-08): ``limit`` is plain digits 1–100 (default 25), each parameter at most once, on both paged
@@ -455,6 +457,21 @@ def test_limit_and_repeated_parameters(scratch, login, people, params, status):
     responses = get(login, ("/v1/conversations", headers("a"), params),
                     (f"/v1/conversations/{c['conversation']}", headers("a"), params))
     assert [r.status_code for r in responses] == [status, status]
+
+
+def test_a_repeated_cursor_is_refused_even_when_each_is_valid(scratch, login, people):
+    """T-PAGE-1 (I-08): two individually valid cursors are 422 on both paged routes (each alone is 200)."""
+    from api_v1.routes import encode_cursor
+
+    c, _ = conversation_with_turns(scratch, login, people)
+    lists = [encode_cursor(uuid.UUID("ffffffff-ffff-7fff-bfff-ffffffffffff")), encode_cursor(uuid.uuid4())]
+    positions = [history.encode_position(1, 1), history.encode_position(1, 2)]
+    path = f"/v1/conversations/{c['conversation']}"
+    responses = get(login, ("/v1/conversations", headers("a"), [("cursor", v) for v in lists]),
+                    (path, headers("a"), [("cursor", v) for v in positions]),
+                    ("/v1/conversations", headers("a"), {"cursor": lists[0]}),
+                    (path, headers("a"), {"cursor": positions[0]}))
+    assert [r.status_code for r in responses] == [422, 422, 200, 200]
 
 
 def test_malformed_cursors_are_refused(scratch, login, people):
@@ -510,8 +527,7 @@ def test_cursor_walks_return_every_item_once_in_order(scratch, login, people):
             insert()
         pytest.fail("the cursor walk did not end")
 
-    listed = walk("/v1/conversations", 7, lambda: add_snapshot(scratch, people, "a", v) and None)
-    assert listed == conversations
+    # Turns first (a later turn on the open call appears at the end of the walk) ...
     call = admin(scratch, "SELECT id FROM carvis.calls WHERE status = 'created'")[0][0]
     counter = iter(range(1000))
     walked = walk(f"/v1/conversations/{conversation}", 9, lambda: app(
@@ -520,6 +536,14 @@ def test_cursor_walks_return_every_item_once_in_order(scratch, login, people):
     expected = [str(r[0]) for r in admin(scratch, "SELECT t.id FROM carvis.turns t JOIN carvis.calls k "
                                                   "ON k.id = t.call_id ORDER BY k.generation, t.seq")]
     assert walked == expected and len(walked) > 130
+    # ... then conversations, with a new conversation created between pages: it is newer than every cursor, so the
+    # walk is exactly the list as it stood before the walk.
+    created = []
+    listed = walk("/v1/conversations", 7, lambda: created.append(app(
+        scratch, people, "a", f"INSERT INTO carvis.conversations (vehicle_snapshot_id) VALUES ('{s}') RETURNING id")))
+    assert listed == conversations
+    assert len(created) == 8  # one between each of the 9 pages
+    assert admin(scratch, "SELECT count(*) FROM carvis.conversations") == [(68,)]
 
 
 def test_same_millisecond_ids_page_in_byte_order(scratch, login, people):
@@ -552,8 +576,9 @@ def test_same_millisecond_ids_page_in_byte_order(scratch, login, people):
 
 
 def test_turn_order_and_preview_follow_generation_and_seq_not_ids(scratch, login, people):
-    """T-PAGE-4 (I-08; F-4, Claude r2 N-2): after release, the owner rewrites the later turns' IDs so ID order is the
-    reverse of asking order (no row references them); the detail order and the preview still follow
+    """T-PAGE-4 (I-08; F-4, Claude r2 N-2): after release, the owner rewrites the turns' IDs (no row references them)
+    to a permutation that is neither asking order nor its reverse (third < first < second), so neither ``ORDER BY id``
+    nor ``ORDER BY id DESC`` matches; the detail order, the position cursor and the preview follow
     ``(generation, seq)``."""
     c = chain(scratch, people, "a")
     first, second = released(login, people, "a", c["call"], [{"question_text": "first"},
@@ -561,11 +586,12 @@ def test_turn_order_and_preview_follow_generation_and_seq_not_ids(scratch, login
     call2 = str(app(scratch, people, "a", f"INSERT INTO carvis.calls (conversation_id) "
                                           f"VALUES ('{c['conversation']}') RETURNING id")[0][0])
     (third,) = released(login, people, "a", call2, [{"question_text": "third"}])
-    new_second, new_third = ZERO[:-1] + "2", ZERO[:-1] + "1"
-    owner_update(scratch, f"UPDATE carvis.turns SET id = '{new_second}' WHERE id = '{second}'")
-    owner_update(scratch, f"UPDATE carvis.turns SET id = '{new_third}' WHERE id = '{third}'")
+    new_first, new_second, new_third = ZERO[:-1] + "2", ZERO[:-1] + "3", ZERO[:-1] + "1"
+    for old, new in ((first, new_first), (second, new_second), (third, new_third)):
+        owner_update(scratch, f"UPDATE carvis.turns SET id = '{new}' WHERE id = '{old}'")
+    first = new_first
     assert [str(r[0]) for r in admin(scratch, "SELECT id FROM carvis.turns ORDER BY id")] == \
-        [new_third, new_second, first]
+        [new_third, first, new_second]
     listed, detail, paged = [ok_json(r) for r in get(
         login, ("/v1/conversations", headers("a")), (f"/v1/conversations/{c['conversation']}", headers("a")),
         (f"/v1/conversations/{c['conversation']}", headers("a"), {"limit": "1",
@@ -640,16 +666,21 @@ def test_every_follow_up_statement_filters_by_owner_and_workspace(scratch, login
             assert rows(history.GET_TURN, id=ids[0], ws=workspace, u=a) == []
             listed = rows(history.LIST_CONVERSATIONS, ws=workspace, u=a, rows=26)
             assert str(theirs["conversation"]) not in {str(r[0]) for r in listed}
-        # Controls: the same statements with a's own IDs in a's own selected workspace do return rows.
+        # a has no conversation in the personal workspace: the list there is empty (a's shop one is not in it).
+        assert rows(history.LIST_CONVERSATIONS, ws=personal, u=a, rows=26) == []
+        # Controls: each statement with a's own IDs in a's own selected workspace does return rows.
         ids = [uuid.UUID(t) for t in my_turns]
         assert len(rows(history.TURN_PAGE, id=mine["conversation"], ws=shop, u=a, **page)) == 2
+        assert len(rows(history.TURN_PAGE_AFTER, id=mine["conversation"], ws=shop, u=a, **page)) == 2
         assert len(rows(history.REFERENCES, ids=ids, ws=shop, u=a)) == 2
+        assert len(rows(history.GET_CONVERSATION, id=mine["conversation"], ws=shop, u=a)) == 1
+        assert len(rows(history.GET_TURN, id=ids[0], ws=shop, u=a)) == 1
         assert [str(r[0]) for r in rows(history.LIST_CONVERSATIONS, ws=shop, u=a, rows=26)] == [mine["conversation"]]
 
 
 def test_a_forged_cursor_only_bounds_the_callers_own_rows(scratch, login, people):
-    """T-ISO-4 (I-03): a list cursor encoding b's conversation ID, and a position cursor from b's conversation, return
-    only a's rows."""
+    """T-ISO-4 (I-03): a forged list cursor, and a list cursor encoding b's conversation ID, bound only a's own rows;
+    a position cursor (which carries no conversation) pages only a's own conversation."""
     from api_v1.routes import encode_cursor
 
     mine, my_turns = conversation_with_turns(scratch, login, people)
@@ -660,7 +691,7 @@ def test_a_forged_cursor_only_bounds_the_callers_own_rows(scratch, login, people
         ("/v1/conversations", headers("a"), {"cursor": encode_cursor(uuid.UUID(theirs["conversation"]))}),
         (f"/v1/conversations/{mine['conversation']}", headers("a"), {"cursor": history.encode_position(1, 1)}))]
     assert [i["id"] for i in listed["items"]] == [mine["conversation"]]
-    assert {i["id"] for i in after_theirs["items"]} <= {mine["conversation"]}
+    assert [i["id"] for i in after_theirs["items"]] == [mine["conversation"]]  # b's ID is newer than a's
     assert [t["id"] for t in page["turns"]["items"]] == my_turns[1:]
 
 
