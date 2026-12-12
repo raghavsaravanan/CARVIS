@@ -23,9 +23,9 @@ way with existing tests, not that the V1 design exists.
 | CAR-020–026 voice | P07 | calls | `/calls`, bind, end, Vapi | `test_conversation.py` plus physical-device checks | B4, B5 | Not started |
 | CAR-027 persistence | P07, P10 | conversations, calls, turns | `/v1/conversations` | restart-durability integration test | B4 (schema, store, restart-durability tests), B5 (route and live persistence) | B4 in progress |
 | CAR-030–036 retrieval, verification, refusal | P08, P09 | evidence_* | webhook tool | `test_specs_v2.py`, `test_ride_height.py` unchanged | B7d, B7e | Prototype (legacy Qdrant path, tests exist) |
-| CAR-033/037 evidence display | P08 | evidence_references | `GET /v1/turns/{id}` | revision-validity test | B6 | Not started |
+| CAR-033/037 evidence display | P08 | evidence_references | `GET /v1/turns/{id}` | revision-validity test | B6a (references, recorded versions), B7f (resolved display fields) | B6a in progress: references written only with their turn, recorded versions in citation order, status `unresolved` (`test_b6_history.py::test_history_shows_the_recorded_versions_in_citation_order`, `test_b6_migration.py`) |
 | CAR-038 coverage | P02 | coverage_* | `/v1/coverage` | manifest vs Qdrant consistency | B7e | Not started |
-| CAR-050–052 history | P10, P11 | conversations, turns | list and detail | cursor and scope tests | B6 | Not started |
+| CAR-050–052 history | P10, P11 | conversations, turns | list and detail | cursor and scope tests | B6a | B6a in progress: list, detail and turn routes, owner and workspace filters in every statement, cursor walks (`test_b6_history.py`) |
 | CAR-053/054 feedback | P13 | feedback | `/feedback` | tenant and idempotency tests | B6 | Not started |
 | CAR-041 spoken output preserves approved facts, units, qualifications, refusals | P07, P08 | answers, evidence_references | webhook tool, controlled delivery path or blocked technical voice | staging real-speech checks (D-9, live call needs approval), physical-device checks | B5, B7e, M5 | Not started (release gate D-14) |
 | CAR-043 selected complete reviewed procedures | P08 | procedures, steps | webhook tool | 07 serve-time requirements 1 and 3 (complete procedures), acceptance requirements; incomplete refusal tests | B7a–e | Prototype (procedure completeness in legacy path) |

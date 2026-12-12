@@ -1,0 +1,339 @@
+"""History reads: ``GET /v1/conversations``, ``GET /v1/conversations/{id}``, ``GET /v1/turns/{id}`` (M2 B6a).
+
+Contract: ``docs/architecture/05-api-v1.md`` (provisional); design: the B6 design note, sections 1, 4 and 5.
+
+**Authority.** The verified caller (``current_caller``) and the selected workspace (``X-Workspace-Id``, absent: the
+personal workspace; malformed or repeated: 422; not a member: 404), resolved inside the route's one tenant transaction
+by the garage helper. History is the caller's own: **every statement** filters by the conversation's owner
+(``c.user_id = :u``) and the selected workspace (``c.workspace_id = :ws``), including the follow-up statements whose IDs
+come from an earlier filtered statement (defense in depth; each is tested on its own). Row-level security is the second
+layer. It is workspace-wide on ``turns`` and ``conversations`` today, so in a shared workspace the owner filter alone
+keeps a co-member out (database-level user scoping, N-8, is B5's). Unknown, malformed, another user's and another
+workspace's IDs all answer the same 404. No route reads a user, workspace or vehicle identifier from the query or the
+body; only ``cursor`` and ``limit`` are read, each at most once.
+
+**Order.** The list is newest first by conversation ID (UUIDv7: creation time to the millisecond, then random bits),
+over the immutable ID, so the keyset cursor is exact; two conversations created in the same millisecond keep a stable
+but unspecified relative order. Turns are in asking order, the authoritative ``(calls.generation, turns.seq)``, with an
+opaque 11-character position cursor.
+
+**Evidence.** ``evidence[]`` is read only from ``evidence_references``, in citation order, as recorded with the answer
+(the version is never resolved to a later one). Its ``status`` is always ``unresolved`` in this server version: it
+does not resolve the source record, revision or review state, and nothing is ever presented as verified (D-13, D-20).
+
+**Text.** ``question_text`` and ``answer_text`` are returned while they exist; ``text_available: false`` means no text
+is held (never recorded, or removed under the 90-day rule; this version cannot say which). The list ``preview`` is the
+first 120 characters of the first question still held, computed per request and never stored.
+
+Reads take no locks and write nothing. Logs carry the event name, a fixed outcome and the elapsed time only.
+"""
+from __future__ import annotations
+
+import base64
+import binascii
+import logging
+import re
+import struct
+import time
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from fastapi import Depends, Query, Request
+from pydantic import BaseModel, Field
+from sqlalchemy import text
+
+from api_v1.auth import Caller, current_caller, tenant
+from api_v1.errors import NOT_FOUND, VALIDATION_FAILED, ApiError, ErrorEnvelope
+from api_v1.routes import DEFAULT_LIMIT, MAX_LIMIT, decode_cursor, encode_cursor, router, utc_timestamp
+from api_v1.vehicles import PG_INT_MAX, UUID_PATTERN, Snapshot, _workspace, workspace_header
+from log_config import log_event
+
+logger = logging.getLogger("carvis.v1")
+
+PREVIEW_CHARACTERS = 120
+POSITION_LENGTH = 11  # base64url, no padding, of 8 bytes
+
+_ERRORS = {401: {"model": ErrorEnvelope, "description": "Missing or unacceptable credentials"},
+           404: {"model": ErrorEnvelope, "description": "Not found: unknown, not yours, or not in the selected "
+                                                        "workspace (one response for all three)"},
+           422: {"model": ErrorEnvelope, "description": "Invalid query parameters or X-Workspace-Id"},
+           500: {"model": ErrorEnvelope, "description": "Unexpected error"},
+           503: {"model": ErrorEnvelope, "description": "Temporarily unavailable (retryable)"}}
+
+# --- statements (module constants; the statement-level isolation tests run exactly these) --------------------------
+
+_PREVIEW = (f"(SELECT left(p.question_text, {PREVIEW_CHARACTERS}) FROM carvis.turns AS p "
+            "JOIN carvis.calls AS pk ON pk.id = p.call_id AND pk.workspace_id = p.workspace_id "
+            "WHERE p.conversation_id = c.id AND p.workspace_id = c.workspace_id AND p.question_text IS NOT NULL "
+            "ORDER BY pk.generation, p.seq LIMIT 1)")
+_TURN_COUNT = ("(SELECT count(*) FROM carvis.turns AS n "
+               "WHERE n.conversation_id = c.id AND n.workspace_id = c.workspace_id)")
+_LIST = ("SELECT c.id, c.created_at, c.last_activity_at, c.ended_at, c.end_reason, s.id AS snapshot_id, "
+         "s.vehicle_id, CAST(s.config ->> 'year' AS integer) AS year, s.config ->> 'make' AS make, "
+         f"s.config ->> 'model' AS model, {_TURN_COUNT} AS turn_count, {_PREVIEW} AS preview "
+         "FROM carvis.conversations AS c "
+         "JOIN carvis.vehicle_snapshots AS s ON s.id = c.vehicle_snapshot_id AND s.workspace_id = c.workspace_id "
+         "WHERE c.workspace_id = :ws AND c.user_id = :u{after} ORDER BY c.id DESC LIMIT :rows")
+LIST_CONVERSATIONS = _LIST.format(after="")
+LIST_CONVERSATIONS_AFTER = _LIST.format(after=" AND c.id < :after")
+
+_SNAPSHOT_COLUMNS = ("s.id AS snapshot_id, s.vehicle_id, s.vehicle_version, s.schema_version, s.config, "
+                     "s.config_hash, s.source, s.confirmed_at")
+GET_CONVERSATION = ("SELECT c.id, c.created_at, c.last_activity_at, c.ended_at, c.end_reason, "
+                    f"{_SNAPSHOT_COLUMNS} FROM carvis.conversations AS c "
+                    "JOIN carvis.vehicle_snapshots AS s ON s.id = c.vehicle_snapshot_id "
+                    "AND s.workspace_id = c.workspace_id "
+                    "WHERE c.id = :id AND c.workspace_id = :ws AND c.user_id = :u")
+
+_TURN_COLUMNS = ("t.id, t.conversation_id, t.created_at, t.outcome, t.refusal_reason, t.question_text, "
+                 "t.answer_text")
+_PAGE = (f"SELECT {_TURN_COLUMNS}, k.generation, t.seq FROM carvis.turns AS t "
+         "JOIN carvis.calls AS k ON k.id = t.call_id AND k.workspace_id = t.workspace_id "
+         "JOIN carvis.conversations AS c ON c.id = t.conversation_id AND c.workspace_id = t.workspace_id "
+         "WHERE c.id = :id AND c.workspace_id = :ws AND c.user_id = :u{after} "
+         "ORDER BY k.generation, t.seq LIMIT :rows")
+TURN_PAGE = _PAGE.format(after="")
+TURN_PAGE_AFTER = _PAGE.format(after=" AND (k.generation, t.seq) > (:generation, :seq)")
+
+REFERENCES = ("SELECT e.turn_id, e.ordinal, e.evidence_id, e.state_version FROM carvis.evidence_references AS e "
+              "JOIN carvis.turns AS t ON t.id = e.turn_id AND t.workspace_id = e.workspace_id "
+              "AND t.conversation_id = e.conversation_id "
+              "JOIN carvis.conversations AS c ON c.id = t.conversation_id AND c.workspace_id = t.workspace_id "
+              "WHERE e.turn_id = ANY(:ids) AND c.user_id = :u AND c.workspace_id = :ws "
+              "ORDER BY e.turn_id, e.ordinal")
+
+# The turn's own snapshot, through turns.vehicle_snapshot_id (equal to its conversation's by constraint).
+GET_TURN = (f"SELECT {_TURN_COLUMNS}, {_SNAPSHOT_COLUMNS} FROM carvis.turns AS t "
+            "JOIN carvis.conversations AS c ON c.id = t.conversation_id AND c.workspace_id = t.workspace_id "
+            "JOIN carvis.vehicle_snapshots AS s ON s.id = t.vehicle_snapshot_id AND s.workspace_id = t.workspace_id "
+            "WHERE t.id = :id AND c.workspace_id = :ws AND c.user_id = :u")
+
+
+# --- models -------------------------------------------------------------------------------------------
+
+class VehicleRef(BaseModel):
+    vehicle_id: uuid.UUID
+    snapshot_id: uuid.UUID
+    year: int
+    make: str
+    model: str
+
+
+class EvidenceItem(BaseModel):
+    ordinal: int
+    evidence_id: uuid.UUID
+    version: int
+    # This server version never resolves the source record, revision or review state; B7f extends the enum
+    # additively, so it is published as an enum (clients handle unknown values generically).
+    status: Literal["unresolved"] = Field(json_schema_extra={"enum": ["unresolved"]})
+
+
+class Turn(BaseModel):
+    id: uuid.UUID
+    conversation_id: uuid.UUID
+    created_at: str
+    outcome: Literal["answered", "refused", "clarification", "error"]
+    refusal_reason: str | None
+    question_text: str | None
+    answer_text: str | None
+    text_available: bool
+    evidence: list[EvidenceItem]
+
+
+class TurnPage(BaseModel):
+    items: list[Turn]
+    next_cursor: str | None
+
+
+class ConversationSummary(BaseModel):
+    id: uuid.UUID
+    status: Literal["open", "ended"]
+    end_reason: Literal["superseded", "vehicle_archived", "user"] | None
+    created_at: str
+    last_activity_at: str
+    ended_at: str | None
+    vehicle: VehicleRef
+    turn_count: int
+    preview: str | None
+
+
+class ConversationPage(BaseModel):
+    items: list[ConversationSummary]
+    next_cursor: str | None
+
+
+class ConversationDetail(BaseModel):
+    id: uuid.UUID
+    status: Literal["open", "ended"]
+    end_reason: Literal["superseded", "vehicle_archived", "user"] | None
+    created_at: str
+    last_activity_at: str
+    ended_at: str | None
+    vehicle: Snapshot  # the snapshot of every turn in ``turns`` (bound by constraint)
+    turns: TurnPage
+
+
+class TurnDetail(Turn):
+    vehicle: Snapshot  # this turn's own snapshot
+
+
+# --- helpers ------------------------------------------------------------------------------------------
+
+def _id_or_404(raw: str, reason: str) -> uuid.UUID:
+    if not UUID_PATTERN.fullmatch(raw.lower()):
+        raise ApiError(NOT_FOUND, reason)
+    return uuid.UUID(raw.lower())
+
+
+def _canonical_query(request: Request) -> None:
+    """``cursor`` and ``limit`` at most once each; ``limit`` as plain decimal digits (no sign, space, point or
+    underscore). Every other parameter is ignored and never used."""
+    query = request.query_params
+    if any(len(query.getlist(name)) > 1 for name in ("limit", "cursor")):
+        raise ApiError(VALIDATION_FAILED, "invalid_parameter")
+    if "limit" in query and not re.fullmatch(r"[0-9]{1,4}", query["limit"]):
+        raise ApiError(VALIDATION_FAILED, "invalid_parameter")
+
+
+def encode_position(generation: int, seq: int) -> str:
+    return base64.urlsafe_b64encode(struct.pack(">II", generation, seq)).rstrip(b"=").decode("ascii")
+
+
+def decode_position(cursor: str) -> tuple[int, int]:
+    """The ``(generation, seq)`` inside an opaque turn-page cursor, or 422. It only bounds the caller's own rows."""
+    if len(cursor) != POSITION_LENGTH or not cursor.isascii():
+        raise ApiError(VALIDATION_FAILED, "invalid_parameter")
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=")
+    except (binascii.Error, ValueError):
+        raise ApiError(VALIDATION_FAILED, "invalid_parameter") from None
+    if len(raw) != 8:
+        raise ApiError(VALIDATION_FAILED, "invalid_parameter")
+    generation, seq = struct.unpack(">II", raw)
+    if not (1 <= generation <= PG_INT_MAX and 1 <= seq <= PG_INT_MAX) or encode_position(generation, seq) != cursor:
+        raise ApiError(VALIDATION_FAILED, "invalid_parameter")
+    return generation, seq
+
+
+def _stamp(value: datetime | None) -> str | None:
+    return utc_timestamp(value) if value is not None else None
+
+
+def _snapshot(row) -> Snapshot:
+    return Snapshot(id=row.snapshot_id, vehicle_id=row.vehicle_id, vehicle_version=row.vehicle_version,
+                    schema_version=row.schema_version, config=row.config, config_hash=row.config_hash,
+                    source=row.source, confirmed_at=utc_timestamp(row.confirmed_at))
+
+
+def _turn_fields(row, references: dict[uuid.UUID, list[EvidenceItem]]) -> dict:
+    return {"id": row.id, "conversation_id": row.conversation_id, "created_at": utc_timestamp(row.created_at),
+            "outcome": row.outcome, "refusal_reason": row.refusal_reason, "question_text": row.question_text,
+            "answer_text": row.answer_text,
+            "text_available": row.question_text is not None or row.answer_text is not None,
+            "evidence": references.get(row.id, [])}
+
+
+async def _references(session, turn_ids: list[uuid.UUID], workspace: uuid.UUID,
+                      user: uuid.UUID) -> dict[uuid.UUID, list[EvidenceItem]]:
+    if not turn_ids:
+        return {}
+    found: dict[uuid.UUID, list[EvidenceItem]] = {}
+    for row in (await session.execute(text(REFERENCES), {"ids": turn_ids, "u": user, "ws": workspace})).all():
+        found.setdefault(row.turn_id, []).append(EvidenceItem(ordinal=row.ordinal, evidence_id=row.evidence_id,
+                                                              version=row.state_version, status="unresolved"))
+    return found
+
+
+def _logged(outcome: str, started: float) -> None:
+    log_event(logger, logging.INFO, "history_read", outcome=outcome,
+              elapsed_ms=round((time.monotonic() - started) * 1000))
+
+
+# --- routes -------------------------------------------------------------------------------------------
+
+@router.get("/conversations", response_model=ConversationPage, responses=_ERRORS, operation_id="list_conversations",
+            dependencies=[Depends(workspace_header)], summary="Your conversations in the selected workspace",
+            description="Newest first by conversation ID (creation time to the millisecond; conversations created in "
+                        "the same millisecond keep a stable but unspecified relative order). `preview` is the first "
+                        "120 characters of the first question still held, or null.")
+async def list_conversations(request: Request, caller: Caller = Depends(current_caller),
+                             limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+                             cursor: str | None = Query(None, max_length=64)) -> ConversationPage:
+    started = time.monotonic()
+    _canonical_query(request)
+    after = decode_cursor(cursor) if cursor is not None else None
+    async with tenant(request, caller) as session:
+        workspace = await _workspace(request, session, caller)
+        params = {"ws": workspace, "u": caller.user.user_id, "rows": limit + 1}
+        if after is None:
+            rows = (await session.execute(text(LIST_CONVERSATIONS), params)).all()
+        else:
+            rows = (await session.execute(text(LIST_CONVERSATIONS_AFTER), {**params, "after": after})).all()
+    page = rows[:limit]
+    items = [ConversationSummary(
+        id=row.id, status="ended" if row.ended_at is not None else "open", end_reason=row.end_reason,
+        created_at=utc_timestamp(row.created_at), last_activity_at=utc_timestamp(row.last_activity_at),
+        ended_at=_stamp(row.ended_at),
+        vehicle=VehicleRef(vehicle_id=row.vehicle_id, snapshot_id=row.snapshot_id, year=row.year, make=row.make,
+                           model=row.model),
+        turn_count=row.turn_count, preview=row.preview) for row in page]
+    _logged("listed", started)
+    return ConversationPage(items=items, next_cursor=encode_cursor(page[-1].id) if len(rows) > limit else None)
+
+
+@router.get("/conversations/{conversation_id}", response_model=ConversationDetail, responses=_ERRORS,
+            operation_id="get_conversation", dependencies=[Depends(workspace_header)],
+            summary="One of your conversations, with a page of its turns in asking order",
+            description="`vehicle` is the confirmed snapshot of the conversation and of every turn in it. `cursor` "
+                        "and `limit` page `turns`.")
+async def get_conversation(conversation_id: str, request: Request, caller: Caller = Depends(current_caller),
+                           limit: int = Query(DEFAULT_LIMIT, ge=1, le=MAX_LIMIT),
+                           cursor: str | None = Query(None, max_length=64)) -> ConversationDetail:
+    started = time.monotonic()
+    cid = _id_or_404(conversation_id, "conversation_not_found")
+    _canonical_query(request)
+    position = decode_position(cursor) if cursor is not None else None
+    user = caller.user.user_id
+    async with tenant(request, caller) as session:
+        workspace = await _workspace(request, session, caller)
+        conversation = (await session.execute(text(GET_CONVERSATION),
+                                              {"id": cid, "ws": workspace, "u": user})).first()
+        if conversation is None:
+            _logged("not_found", started)
+            raise ApiError(NOT_FOUND, "conversation_not_found")
+        params = {"id": cid, "ws": workspace, "u": user, "rows": limit + 1}
+        if position is None:
+            rows = (await session.execute(text(TURN_PAGE), params)).all()
+        else:
+            rows = (await session.execute(text(TURN_PAGE_AFTER), {
+                **params, "generation": position[0], "seq": position[1]})).all()
+        page = rows[:limit]
+        references = await _references(session, [row.id for row in page], workspace, user)
+    turns = TurnPage(items=[Turn(**_turn_fields(row, references)) for row in page],
+                     next_cursor=encode_position(page[-1].generation, page[-1].seq) if len(rows) > limit else None)
+    _logged("detail", started)
+    return ConversationDetail(
+        id=conversation.id, status="ended" if conversation.ended_at is not None else "open",
+        end_reason=conversation.end_reason, created_at=utc_timestamp(conversation.created_at),
+        last_activity_at=utc_timestamp(conversation.last_activity_at), ended_at=_stamp(conversation.ended_at),
+        vehicle=_snapshot(conversation), turns=turns)
+
+
+@router.get("/turns/{turn_id}", response_model=TurnDetail, responses=_ERRORS, operation_id="get_turn",
+            dependencies=[Depends(workspace_header)], summary="One of your turns, with its own vehicle snapshot",
+            description="`evidence[].status` is `unresolved` in this server version: the source record, revision and "
+                        "review state are not resolved, and no evidence is presented as verified.")
+async def get_turn(turn_id: str, request: Request, caller: Caller = Depends(current_caller)) -> TurnDetail:
+    started = time.monotonic()
+    tid = _id_or_404(turn_id, "turn_not_found")
+    user = caller.user.user_id
+    async with tenant(request, caller) as session:
+        workspace = await _workspace(request, session, caller)
+        row = (await session.execute(text(GET_TURN), {"id": tid, "ws": workspace, "u": user})).first()
+        if row is None:
+            _logged("not_found", started)
+            raise ApiError(NOT_FOUND, "turn_not_found")
+        references = await _references(session, [row.id], workspace, user)
+    _logged("turn", started)
+    return TurnDetail(**_turn_fields(row, references), vehicle=_snapshot(row))

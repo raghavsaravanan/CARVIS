@@ -681,3 +681,9 @@ async def decode_vin(body: DecodeRequest, request: Request, caller: Caller = Dep
                                                     attributes={k: Attribute(**v) for k, v in
                                                                 proposal.attributes.items()}),
                         warnings=[DecodeWarning(**w) for w in proposal.warnings])
+
+
+# History routes (M2 B6a) register on the same router and reuse this module's workspace selection and Snapshot model,
+# so they are imported once this module is complete, whichever of api_v1.routes, this module or the conversation
+# store is imported first.
+import api_v1.history  # noqa: E402,F401

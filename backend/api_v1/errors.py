@@ -93,7 +93,9 @@ REASONS = ("v1_not_started", "auth_unconfigured", "database_unconfigured", "miss
            # M2 B3b
            "workspace_not_member", "vehicle_not_found", "vin_invalid", "vin_conflict", "vehicle_archived",
            "vehicle_not_archived", "version_conflict", "idempotency_key_reused", "invalid_attributes",
-           "decoder_unavailable", "decoder_not_configured", "decode_rate_limited")
+           "decoder_unavailable", "decoder_not_configured", "decode_rate_limited",
+           # M2 B6a
+           "conversation_not_found", "turn_not_found")
 register_values("reason", REASONS)
 
 

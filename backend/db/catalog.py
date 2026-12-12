@@ -40,7 +40,9 @@ Rules (both CARVIS schemas, ``carvis`` and ``carvis_migrations``):
   re-derived in the guard; they do not rely on trigger depth, which a caller can raise through a trigger on its own
   temporary table, so this rule guards drift rather than authority.) Earlier
   revisions (0005, 0006) have ``vehicles`` without these triggers, so the rule is conditional, like
-  :data:`GARAGE_ROUTINE_ACLS`.
+  :data:`GARAGE_ROUTINE_ACLS`;
+- each :data:`HISTORY_TRIGGERS` entry (M2 B6a, revision 0008 on) is checked only while its own table exists, exactly
+  as above, and the non-internal triggers on that table are exactly its entries.
 """
 
 from __future__ import annotations
@@ -54,7 +56,7 @@ from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, ISSUER_ROLES, METADATA_SCHEMA, O
 IDENTITY_TABLES = ("users", "workspaces", "memberships")
 # Tenant tables with exact privileges (M2 B3a). Every table with workspace_id needs forced RLS regardless.
 TENANT_TABLES = ("vehicles", "vehicle_snapshots", "idempotency_keys", "conversations", "calls", "turns",
-                 "webhook_events")
+                 "webhook_events", "evidence_references")
 CHECKED_ROLES = (APP_ROLE, WORKER_ROLE, BOOTSTRAP_ROLE, PROVISIONER_ROLE)
 NON_OWNING_ROLES = (APP_ROLE, WORKER_ROLE, BOOTSTRAP_ROLE, PROVISIONER_ROLE)
 DEFINER_OWNERS = (PROVISIONER_ROLE,)
@@ -94,6 +96,11 @@ CONVERSATION_TRIGGERS = (
 # While the conversation tables exist, these tables carry exactly the CONVERSATION_TRIGGERS entries plus these.
 CONVERSATION_TRIGGER_TABLES = ("conversations", "calls", "turns", "webhook_events", "vehicles")
 OTHER_ALLOWED_TRIGGERS = {("vehicles", "vehicles_guard")}
+# M2 B6a: the same row shape as CONVERSATION_TRIGGERS. Each entry is required while its own table exists (revision
+# 0008 on for evidence_references), and the non-internal triggers on that table are exactly its entries.
+HISTORY_TRIGGERS = (
+    ("evidence_references", "evidence_references_admit", "evidence_references_admit", 1 | 2 | 4, (), False),
+)
 _VEHICLE_ATTRIBUTES = ("trim", "engine", "transmission", "drivetrain", "wheel_size", "market", "production_date",
                        "production_plant")
 # (role, table) -> set of (privilege, column or "" for table level). Roles not listed for a table
@@ -138,6 +145,10 @@ EXACT_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     (WORKER_ROLE, "turns"): {("SELECT", "")},
     (APP_ROLE, "webhook_events"): {("SELECT", "")} | {("INSERT", c) for c in ("call_id", "event_key", "response")},
     (WORKER_ROLE, "webhook_events"): {("SELECT", "")},
+    # M2 B6a. carvis_app supplies the turn and the recorded evidence triple; the admit trigger derives the rest.
+    (APP_ROLE, "evidence_references"): {("SELECT", "")}
+    | {("INSERT", c) for c in ("turn_id", "evidence_id", "state_version", "digest")},
+    (WORKER_ROLE, "evidence_references"): {("SELECT", "")},
 }
 ELEVATED = ("rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication", "rolbypassrls", "rolcanlogin")
 NOT_ARRAY = ("NOT (t.typelem <> 0 AND t.typsubscript = "
@@ -362,6 +373,8 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
     # Conversation triggers (M2 B4): exact, and the only non-internal triggers on their tables, while the
     # conversation tables exist (revision 0007 on).
     found.extend(_conversation_trigger_violations(connection))
+    # History triggers (M2 B6a): exact and exclusive on each of their tables, while that table exists.
+    found.extend(_history_trigger_violations(connection))
 
     # Exact privileges on the identity and tenant tables.
     present = {row[0] for row in _rows(connection, """
@@ -423,5 +436,49 @@ def _conversation_trigger_violations(connection: Connection) -> list[str]:
                 or a_enabled not in ("O", "A"):
             found.append(f"conversation_trigger:{key[0]}:{key[1]}")
     for key in sorted(set(present) - set(expected) - OTHER_ALLOWED_TRIGGERS):
+        found.append(f"unexpected_trigger:{key[0]}:{key[1]}")
+    return found
+
+
+def _trigger_rows(connection: Connection, tables: list[str]) -> dict:
+    present = {}
+    for table, name, schema, function, tgtype, enabled, has_when, columns in _rows(connection, """
+            SELECT c.relname, g.tgname, pn.nspname, p.proname, g.tgtype::pg_catalog.int4, g.tgenabled,
+                   g.tgqual IS NOT NULL,
+                   ARRAY(SELECT a.attname::pg_catalog.text
+                         FROM pg_catalog.unnest(g.tgattr::pg_catalog.int2[]) WITH ORDINALITY AS k(num, ord)
+                         JOIN pg_catalog.pg_attribute a ON a.attrelid = g.tgrelid AND a.attnum = k.num
+                         ORDER BY k.ord)
+            FROM pg_catalog.pg_trigger g JOIN pg_catalog.pg_class c ON c.oid = g.tgrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace JOIN pg_catalog.pg_proc p ON p.oid = g.tgfoid
+            JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace
+            WHERE n.nspname = :schema AND c.relname = ANY(:tables) AND NOT g.tgisinternal""",
+            schema=SCHEMA, tables=tables):
+        present[(table, name)] = (schema, function, tgtype, enabled, has_when, tuple(columns or ()))
+    return present
+
+
+def _history_trigger_violations(connection: Connection) -> list[str]:
+    tables = sorted({entry[0] for entry in HISTORY_TRIGGERS})
+    existing = {row[0] for row in _rows(connection, """
+            SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema AND c.relname = ANY(:tables) AND c.relkind = 'r'""",
+                                        schema=SCHEMA, tables=tables)}
+    if not existing:
+        return []
+    found: list[str] = []
+    present = _trigger_rows(connection, sorted(existing))
+    expected = {(table, name): (SCHEMA, function, tgtype, has_when, columns)
+                for table, name, function, tgtype, columns, has_when in HISTORY_TRIGGERS if table in existing}
+    for key, (schema, function, tgtype, has_when, columns) in sorted(expected.items()):
+        actual = present.get(key)
+        if actual is None:
+            found.append(f"history_trigger_missing:{key[0]}:{key[1]}")
+            continue
+        a_schema, a_function, a_tgtype, a_enabled, a_when, a_columns = actual
+        if (a_schema, a_function, a_tgtype, a_when, a_columns) != (schema, function, tgtype, has_when, columns) \
+                or a_enabled not in ("O", "A"):
+            found.append(f"history_trigger:{key[0]}:{key[1]}")
+    for key in sorted(set(present) - set(expected)):
         found.append(f"unexpected_trigger:{key[0]}:{key[1]}")
     return found
