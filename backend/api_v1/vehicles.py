@@ -686,7 +686,7 @@ async def decode_vin(body: DecodeRequest, request: Request, caller: Caller = Dep
 
 
 # History (M2 B6a) and feedback (M2 B6b) routes register on the same router and reuse this module's workspace selection,
-# Snapshot model and Idempotency-Key handling, so they are imported once this module is complete, whichever of api_v1.routes, this module or the conversation
-# store is imported first.
+# Snapshot model and Idempotency-Key handling, so they are imported once this module is complete, whichever of
+# api_v1.routes, this module or the conversation store is imported first.
 import api_v1.history  # noqa: E402,F401
 import api_v1.feedback  # noqa: E402,F401

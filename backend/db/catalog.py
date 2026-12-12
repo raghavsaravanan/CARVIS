@@ -111,7 +111,8 @@ CONVERSATION_TRIGGERS = (
 CONVERSATION_TRIGGER_TABLES = ("conversations", "calls", "turns", "webhook_events", "vehicles")
 OTHER_ALLOWED_TRIGGERS = {("vehicles", "vehicles_guard")}
 # M2 B6a: the same row shape as CONVERSATION_TRIGGERS. Each entry is required while its own table exists (revision
-# 0008 on for evidence_references, 0009 on for feedback), and the non-internal triggers on that table are exactly its entries.
+# 0008 on for evidence_references, 0009 on for feedback), and the non-internal triggers on that table are exactly its
+# entries.
 HISTORY_TRIGGERS = (
     ("evidence_references", "evidence_references_admit", "evidence_references_admit", 1 | 2 | 4, (), False),
     ("feedback", "feedback_admit", "feedback_admit", 1 | 2 | 4, (), False),
