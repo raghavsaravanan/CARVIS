@@ -64,8 +64,9 @@ assistant and the captured payloads are committed as test fixtures. Track A does
    an unbound `call.id` waits up to about 3 s for the bind to land, then returns the structured
    retryable error `call_not_ready`. There is no payload-trusting auto-bind (this removes today's
    on-the-fly bind in `session_for_webhook`).
-6. **Replay and idempotency.** `webhook_events (vapi_call_id, tool_call_id)` UNIQUE returns the stored
-   response for duplicates; ended and stale-generation calls are rejected; a timestamp tolerance is
+6. **Replay and idempotency.** `webhook_events (call_id, event_key)` UNIQUE (B4; the `tool_call_id` is the
+   event key, and `vapi_call_id` is resolved to `call_id` before writing) returns the stored response for
+   duplicates; ended and stale-generation calls are rejected; a timestamp tolerance is
    added only if G-V1 confirms signed timestamps. A replay needs the credential and writes nothing. It
    returns the stored response only while its call is still the conversation's active, current generation;
    a replay for an ended or superseded call (for example after a vehicle switch ended the conversation)

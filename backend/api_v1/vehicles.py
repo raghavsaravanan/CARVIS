@@ -433,7 +433,9 @@ async def _vin_conflict(session, workspace, vin) -> ApiError:
 
 def _write_error(exc: DBAPIError) -> ApiError | None:
     state, constraint = _sqlstate(exc)
-    if state == "23514":
+    # Only the vehicle's own CHECKs describe its attributes. A CHECK reached through a trigger cascade (M2 B4: ending
+    # conversations and calls on archive) is re-raised and answers 503, never a 422 about the vehicle.
+    if state == "23514" and constraint is not None and constraint.startswith("vehicles_"):
         return ApiError(VALIDATION_FAILED, "invalid_attributes")
     if state == "22003":
         # The version counter is exhausted (2^31 - 1 writes; unreachable in practice): the vehicle cannot change

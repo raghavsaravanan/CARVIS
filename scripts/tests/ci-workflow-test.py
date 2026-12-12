@@ -11,12 +11,14 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-REQUIRED = {"gate-backend": ("Backend and hygiene", ["plan", "hygiene", "lockfile", "unit", "db-1", "db-2", "db-3"]),
+REQUIRED = {"gate-backend": ("Backend and hygiene", ["plan", "hygiene", "lockfile", "unit", "db-1", "db-2", "db-3",
+                                                   "db-4", "db-5", "db-6"]),
             "gate-swift": ("Swift pure checks", ["plan", "swift"]),
             "gate-spacetimedb": ("SpacetimeDB typecheck", ["plan", "spacetimedb"])}
 CONDITIONS = {"lockfile": "needs.plan.outputs.lockfile == 'true'", "unit": "needs.plan.outputs.backend == 'true'",
               "db-1": "needs.plan.outputs.backend == 'true'", "db-2": "needs.plan.outputs.backend == 'true'",
-              "db-3": "needs.plan.outputs.backend == 'true'", "swift": "needs.plan.outputs.ios == 'true'",
+              "db-3": "needs.plan.outputs.backend == 'true'", "db-4": "needs.plan.outputs.backend == 'true'",
+              "db-5": "needs.plan.outputs.backend == 'true'", "db-6": "needs.plan.outputs.backend == 'true'", "swift": "needs.plan.outputs.ios == 'true'",
               "spacetimedb": "needs.plan.outputs.spacetimedb == 'true'"}
 
 
@@ -87,7 +89,7 @@ def problems(workflow: dict) -> list[str]:
     if (unit.get("env") or {}).get("CARVIS_REQUIRE_POSTGRES") != "1":
         found.append("unit must set CARVIS_REQUIRE_POSTGRES=1")
     reference = None
-    for shard in ("db-1", "db-2", "db-3"):
+    for shard in ("db-1", "db-2", "db-3", "db-4", "db-5", "db-6"):
         job = jobs.get(shard) or {}
         env = job.get("env") or {}
         if "postgres" not in (job.get("services") or {}):

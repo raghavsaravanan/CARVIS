@@ -75,7 +75,7 @@ creation (a later owner change keeps the ACL). Ownership and creating role per f
 | Function | Owner | Created while the current role is | Default privileges that apply |
 | --- | --- | --- | --- |
 | `carvis.ensure_principal` (B2b) | `carvis_provisioner` | `carvis_provisioner` (`SET LOCAL ROLE`) | `carvis_provisioner`'s |
-| `carvis.resolve_call` (B4/B5) | `carvis_resolver` | `carvis_resolver` | `carvis_resolver`'s |
+| `carvis.resolve_call` (B5) | `carvis_resolver` | `carvis_resolver` | `carvis_resolver`'s |
 | Invoker helpers and trigger functions (for example the UUID v7 helper and the membership trigger) | `carvis_owner` | `carvis_owner` (B1's `as_owner`) | `carvis_owner`'s |
 
 Definer owners have **no permanent member with `SET` or `INHERIT`**. A non-superuser migration login (Supabase's
@@ -116,7 +116,7 @@ ACL drift. Downgrade uses the same temporary grant to drop the function. A catal
 upgrade and downgrade asserts that a definer owner has no member other than the migration login's
 ADMIN-only grant (no `SET`, no `INHERIT`), that no runtime login is a member of it, and that it holds
 no `CREATE` on `carvis`.
-`carvis_resolver` follows the same procedure when B4/B5 create it.
+`carvis_resolver` follows the same procedure when B5 creates it.
 
 This procedure is specified, not yet executed. B2a and B2b must validate it on real PostgreSQL 16
 with a non-superuser `CREATEROLE` migration login, including forced failure at each step.
@@ -284,9 +284,10 @@ application for V1.
     and no SQL is sent; listener removed ⇒ permission denied; role set without settings ⇒ zero rows.
 
 Tests 1–8, 10 and 12–16 cover the identity tables in B2 (B2a: 12 and the default-privilege part of
-15; B2b: the rest, once `ensure_principal` and the tables exist); 9 on conversation and turn lists lands with B4, 11 with B4/B5, and the `carvis_maintenance`
+15; B2b: the rest, once `ensure_principal` and the tables exist); 9 on conversation and turn lists lands with B4, 11 with B5, and the `carvis_maintenance`
 part of 7 with B8. B3a repeats 1, 2, 6, 7 (worker part), 10, 12 and 13 for `vehicles` and
-`vehicle_snapshots` at database level (`backend/tests/test_b3a_garage.py`).
+`vehicle_snapshots` at database level (`backend/tests/test_b3a_garage.py`); B4 repeats them, with 9, for
+`conversations`, `calls`, `turns` and `webhook_events` (`backend/tests/test_b4_migration.py`).
 
 ## Account lifecycle
 
