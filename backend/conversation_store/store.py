@@ -15,6 +15,11 @@ row locks. The store adds the application layer: every read filters by the calle
 any SQL (``invalid_input``). Refusals are mapped by constraint name only; any other database error propagates with the
 transaction rolled back.
 
+**Evidence references (M2 B6a).** ``release(evidence=...)`` records the answer's evidence references, in citation
+order, in the same SAVEPOINT as the turn, its event and its state: a refusal of any of them writes none. The database
+admits a reference only in the transaction that inserted its turn (``evidence_references_admit``). No runtime caller
+passes references until B7e/B7f; without them ``release`` behaves exactly as in B4.
+
 **Minimization.** The configuration stays in the snapshot, referenced by ID. A stored response is refused when it
 carries one of an exact, case-insensitive denylist of vehicle-bearing keys (``VEHICLE_KEYS``) at any depth or JSON
 encoded inside a string; other keys and free text are not inspected (B5 builds stored results from an allowlist). Logs
@@ -76,7 +81,7 @@ _REFUSALS.update({"conversations_snapshot_visible": NOT_FOUND, "calls_conversati
                   "conversations_grounded_turn_fk": INVALID_INPUT})
 # The database's input bounds (CHECK constraints named ``<table>_<column>_value``) are a second layer behind the checks
 # below; reaching one is still invalid input, never a database failure.
-_INPUT_CHECKS = ("conversations_", "turns_", "webhook_events_")
+_INPUT_CHECKS = ("conversations_", "turns_", "webhook_events_", "evidence_references_")
 DUPLICATE_KEYS = ("turns_call_id_tool_call_id_key", "webhook_events_call_id_event_key_key")
 
 # --- input classes ------------------------------------------------------------------------------------
@@ -93,6 +98,8 @@ MAX_ANSWER = 8000
 MAX_KEY = 128
 MAX_RESPONSE_BYTES = 65536
 MAX_VISUAL_BYTES = 4096
+MAX_EVIDENCE = 32  # references per turn (evidence_references_ordinal_value)
+_DIGEST = re.compile(r"[0123456789abcdef]{64}")
 # Legacy result shapes that carry vehicle text (conversation.py: memory_for_model, vehicle_summary, tool results).
 # Vehicle configuration lives only in the snapshot, so a stored response may not carry any of these keys.
 VEHICLE_KEYS = frozenset({"vehicle", "vehicle_summary", "vehicle_on_file", "confirmed_vehicle", "vehicle_model",
@@ -131,6 +138,9 @@ CAPTURE = ("SELECT k.id, k.generation, k.conversation_id, k.workspace_id, s.id, 
 INSERT_TURN = ("INSERT INTO carvis.turns (call_id, tool_call_id, question_text, answer_text, outcome, refusal_reason, "
                "latency_ms) VALUES (:call, :tool_call_id, :question_text, :answer_text, :outcome, :refusal_reason, "
                ":latency_ms) RETURNING id")
+# One statement per reference, in citation order; the admit trigger derives the links and the ordinal.
+INSERT_EVIDENCE = ("INSERT INTO carvis.evidence_references (turn_id, evidence_id, state_version, digest) "
+                   "VALUES (:turn, :evidence_id, :state_version, :digest)")
 INSERT_EVENT = ("INSERT INTO carvis.webhook_events (call_id, event_key, response) "
                 "VALUES (:call, :event_key, CAST(:response AS jsonb))")
 # A replay answers only while the call is current: call open, conversation open, vehicle not archived and still at the
@@ -215,6 +225,15 @@ class Capture:
     vehicle_version: int
     config: dict
     config_hash: str
+
+
+@dataclass(frozen=True)
+class EvidenceReference:
+    """One recorded evidence reference of an answer (M2 B6a): the evidence record's ID, its state version as recorded
+    (opaque; never interpreted here) and a 64-hex SHA-256 digest. No foreign key until B7a's evidence schema exists."""
+    evidence_id: uuid.UUID
+    state_version: int
+    digest: str
 
 
 @dataclass(frozen=True)
@@ -318,6 +337,28 @@ def _json_object(value, maximum: int) -> str:
     if size > maximum:
         raise _invalid()
     return encoded
+
+
+def _evidence(references) -> list[dict[str, Any]]:
+    """At most :data:`MAX_EVIDENCE` :class:`EvidenceReference` values, each valid, no evidence ID twice."""
+    if not isinstance(references, (list, tuple)) or len(references) > MAX_EVIDENCE:
+        raise _invalid()
+    params: list[dict[str, Any]] = []
+    seen: set[uuid.UUID] = set()
+    for reference in references:
+        if not isinstance(reference, EvidenceReference):
+            raise _invalid()
+        evidence_id = _uuid(reference.evidence_id)
+        version = reference.state_version
+        if isinstance(version, bool) or not isinstance(version, int) or not 0 <= version <= PG_INT_MAX:
+            raise _invalid()
+        if not isinstance(reference.digest, str) or not _DIGEST.fullmatch(reference.digest):
+            raise _invalid()
+        if evidence_id in seen:
+            raise _invalid()
+        seen.add(evidence_id)
+        params.append({"evidence_id": evidence_id, "state_version": version, "digest": reference.digest})
+    return params
 
 
 def _state(changes: dict[str, Any]) -> dict[str, Any]:
@@ -508,11 +549,14 @@ class DurableConversationStore:
     async def release(self, user: ProvisionedUser, capture: Capture, *, tool_call_id: str, outcome: str,
                       response: dict, question_text: str | None = None, answer_text: str | None = None,
                       refusal_reason: str | None = None, latency_ms: int | None = None,
-                      state: dict[str, Any] | None = None, deadline: float | None = None) -> Released | Refused:
-        """Persist the turn and its webhook event (and any derived state) and commit; only then return the response.
+                      state: dict[str, Any] | None = None, evidence: tuple[EvidenceReference, ...] = (),
+                      deadline: float | None = None) -> Released | Refused:
+        """Persist the turn, its evidence references (in citation order), its webhook event and any derived state,
+        and commit; only then return the response.
 
         Refused (nothing written) unless the captured call is still current, checked under locks in the transaction
-        that persists the turn. A duplicate ``tool_call_id`` on the current call returns the stored response."""
+        that persists the turn. A duplicate ``tool_call_id`` on the current call returns the stored response and writes
+        no reference."""
         _capture(capture)
         try:
             params = {"call": capture.call_id, "tool_call_id": _key(tool_call_id),
@@ -527,13 +571,14 @@ class DurableConversationStore:
                 raise _invalid()
             encoded = _json_object(response, MAX_RESPONSE_BYTES)
             changes = _state(state or {})
+            references = _evidence(evidence)
         except ConversationRefused as refused:
             return Refused(refused.code)
         started = time.monotonic()
         async with self._transaction(user, deadline) as session:
             outcome_of = await self._persist(session, user, capture, INSERT_TURN, params,
                                              {"call": capture.call_id, "event_key": tool_call_id,
-                                              "response": encoded}, changes)
+                                              "response": encoded}, changes, references)
         # The transaction has committed: the response may leave the store.
         log_event(logger, logging.INFO, "turn_released", session=_session_prefix(capture.conversation_id),
                   generation=capture.generation, tool_call_id=tool_call_id,
@@ -565,16 +610,19 @@ class DurableConversationStore:
             return Released(response)
         return outcome_of
 
-    async def _persist(self, session, user, capture, turn_sql, turn_params, event_params, changes):
+    async def _persist(self, session, user, capture, turn_sql, turn_params, event_params, changes, references=()):
         workspaces = self._workspaces(session)
         turn_id = None
         updated = None
         update = update_conversation(tuple(changes))
         try:
-            # One SAVEPOINT for the turn, the event and the state: a refusal of any of them undoes all three.
+            # One SAVEPOINT for the turn, its references, the event and the state: a refusal of any of them undoes
+            # them all.
             async with session.begin_nested():
                 if turn_sql is not None:
                     turn_id = (await session.execute(text(turn_sql), turn_params)).scalar_one()
+                    for reference in references:
+                        await session.execute(text(INSERT_EVIDENCE), {"turn": turn_id, **reference})
                 await session.execute(text(INSERT_EVENT), event_params)
                 updated = (await session.execute(text(update), {
                     "conversation": capture.conversation_id, "call": capture.call_id, "u": user.user_id,

@@ -25,16 +25,20 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = "backend/tests"
 # Balanced from measured local durations (2026-12-12, at M2 B4; CI ran about 2-3x slower): db-1 ~170 s, db-2 ~174 s,
-# db-3 ~176 s, db-4 ~190 s, db-5 ~243 s (test_b4_migration alone), db-6 ~151 s. A new real-PostgreSQL test file must
+# db-3 ~176 s, db-4 ~190 s, db-5 ~243 s (test_b4_migration alone), db-6 ~151 s. M2 B6a adds test_b6_migration
+# (~62 s) to db-1 (~232 s), test_b6_evidence (~35 s) to db-2 (~209 s) and test_b6_history (~80 s) to db-6 (~231 s),
+# so no shard exceeds db-5.
+# A new real-PostgreSQL test file must
 # be added to a shard; left out, it runs in unit, which has no PostgreSQL and requires it, so it fails instead of
 # skipping. Add a shard when any shard exceeds about 8 minutes in CI (each job's timeout is 15 minutes).
 DB_SHARDS = {
-    "db-1": ["test_b1_migrations.py", "test_b2a_migrations.py", "test_b2a_runtime_login.py", "test_b2a_connection.py"],
-    "db-2": ["test_b2b1_identity.py", "test_b2c_v1_postgres.py"],
+    "db-1": ["test_b1_migrations.py", "test_b2a_migrations.py", "test_b2a_runtime_login.py", "test_b2a_connection.py",
+             "test_b6_migration.py"],
+    "db-2": ["test_b2b1_identity.py", "test_b2c_v1_postgres.py", "test_b6_evidence.py"],
     "db-3": ["test_b3a_garage.py", "test_b3b_migration.py"],
     "db-4": ["test_b3b_vehicles.py", "test_b2b2_context.py"],
     "db-5": ["test_b4_migration.py"],
-    "db-6": ["test_b4_concurrency.py", "test_b4_store.py"],
+    "db-6": ["test_b4_concurrency.py", "test_b4_store.py", "test_b6_history.py"],
 }
 SHARDS = ("unit", *DB_SHARDS)
 CATEGORIES = ("full", "backend", "ios", "spacetimedb", "deps", "lockfile")

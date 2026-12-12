@@ -250,7 +250,11 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
 
 Policies implement tenant isolation only: the tenant-table shape, the identity-table shapes in
 "Context carrier", and the bounded provisioner policies. Role-based permissions remain in the
-application for V1.
+application for V1. One tenant table narrows the shape (B6a): an `evidence_references` row is readable
+only when its turn is (`workspace_id = ANY(app.workspace_ids) AND EXISTS (visible turn)`, evaluated with
+the reader's own policies on `turns`), so a later user-scoped policy on `turns` (N-8, B5) applies to
+references unchanged. History reads (B6a) also filter by the conversation's owner in every statement,
+because the policies on `turns` and `conversations` are workspace-wide until N-8.
 
 ## Validation (real PostgreSQL in CI, no mocks)
 
