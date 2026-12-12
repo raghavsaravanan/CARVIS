@@ -256,6 +256,14 @@ the reader's own policies on `turns`), so a later user-scoped policy on `turns` 
 references unchanged. History reads (B6a) also filter by the conversation's owner in every statement,
 because the policies on `turns` and `conversations` are workspace-wide until N-8.
 
+Two tables are scoped to the user as well as the workspace (`workspace_id = ANY(app.workspace_ids) AND
+user_id = app.user_id`): `idempotency_keys` (B3b) and `feedback` (B6b). They are also the only tables on which
+a runtime role, `carvis_app`, may DELETE: a user's own report, and on `idempotency_keys` only rows whose
+operation is `create_feedback` (deleting a report deletes its key, [05](05-api-v1.md)). PostgreSQL has no
+column-level DELETE, so that policy is what protects the other operations' rows. `carvis_worker` reads
+`feedback` per workspace for the pilot report. The catalog check compares every policy on these two tables
+exactly, because permissive policies are OR-ed and one more could widen a DELETE unnoticed.
+
 ## Validation (real PostgreSQL in CI, no mocks)
 
 1. `carvis_app` is not superuser/owner/`BYPASSRLS`; every `workspace_id` table has RLS enabled and forced.

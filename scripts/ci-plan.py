@@ -4,7 +4,7 @@
 Commands (standard library only, so the plan and hygiene jobs need no dependency install):
 
     ci-plan.py categories --event <name> [--base <sha> --head <sha>]   # prints KEY=value lines for $GITHUB_OUTPUT
-    ci-plan.py shard <unit|db-1|...|db-6>                              # prints the pytest paths/args, one per line
+    ci-plan.py shard <unit|db-1|...|db-7>                              # prints the pytest paths/args, one per line
     ci-plan.py partition                                               # every collected test in exactly one shard
     ci-plan.py junit <file>                                            # zero tests, a skip or an error fails
 
@@ -25,20 +25,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = "backend/tests"
 # Balanced from measured local durations (2026-12-12, at M2 B4; CI ran about 2-3x slower): db-1 ~170 s, db-2 ~174 s,
-# db-3 ~176 s, db-4 ~190 s, db-5 ~243 s (test_b4_migration alone), db-6 ~151 s. M2 B6a adds test_b6_migration
-# (~62 s) to db-1 (~232 s), test_b6_evidence (~35 s) to db-2 (~209 s) and test_b6_history (~80 s) to db-6 (~231 s),
-# so no shard exceeds db-5.
+# db-3 ~176 s, db-4 ~190 s, db-5 ~243 s (test_b4_migration alone), db-6 ~151 s. M2 B6a added test_b6_evidence
+# (~35 s) to db-2, test_b6_migration (~62 s) and test_b6_history (~80 s); its CI run took 10m44 for db-5, 9m31 for db-1
+# and 8m08 for db-6. M2 B6b adds db-7 with its own two files (~55 s and ~65 s) and test_b6_history, and moves
+# test_b6_migration from db-1 to db-6: db-1 ~170 s, db-2 ~209 s, db-6 ~213 s, db-7 ~205 s. db-5 is one file, so only
+# splitting that file can shorten it.
 # A new real-PostgreSQL test file must
 # be added to a shard; left out, it runs in unit, which has no PostgreSQL and requires it, so it fails instead of
 # skipping. Add a shard when any shard exceeds about 8 minutes in CI (each job's timeout is 15 minutes).
 DB_SHARDS = {
-    "db-1": ["test_b1_migrations.py", "test_b2a_migrations.py", "test_b2a_runtime_login.py", "test_b2a_connection.py",
-             "test_b6_migration.py"],
+    "db-1": ["test_b1_migrations.py", "test_b2a_migrations.py", "test_b2a_runtime_login.py", "test_b2a_connection.py"],
     "db-2": ["test_b2b1_identity.py", "test_b2c_v1_postgres.py", "test_b6_evidence.py"],
     "db-3": ["test_b3a_garage.py", "test_b3b_migration.py"],
     "db-4": ["test_b3b_vehicles.py", "test_b2b2_context.py"],
     "db-5": ["test_b4_migration.py"],
-    "db-6": ["test_b4_concurrency.py", "test_b4_store.py", "test_b6_history.py"],
+    "db-6": ["test_b4_concurrency.py", "test_b4_store.py", "test_b6_migration.py"],
+    "db-7": ["test_b6b_migration.py", "test_b6b_feedback.py", "test_b6_history.py"],
 }
 SHARDS = ("unit", *DB_SHARDS)
 CATEGORIES = ("full", "backend", "ios", "spacetimedb", "deps", "lockfile")

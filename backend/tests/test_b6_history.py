@@ -19,16 +19,23 @@ import pytest
 from api_v1 import history
 from conversation_store import store as cs
 from tests.test_b1_migrations import _sql, admin_url, scratch  # noqa: F401
-from tests.test_b2a_migrations import migrator  # noqa: F401
+from tests.test_b2a_migrations import migrator, ok, run_alembic  # noqa: F401
 from tests.test_b2c_v1_postgres import auth, run
 from tests.test_b4_concurrency import RESPONSE, principal, run_store
 from tests.test_b4_migration import (add_snapshot, add_vehicle, admin, app, chain, ctx, driver,  # noqa: F401
                                      login, people, tenant_connection)
 from tests.test_b4_store import NoSql, U, fake_capture
-from tests.test_b6_migration import (DIGEST, head, install_n8_stand_in, ref_in, tenant_only_policies,  # noqa: F401
+from tests.test_b6_migration import (DIGEST, install_n8_stand_in, ref_in, tenant_only_policies,  # noqa: F401
                                      turn_in)
 
+HEAD = "0009_feedback"  # the turn reads query carvis.feedback (M2 B6b)
 ZERO = "00000000-0000-7000-8000-000000000000"
+
+
+@pytest.fixture
+def head(scratch, migrator):
+    ok(run_alembic(migrator, "upgrade", HEAD))
+    return migrator
 
 
 # --- helpers ------------------------------------------------------------------------------------------------------
@@ -226,7 +233,7 @@ def test_response_keys_are_exactly_the_published_ones(scratch, login, people):
     summary = {"id", "status", "end_reason", "created_at", "last_activity_at", "ended_at", "vehicle", "turn_count",
                "preview"}
     turn_keys = {"id", "conversation_id", "created_at", "outcome", "refusal_reason", "question_text", "answer_text",
-                 "text_available", "evidence"}
+                 "text_available", "evidence", "feedback"}
     assert set(listed) == {"items", "next_cursor"} and set(listed["items"][0]) == summary
     assert set(listed["items"][0]["vehicle"]) == {"vehicle_id", "snapshot_id", "year", "make", "model"}
     assert set(detail) == {"id", "status", "end_reason", "created_at", "last_activity_at", "ended_at", "vehicle",

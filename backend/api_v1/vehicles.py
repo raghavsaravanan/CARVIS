@@ -389,7 +389,9 @@ class Idempotency:
             "SELECT fingerprint, status_code, response FROM carvis.idempotency_keys WHERE workspace_id = :ws "
             "AND user_id = :u AND operation = :op AND key = :k"), params)).first()
         if row is None or row.status_code is None:
-            raise ApiError(SERVICE_UNAVAILABLE, "database_unavailable")  # cannot happen after the unique wait
+            # The row that stopped the INSERT is gone: deleting feedback removes its key (M2 B6b), and that delete
+            # committed between the two statements. Nothing was stored; a retry starts over.
+            raise ApiError(SERVICE_UNAVAILABLE, "database_unavailable")
         if row.fingerprint != self.fingerprint:
             raise ApiError(IDEMPOTENCY_KEY_REUSED, "idempotency_key_reused")
         self.replay = JSONResponse(row.response, status_code=row.status_code,
@@ -683,7 +685,8 @@ async def decode_vin(body: DecodeRequest, request: Request, caller: Caller = Dep
                         warnings=[DecodeWarning(**w) for w in proposal.warnings])
 
 
-# History routes (M2 B6a) register on the same router and reuse this module's workspace selection and Snapshot model,
-# so they are imported once this module is complete, whichever of api_v1.routes, this module or the conversation
+# History (M2 B6a) and feedback (M2 B6b) routes register on the same router and reuse this module's workspace selection,
+# Snapshot model and Idempotency-Key handling, so they are imported once this module is complete, whichever of api_v1.routes, this module or the conversation
 # store is imported first.
 import api_v1.history  # noqa: E402,F401
+import api_v1.feedback  # noqa: E402,F401
