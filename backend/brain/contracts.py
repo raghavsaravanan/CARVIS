@@ -275,7 +275,7 @@ CONVERSIONS = {"N·m": f"{_FT_LB}|{_IN_LB}|{_KG_M}", "ft-lb": f"{_N_M}|{_IN_LB}|
                "US qt": rf"L|Imp\.?\s*{_VOLUME}", "Imp qt": rf"L|US\.?\s*{_VOLUME}"}
 # Outside a table the excerpt holds one value; what may stand directly before and after it. Anything else could be a part of it.
 BEFORE = re.compile(r"(?:^\s*|[^\W\d_]\)?(?:[:,]?\s+|\s*[:=|]\s*))$")
-AFTER = re.compile(r"\s*[.!?:]?\s*$|\s*\||[.!?]\s+[A-Z][a-z]+\b|[,:]?\s+(?!of\b|water\b)[a-z]{2,}\b")
+AFTER = re.compile(r"\s*[.!?:]?\s*$|\s*\||[.!?]\s+[A-Z][a-z]+\b|[,:]?\s+(?!of\b)[a-z]{2,}\b")
 NOT_BESIDE = UNIT_WORDS | {"per", "hg", "mercury", "kelvin", "centigrade", "squared", "cubed", "c", "f"}  # anywhere beside it
 # Ordinary, though as short as a unit that this code does not know.
 HEADER_WORDS = frozenset("nut oil gap lug hub pad end cap rod pin cam new air of the and for to at on".split())
@@ -366,7 +366,7 @@ def outside_unit(source: Source, raw: str) -> str | None:
     if source.header is None:
         before, found, after = source.excerpt.partition(raw)
         beside = f"{before} | {after}"
-        if found and BEFORE.search(before) and AFTER.match(after) and not _names_a_unit(beside) \
+        if found and BEFORE.search(before) and AFTER.match(after) and not _names_a_unit(beside) and not _words(after) & {"column", "water"} \
                 and not any(unicodedata.numeric(ch, None) is not None for ch in beside):
             return None
         raise ValueError("the value does not stand alone in the excerpt")

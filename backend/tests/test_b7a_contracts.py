@@ -225,7 +225,8 @@ def _cell(header: str, raw: str, quantity: dict) -> dict:
 @pytest.mark.parametrize("excerpt,raw", [
     ("Gap \u00ad12 mm", "12 mm"), ("Gap (-) 12 mm", "12 mm"), ("Gap (-)12 mm", "12 mm"), ("Gap -\u200b12 mm", "12 mm"),
     ("Gap \u207b12 mm", "12 mm"), ("Gap (-): 12 mm", "12 mm"), ("Vacuum: 450 mm of mercury", "450 mm"), ("Vacuum: 450 mm of Hg", "450 mm"),
-    ("Pressure: 450 mm of water", "450 mm"), ("Pressure: 450 mm water", "450 mm"), ("Vacuum: 450 mm as read in Hg", "450 mm"),
+    ("Pressure: 450 mm of water", "450 mm"), ("Pressure: 450 mm water", "450 mm"), ("Vacuum: 450 mm column of water", "450 mm"),
+    ("Vacuum: 450 mm as a column of water", "450 mm"), ("Vacuum: 450 mm high column", "450 mm"), ("Vacuum: 450 mm as read in Hg", "450 mm"),
     ("Pressure in psi: 12 mm", "12 mm"), ("Spring rate (N/mm): 12 mm", "12 mm"), ("Torque (ft-lb): 80 N·m", "80 N·m"),
     ("Torque in lbf·ft = 80 N·m", "80 N·m"), ("Stiffness N·m/degree: 25 N·m", "25 N·m"), ("Flow (L/h) and gap: 12 mm", "12 mm"),
     ("Gap 12 mm, see the N·m column", "12 mm"), ("Gap | - | 12 mm", "12 mm"), ("Gap -= 12 mm", "12 mm"),
