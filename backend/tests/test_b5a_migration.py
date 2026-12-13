@@ -8,7 +8,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import create_engine
 
-from db.catalog import BEFORE_N8, N8_POLICIES
+from db.catalog import BEFORE_MODEL, BEFORE_N8, N8_POLICIES
 from db.catalog import violations as check
 from db.history import script_directory
 from tests.test_b1_migrations import _sql, admin_url, scratch  # noqa: F401
@@ -158,12 +158,26 @@ def test_the_old_list_is_exactly_the_ancestors_of_0010():
 
 
 def test_every_revision_passes_with_its_own_set(scratch, migrator):
-    """T-CAT-1: up from 0003 (the first with every listed role) to 0010 and down again."""
-    path = [*BEFORE_N8[2:], HEAD]
+    """T-CAT-1: up from 0001 to 0010 and down again."""
+    path = [*BEFORE_N8, HEAD]
     for command, revisions in (("upgrade", path), ("downgrade", path[-2::-1])):
         for revision in revisions:
             ok(run_alembic(migrator, command, revision))
             assert violations(scratch.db_admin) == [], (command, revision)
+
+
+def test_before_the_privilege_model_only_a_later_role_is_reported(scratch, migrator):
+    """T-CAT-1: 0001 and 0002 are clean, and a later database does not pass as one of them; from 0003 on every role is
+    required."""
+    early = ("carvis_bootstrap", "carvis_cascade", "carvis_provisioner")
+    for revision in BEFORE_MODEL:
+        ok(run_alembic(migrator, "upgrade", revision))
+        drifts(scratch, [([], [])] + [([f"CREATE ROLE {r} NOLOGIN"], [f"unexpected_role:{r}"]) for r in early])
+    ok(run_alembic(migrator, "upgrade", "0003_runtime_roles"))
+    drifts(scratch, [([], []), (["DROP OWNED BY carvis_bootstrap", "DROP ROLE carvis_bootstrap"],
+                                ["role_missing:carvis_bootstrap"])])
+    ok(run_alembic(migrator, "upgrade", HEAD))
+    drifts(scratch, [([VERSION.format(r)], [f"unexpected_role:{name}" for name in early]) for r in BEFORE_MODEL])
 
 
 OLD_READ = [statement for t in TABLES for statement in (

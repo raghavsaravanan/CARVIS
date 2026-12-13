@@ -7,7 +7,8 @@ later packages extend :data:`IDENTITY_TABLES`, :data:`TENANT_TABLES`, :data:`DEF
 routine signatures (argument types included) from catalog columns rather than ``regprocedure`` or
 ``oidvectortypes`` output, so the caller's ``search_path`` changes nothing.
 
-Rules (both CARVIS schemas, ``carvis`` and ``carvis_migrations``):
+Rules (both CARVIS schemas, ``carvis`` and ``carvis_migrations``), from 0003_runtime_roles on. At the two revisions before
+it the only violation is a role that a later revision creates:
 
 - every table in ``carvis`` with a ``workspace_id`` column, and every identity table, has row-level
   security enabled **and forced**;
@@ -87,6 +88,8 @@ TENANT_TABLES = ("vehicles", "vehicle_snapshots", "idempotency_keys", "conversat
                  "webhook_events", "evidence_references", "feedback")
 # These roles are NOLOGIN, unprivileged and own nothing, except that a definer owner owns its routines.
 CHECKED_ROLES = (APP_ROLE, WORKER_ROLE, BOOTSTRAP_ROLE, PROVISIONER_ROLE)
+# 0003_runtime_roles completes the roles and closes the metadata schema: the privilege model starts there.
+BEFORE_MODEL = ("0001_baseline", "0002_roles")
 # definer owner -> routine signature -> exact ACL entries "grantee=privileges/grantor"
 DEFINER_ALLOW_LIST = {
     PROVISIONER_ROLE: {
@@ -343,16 +346,21 @@ def operation_check_values(definition: str | None) -> list[str] | None:
     return values if values and definition == canonical else None
 
 
-def _transcripts_are_isolated(connection: Connection, revision: str | None) -> bool:
+def _revisions(connection: Connection, revision: str | None) -> set[str]:
+    """The revision a migration passes, or the recorded one; empty when none is recorded."""
+    if revision is not None:
+        return {revision}
+    # Catalog joins, not to_regclass: that needs USAGE on the schema.
+    if not _tables(connection, [VERSION_TABLE], schema=METADATA_SCHEMA):
+        return set()
+    return {row[0] for row in _rows(connection, f"SELECT version_num FROM {METADATA_SCHEMA}.{VERSION_TABLE}")}
+
+
+def _transcripts_are_isolated(connection: Connection, revisions: set[str]) -> bool:
     """Whether 0010's read model is required: at every revision that is not in :data:`BEFORE_N8` (see the module text)."""
-    if revision is None:
-        # Catalog joins, not to_regclass: that needs USAGE on the schema.
-        if _tables(connection, [VERSION_TABLE], schema=METADATA_SCHEMA):
-            recorded = [row[0] for row in _rows(connection, f"SELECT version_num FROM {METADATA_SCHEMA}.{VERSION_TABLE}")]
-            if recorded:
-                return not set(recorded) <= set(BEFORE_N8)
-        return bool(_tables(connection, ["conversations", "calls", "turns", "webhook_events"]))
-    return revision not in BEFORE_N8
+    if revisions:
+        return not revisions <= set(BEFORE_N8)
+    return bool(_tables(connection, ["conversations", "calls", "turns", "webhook_events"]))
 
 
 def _tables(connection: Connection, names: Iterable[str], schema: str = SCHEMA) -> set[str]:
@@ -367,7 +375,12 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     membership in a definer owner (doc 04); ``None`` allows no member at all. ``revision`` is for a migration, which
     passes the one it is going to; everybody else leaves it out, and the recorded one is read (so the caller needs
     SELECT on the version table; without it this raises)."""
-    isolated = _transcripts_are_isolated(connection, revision)
+    revisions = _revisions(connection, revision)
+    isolated = _transcripts_are_isolated(connection, revisions)
+    if revisions and revisions <= set(BEFORE_MODEL):  # no model to check yet, only that nothing of it is there
+        return [f"unexpected_role:{row[0]}" for row in _rows(
+            connection, "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(:r) ORDER BY 1",
+            r=[BOOTSTRAP_ROLE, PROVISIONER_ROLE, CASCADE_ROLE])]
     checked_roles = (*CHECKED_ROLES, CASCADE_ROLE) if isolated else CHECKED_ROLES
     definer_owners = {**DEFINER_ALLOW_LIST, **(N8_DEFINER_ALLOW_LIST if isolated else {})}
     definers = {signature: (owner, acl) for owner, routines in definer_owners.items()

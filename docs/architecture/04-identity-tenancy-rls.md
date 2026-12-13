@@ -274,7 +274,8 @@ place. The history reads keep their own owner filter as the first layer.
 - **Catalog check.** Which set of policies is right follows from the migration revision, never from what is
   present: a closed list of the revisions before N-8 requires the old set, and every other revision, also an
   unknown one, requires this one. Every policy on these five tables is compared
-  exactly.
+  exactly. The privilege model starts at `0003_runtime_roles`; at the two revisions before it only a role that exists
+  too early is reported.
 
 Two tables are scoped to the user as well as the workspace (`workspace_id = ANY(app.workspace_ids) AND
 user_id = app.user_id`): `idempotency_keys` (B3b) and `feedback` (B6b). They are also the only tables on which

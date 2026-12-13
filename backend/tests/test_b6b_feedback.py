@@ -455,6 +455,8 @@ def test_a_co_member_cannot_delete_a_report(scratch, login, people):
     shop = {"workspace": people["ws"]}
     assert [r.status_code for r in sequence(login, (post, (turn, "c"), shop), (delete, (turn, "a"), shop))] == [201, 404]
     app(scratch, people, "a", "DELETE FROM carvis.feedback", fetch=False)
+    tenant_only_policies(scratch)  # without N-8 the route's own owner filter alone answers 404
+    assert [r.status_code for r in sequence(login, (delete, (turn, "a"), shop))] == [404]
     assert [r[0] for r in reports(scratch)] == [turn]
 
 
