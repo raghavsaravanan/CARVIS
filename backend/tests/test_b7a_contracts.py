@@ -267,7 +267,7 @@ def test_a_temperature_is_not_an_angle(excerpt):
 
 @pytest.mark.parametrize("excerpt", [
     "Tighten the wheel nuts to 120 N·m.", "Wheel nut (front): 120 N·m", "Wheel nut=120 N·m", "120 N·m", "Wheel nut, 120 N·m, with the wheel raised",
-    "Raise the wheel. Wheel nut: 120 N·m! Refit the cap.", "Wheel nut | 120 N·m | dry", "Water pump bolt: 120 N·m"])
+    "Raise the wheel. Wheel nut: 120 N·m! Refit the cap.", "Wheel nut | 120 N·m | dry", "Water pump bolt: 120 N·m", "Use 120 N·m of torque"])
 def test_an_ordinary_sentence_is_accepted(excerpt):
     parse(changed("specification", "source.excerpt", excerpt))
 
