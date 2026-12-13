@@ -20,8 +20,11 @@ From Vapi's "Server authentication", "Server events" and "Enhanced authenticatio
 
 ## Implementation gates (provider-dependent; **[?] until validated**)
 
-M2 PR B5 cannot merge until each gate is validated with one owner-approved call against a **staging**
-assistant and the captured payloads are committed as test fixtures. Track A does not depend on them.
+M2 package B5e cannot activate version 2 until each gate is validated with an owner-approved call against a **staging**
+assistant and the captured payloads are committed as test fixtures. Track A does not depend on them. By the owner's
+decision of 2026-12-12, B5a to B5d may merge before that, each after its mandatory reviews, tests, CI and security
+requirements; what is not validated stays disabled and inaccessible outside the explicitly authorized test environment
+([12-m2-roadmap.md](12-m2-roadmap.md), "B5 split").
 
 | Gate | Must be demonstrated |
 | --- | --- |

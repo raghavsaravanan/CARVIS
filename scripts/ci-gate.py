@@ -17,7 +17,7 @@ import sys
 GATES = {
     "backend": {"hygiene": None, "lockfile": "lockfile", "unit": "backend", "db-1": "backend", "db-2": "backend",
                 "db-3": "backend", "db-4": "backend", "db-5": "backend", "db-6": "backend",
-                "db-7": "backend"},
+                "db-7": "backend", "db-8": "backend"},
     "swift": {"swift": "ios"},
     "spacetimedb": {"spacetimedb": "spacetimedb"},
 }

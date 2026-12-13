@@ -21,9 +21,9 @@ from db.context import ContextMissing, InactivePrincipal, ProvisionedUser
 from tests.test_b1_migrations import _sql, admin_url, scratch  # noqa: F401
 from tests.test_b2a_migrations import migrator  # noqa: F401
 from tests.test_b2c_v1_postgres import auth, run
-from tests.test_b4_concurrency import RESPONSE, principal, run_store
+from tests.test_b4_concurrency import RESPONSE, head, principal, run_store  # noqa: F401
 from tests.test_b4_migration import (add_snapshot, add_turn, add_vehicle, call_row, chain, conversation_row,  # noqa: F401
-                                     count, head, in_thread, joined, login, owner_archive, patch, people, set_state,
+                                     count, in_thread, joined, login, owner_archive, patch, people, set_state,
                                      wait_until_blocked)
 
 VIN = "1M8GDM9AXKP042788"

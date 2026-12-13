@@ -35,9 +35,10 @@ JWKS path, claims), which B2 tests only against a fake JWKS.
 | --- | --- | --- |
 | `carvis_owner` | Migrations only; table owner | Not used at runtime |
 | `carvis_app` | API runtime | Not superuser, not owner, no `BYPASSRLS` |
-| `carvis_worker` | Tenant-scoped jobs | Same policies as `carvis_app` |
+| `carvis_worker` | Tenant-scoped jobs | Reads per workspace. On `conversations`, `turns` and `webhook_events` it has column grants only, without the five columns that hold what a user said or was told (N-8, "Policy scope") |
 | `carvis_bootstrap` | Bootstrap transaction (B2a) | `NOLOGIN`; `USAGE` on `carvis` and `EXECUTE` on `carvis.ensure_principal` only; no table privileges |
 | `carvis_provisioner` | Owner of `ensure_principal` (B2a) | `NOLOGIN`; owns no tables; no permanent member with `SET` or `INHERIT`, and no runtime login is a member in any form; the only permanent membership is the migration login's automatic ADMIN-only grant (see "Function ownership and migration membership"); `USAGE` on `carvis` plus only the column grants and policies in "Provisioning" (`CREATE` on `carvis` only inside the migration that creates its function, revoked in the same migration) |
+| `carvis_cascade` | Owner of `vehicles_end_conversations` (B5a) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Sees only what the current transaction archived, and may only end it ("Policy scope") |
 | deployment login | Runtime connection | `LOGIN`, created at provisioning with a credential outside the repository; member of `carvis_app` and `carvis_bootstrap` **`WITH INHERIT FALSE, SET TRUE`** and of nothing else; not superuser, `CREATEROLE`, `CREATEDB`, `REPLICATION` or `BYPASSRLS`; owns nothing, no role settings or ACL entries. Granted by an owner-run command at provisioning, never on deploy |
 | `carvis_maintenance` | Cross-tenant jobs (retention purge, reconciliation) | Granted only needed tables; named policies; **not** `BYPASSRLS` |
 | `carvis_resolver` | Owner of `resolve_call` | `NOLOGIN`; column-level read on one view |
@@ -56,7 +57,7 @@ bypass RLS [?]; custom roles are created by Alembic and the app never connects a
 PostgreSQL grants `EXECUTE` on every new function to `PUBLIC` by default, and that default is global:
 `ALTER DEFAULT PRIVILEGES … IN SCHEMA` cannot remove it. Migrations therefore run
 `ALTER DEFAULT PRIVILEGES FOR ROLE carvis_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC` (and the same
-for `carvis_provisioner`, and later `carvis_resolver`, in the migration that creates that role)
+for `carvis_provisioner` and `carvis_cascade`, and later `carvis_resolver`, in the migration that creates that role)
 **without** `IN SCHEMA`, and every sensitive function
 additionally gets an explicit `REVOKE ALL ON FUNCTION … FROM PUBLIC`, a revoke from `anon`,
 `authenticated` and `service_role` where those roles exist, and then only its intended grant
@@ -75,6 +76,7 @@ creation (a later owner change keeps the ACL). Ownership and creating role per f
 | Function | Owner | Created while the current role is | Default privileges that apply |
 | --- | --- | --- | --- |
 | `carvis.ensure_principal` (B2b) | `carvis_provisioner` | `carvis_provisioner` (`SET LOCAL ROLE`) | `carvis_provisioner`'s |
+| `carvis.vehicles_end_conversations` (trigger function; B5a) | `carvis_cascade` | `carvis_cascade` (`SET LOCAL ROLE`) | `carvis_cascade`'s |
 | `carvis.resolve_call` (B5) | `carvis_resolver` | `carvis_resolver` | `carvis_resolver`'s |
 | Invoker helpers and trigger functions (for example the UUID v7 helper and the membership trigger) | `carvis_owner` | `carvis_owner` (B1's `as_owner`) | `carvis_owner`'s |
 
@@ -105,7 +107,7 @@ gives a non-superuser `CREATEROLE` login on a role it creates (`ADMIN OPTION`, `
 - Any temporary `SET` or `INHERIT` membership a migration needs is granted and revoked inside that
   migration's transaction, as in steps 2 and 5.
 - No application runtime login receives `ADMIN`, `INHERIT` or `SET` membership in
-  `carvis_provisioner` (or `carvis_resolver`). The runtime login's only memberships are
+  `carvis_provisioner` or `carvis_cascade` (or `carvis_resolver`). The runtime login's only memberships are
   `carvis_app` and `carvis_bootstrap` (see "Roles").
 - The migration login (`CARVIS_MIGRATION_DATABASE_URL`, read only by the Alembic environment) is
   never used by request-path application code.
@@ -248,13 +250,30 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
 
 ### Policy scope
 
-Policies implement tenant isolation only: the tenant-table shape, the identity-table shapes in
-"Context carrier", and the bounded provisioner policies. Role-based permissions remain in the
-application for V1. One tenant table narrows the shape (B6a): an `evidence_references` row is readable
-only when its turn is (`workspace_id = ANY(app.workspace_ids) AND EXISTS (visible turn)`, evaluated with
-the reader's own policies on `turns`), so a later user-scoped policy on `turns` (N-8, B5) applies to
-references unchanged. History reads (B6a) also filter by the conversation's owner in every statement,
-because the policies on `turns` and `conversations` are workspace-wide until N-8.
+Policies implement tenant isolation: the tenant-table shape, the identity-table shapes in
+"Context carrier", and the bounded provisioner policies. Some tables are scoped further, to the user
+(below). Role-based permissions remain in the application for V1.
+
+**Conversations belong to one person (N-8, B5a, `0010_transcript_isolation`).** For `carvis_app` a row of
+`conversations` is readable only by its user (`workspace_id = ANY(app.workspace_ids) AND user_id =
+app.user_id`). `calls` and `turns` are readable only with their conversation, `webhook_events` only with its
+call, and `evidence_references` (B6a) only with its turn, each evaluated with the reader's own policies. So
+another member of the same workspace reads nothing of them, whatever the query. The owner is named in one
+place. The history reads keep their own owner filter as the first layer.
+
+- **Writes.** The INSERT and UPDATE policies stay per workspace, and the guard triggers of 0007 stay the write
+  authority. They remain necessary: PostgreSQL applies no SELECT policy to an `UPDATE` without `WHERE` and
+  `RETURNING`.
+- **Workers.** `carvis_worker` reads these tables per workspace, but has no privilege on
+  `turns.question_text`, `turns.answer_text`, `webhook_events.response`, `conversations.pending_question` and
+  `conversations.visual_hypothesis`.
+- **Archiving.** Archiving a vehicle ends every member's open conversation on it, which the archiving member can
+  no longer see. That trigger function therefore runs as `carvis_cascade`. Its policies show it only vehicles
+  archived by the current transaction, their snapshots, conversations and calls, and it may only set how they
+  ended. It has no privilege on any text column. The archiving member still sees nothing of the others.
+- **Catalog check.** Which set of policies is right follows from the migration revision, never from what is
+  present: a closed list of the revisions before N-8 requires the old set, and every other revision, also an
+  unknown one, requires this one. Every policy on these tables is compared exactly.
 
 Two tables are scoped to the user as well as the workspace (`workspace_id = ANY(app.workspace_ids) AND
 user_id = app.user_id`): `idempotency_keys` (B3b) and `feedback` (B6b). They are also the only tables on which

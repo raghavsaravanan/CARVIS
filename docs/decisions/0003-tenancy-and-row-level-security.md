@@ -38,6 +38,7 @@ Workers set context from the job row; cross-tenant maintenance uses a separate n
 role. The webhook path uses a minimal `SECURITY DEFINER` `resolve_call` function. No
 `SECURITY DEFINER` function is executable by `PUBLIC` or an issuer role. Policies implement tenant
 isolation (plus the bounded provisioning policies); role-based permissions stay in the application.
+(Amended by the owner's N-8 direction, see the note at the end.)
 Full specification:
 [`../architecture/04-identity-tenancy-rls.md`](../architecture/04-identity-tenancy-rls.md).
 
@@ -54,3 +55,11 @@ table by a migration, but only with owner approval since it removes a defense la
 The real-PostgreSQL tests listed in the architecture document (raw login without access, pool
 leak, interleaving, filter bypass, workers, provisioning bounds and concurrency, function privileges,
 catalog check for unprotected tenant tables, `resolve_call` hardening).
+
+## Note (N-8, M2 B5a, 2026-12-12)
+
+By the owner's direction of 2026-12-11 (roadmap, B5 row), transcripts are also isolated per user in the database.
+`conversations`, `calls`, `turns` and `webhook_events` are readable for `carvis_app` only by the conversation's user, and
+`carvis_worker` has no privilege on the columns that hold text. One more `NOLOGIN` role, `carvis_cascade`, owns the trigger
+function that ends all conversations on an archived vehicle, and can reach only what the current transaction archived.
+Details: [`../architecture/04-identity-tenancy-rls.md`](../architecture/04-identity-tenancy-rls.md), "Policy scope".

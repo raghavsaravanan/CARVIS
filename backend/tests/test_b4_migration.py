@@ -127,13 +127,15 @@ def patch(scratch, p, who, vehicle):
 
 
 def owner_archive(scratch, vehicle):
-    """Archive outside the runtime boundary (the owner, with forced RLS lifted on vehicles only): the cascade, running
-    as the owner under forced RLS on conversations, ends nothing (design section 4, residual). Isolates the archived
-    refusals of the admit triggers from the cascade's ending of conversations."""
+    """Archive outside the runtime boundary (the owner, with forced RLS lifted on vehicles only) and with the archive
+    cascade off, at every revision: up to 0009 it ended nothing here anyway, from 0010 (M2 B5a) it does not depend on
+    who archives. Isolates the archived refusals of the admit triggers from the cascade's ending of conversations."""
     with psycopg.connect(scratch.db_admin) as conn:
         conn.execute("SET LOCAL ROLE carvis_owner")
         conn.execute("ALTER TABLE carvis.vehicles NO FORCE ROW LEVEL SECURITY")
+        conn.execute("ALTER TABLE carvis.vehicles DISABLE TRIGGER vehicles_end_conversations")
         conn.execute(f"UPDATE carvis.vehicles SET archived_at = now() WHERE id = '{vehicle}'")
+        conn.execute("ALTER TABLE carvis.vehicles ENABLE TRIGGER vehicles_end_conversations")
         conn.execute("ALTER TABLE carvis.vehicles FORCE ROW LEVEL SECURITY")
 
 

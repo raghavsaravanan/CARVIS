@@ -25,8 +25,9 @@ from tests.test_b2c_v1_postgres import run
 from tests.test_b4_migration import (add_turn, admin, app, archive, chain, ctx, driver, end_conversation,  # noqa: F401
                                      login, people, refused, tenant_connection, wait_until_blocked)
 from tests.test_b6_history import headers, without_request_id
+from tests.test_b6_migration import tenant_only_policies
 
-HEAD = "0009_feedback"
+HEAD = "0010_transcript_isolation"
 KINDS = ("incorrect", "unhelpful", "missing")
 FINGERPRINT = "a" * 64
 TENANT = "workspace_id = ANY (nullif(current_setting('app.workspace_ids', true), '')::uuid[])"
@@ -207,12 +208,15 @@ def test_a_co_member_learns_nothing_from_the_unique_check(scratch, login, people
                          *[(post, (t, "a"), {"workspace": people["ws"]}) for t in (reported, plain)])
     assert [r.status_code for r in responses] == [201, 404, 404]
     assert without_request_id(responses[1]) == without_request_id(responses[2])
-    assert app(scratch, people, "a", f"SELECT count(*) FROM carvis.turns WHERE id = '{reported}'") == [(1,)]
-    for turn in (reported, plain, str(uuid.uuid4())):
-        with pytest.raises(psycopg.Error) as exc:
-            app(scratch, people, "a", f"INSERT INTO carvis.feedback (turn_id, kind) VALUES ('{turn}', 'missing')",
-                fetch=False)
-        assert refused(exc) == ("23503", "feedback_turn_visible")
+    for visible in (0, 1):  # N-8 hides c's turn from a; then the trigger alone, with the reads of 0007 put back
+        if visible:
+            tenant_only_policies(scratch)
+        assert app(scratch, people, "a", f"SELECT count(*) FROM carvis.turns WHERE id = '{reported}'") == [(visible,)]
+        for turn in (reported, plain, str(uuid.uuid4())):
+            with pytest.raises(psycopg.Error) as exc:
+                app(scratch, people, "a", f"INSERT INTO carvis.feedback (turn_id, kind) VALUES ('{turn}', 'missing')",
+                    fetch=False)
+            assert refused(exc) == ("23503", "feedback_turn_visible")
 
 
 def test_direct_sql_cannot_supply_or_change_the_derived_columns(scratch, people):

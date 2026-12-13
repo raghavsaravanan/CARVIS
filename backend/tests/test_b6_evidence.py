@@ -15,12 +15,20 @@ import pytest
 
 from conversation_store import store as cs
 from tests.test_b1_migrations import admin_url, scratch  # noqa: F401
-from tests.test_b2a_migrations import migrator  # noqa: F401
+from tests.test_b2a_migrations import migrator, ok, run_alembic  # noqa: F401
 from tests.test_b4_migration import (add_turn, admin, app, chain, login, people, refused,  # noqa: F401
                                      tenant_connection)
 from tests.test_b6_migration import (B4_READ_POLICIES, DIGEST, TABLE, app_select_policies,  # noqa: F401
-                                     as_superuser_then_app, head, install_n8_stand_in, ref_in, refs,
+                                     as_superuser_then_app, ref_in, refs,
                                      released_with_refs, tenant_only_policies, turn_in)
+
+HEAD = "0010_transcript_isolation"
+
+
+@pytest.fixture
+def head(scratch, migrator):
+    ok(run_alembic(migrator, "upgrade", HEAD))
+    return migrator
 
 
 # --- the release rule (T-EV-2, T-EV-3, T-EV-4, T-EV-10; I-21, I-22, I-32) -----------------------------------------
@@ -255,31 +263,29 @@ def test_copy_from_is_refused(scratch, people):
 # --- composition with N-8 (T-N8-1, database part; I-30; S-9) -------------------------------------------------------
 
 def test_reference_visibility_follows_turn_visibility(scratch, people):
-    """T-N8-1 (section 2.4; S-9): co-member a sees c's shared-workspace references under B4's workspace-wide turn
-    policy; under a user-scoped stand-in policy on turns, a's direct SELECT returns none of them, while c, the owner,
-    and carvis_worker still read them. No change to evidence_references is needed."""
+    """T-N8-1 (section 2.4; S-9): under the owner-only turn policy (M2 B5a) co-member a's direct SELECT returns none of
+    c's shared-workspace references, while c, the owner, and carvis_worker still read them; under B4's workspace-wide
+    policy a sees them. No change to evidence_references was needed."""
     c = chain(scratch, people, "c", workspace=people["ws"])
     released_with_refs(scratch, people, "c", c["call"], count=2)
     statement = f"SELECT count(*) FROM carvis.{TABLE}"
-    assert app(scratch, people, "a", statement) == [(2,)]
-    install_n8_stand_in(scratch)
     assert app(scratch, people, "a", statement) == [(0,)]
     assert app(scratch, people, "a", "SELECT count(*) FROM carvis.turns") == [(0,)]
     assert app(scratch, people, "c", statement) == [(2,)]
     assert app(scratch, people, "a", statement, role="carvis_worker") == [(2,)]
+    tenant_only_policies(scratch)
+    assert app(scratch, people, "a", statement) == [(2,)]
 
 
-@pytest.mark.parametrize("n8", [False, True])
-def test_tenant_only_policies_restores_the_b4_read_shape(scratch, people, n8):
-    """Section 2.4 (the T-ISO-2 helper): on B4's head the replacement changes nothing; under the N-8 stand-in it
-    removes the user scoping, so co-member a can read c's turns directly again."""
+def test_tenant_only_policies_restores_the_b4_read_shape(scratch, people):
+    """Section 2.4 (the T-ISO-2 helper): it removes the user scoping of N-8 (M2 B5a), so co-member a can read c's turns
+    directly again."""
     c = chain(scratch, people, "c", workspace=people["ws"])
     add_turn(scratch, people, "c", c["call"])
-    assert app_select_policies(scratch) == B4_READ_POLICIES
-    if n8:
-        install_n8_stand_in(scratch)
-        assert app(scratch, people, "a", "SELECT count(*) FROM carvis.turns") == [(0,)]
+    assert app_select_policies(scratch) != B4_READ_POLICIES
+    assert app(scratch, people, "a", "SELECT count(*) FROM carvis.turns") == [(0,)]
     tenant_only_policies(scratch)
+    assert app_select_policies(scratch) == B4_READ_POLICIES
     assert app(scratch, people, "a", "SELECT count(*) FROM carvis.turns") == [(1,)]
 
 
