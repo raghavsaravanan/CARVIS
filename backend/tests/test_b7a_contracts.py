@@ -157,12 +157,30 @@ def row(header, excerpt, column, raw, value, unit, **fits) -> str:
     ("Part | Torque", "Nut | 42 N·m (dry)", "Torque", "42 N·m (dry)", None, None),
     ("Part | Torque (N·m) | Unit", "Nut | 42 | kgf·cm", "Torque (N·m)", "42", None, None),
     ("Part | Torque [ft-lb]", "Nut | 42", "Torque [ft-lb]", "42", "42", "ft-lb"),
-    ("Part | Torque (M12 bolt)", "Nut | 42 N·m (31 ft-lb)", "Torque (M12 bolt)", "42 N·m (31 ft-lb)", "42", "N·m"),
+    ("Part | Torque (M12 bolt)", "Nut | 42 N·m (31 ft-lb)", "Torque (M12 bolt)", "42 N·m (31 ft-lb)", None, None),
+    ("Part | Torque", "Nut | 42 N·m (31 ft-lb)", "Torque", "42 N·m (31 ft-lb)", "42", "N·m"),
+    # The third review: a cell with a unit under a header that names something else.
+    ("Item | Opens at (°F)", "Thermostat | 180 degrees", "Opens at (°F)", "180 degrees", None, None),
+    ("Part | Rate (N/mm)", "Spring | 25 mm", "Rate (N/mm)", "25 mm", None, None),
+    ("Part | Torque lbf·ft (N·m)", "Nut | 80 N·m", "Torque lbf·ft (N·m)", "80 N·m", None, None),
     ("Part | Torque | Unit", "Nut | 42 N·m | -", "Torque", "42 N·m", "42", "N·m"),
+    ("Part | Torque, foot pound (N·m)", "Nut | 80", "Torque, foot pound (N·m)", "80", None, None),
+    ("Part | Torque foot pound | Unit", "Nut | 80 | N·m", "Torque foot pound", "80", None, None),
+    ("Part | Torque hundred (N·m)", "Nut | 80", "Torque hundred (N·m)", "80", None, None),
+    ("Part | Lug nut torque (N·m)", "Nut | 80", "Lug nut torque (N·m)", "80", "80", "N·m"),
+    ("Part | N·m", "Nut | 42 (31 ft-lb)", "N·m", "42 (31 ft-lb)", None, None),
+    ("| N·m | ft-lb", "Nut | 42 |", "ft-lb", "42", None, None),
+    ("| N·m | ft-lb", "Nut | 42 |", "N·m", "42", "42", "N·m"),
+    # A parenthesis is the same value, range or tolerance in another unit, or the value is refused.
+    *(("Part | Size", f"Nut | {cell}", "Size", cell, None, None) for cell in (
+        "12 mm (+0.5 -0.2 mm)", "12 mm (+0.5 mm)", "12 mm (+0.5 in)", "12 mm (0.5 in -0.2 in)", "12 mm (12.5 mm)", "12 mm (0.4-0.5 in)",
+        "42 N·m (+ 90 deg)", "42 N·m (90 degrees)", "42 N·m (5AT)", "42 N·m (2 bolts)", "42 N·m (31 ft-lb dry)")),
+    *(("Part | Size", f"Nut | {cell}", "Size", cell, "42", "N·m") for cell in (
+        "42 N·m (31 lbf·ft)", "42 N·m (31 lb.-ft.)", "42 N·m (4.3 kgf·m)", "42 N·m (31 ft. lbs.)")),
 ])
 def test_a_value_is_the_whole_cell_of_its_column(header, excerpt, column, raw, value, unit):
     """With exactly one unit, its own column's. ``None`` marks a row that is refused whatever it claims."""
-    units = ("N·m", "ft-lb", "mm")
+    units = ("N·m", "ft-lb", "mm", "degree")
     accepted = {claim for claim in units
                 if not _refuses(row(header, excerpt, column, raw, raw.split()[0], claim))}
     assert accepted == ({unit} if value else set())
@@ -176,12 +194,40 @@ def _refuses(content: str) -> bool:
     return False
 
 
+@pytest.mark.parametrize("header,raw", [
+    ("Size (mm)", "+0.1 -0.2"), ("Size (mm)", "0 -0.05"), ("Size (mm)", "-2 -1"), ("Size (mm)", "+12-24"), ("Size (mm)", "+12 - 24"),
+    ("Size", "+12 -24 mm"), ("Size", "0 –0.05 mm")])
+def test_two_offsets_are_not_a_range(header, raw):
+    low, high = (part.strip(" -–m") for part in (raw[:raw.index(" ")] if " " in raw[:5] else raw[:3], raw[-6:].replace("mm", "").split()[-1]))
+    for first in (low, f"-{low}"):
+        for form in ({"form": "range", "min": first, "max": high}, {"form": "tolerance", "lower": first, "upper": high}):
+            refused(text(_cell(header, raw, {**form, "unit": "mm"})))
+
+
+def test_a_range_and_a_tolerance_with_their_conversion():
+    for raw, form in (("10-12 N·m (7-9 ft-lb)", {"form": "range", "min": "10", "max": "12", "unit": "N·m"}),
+                      ("10 - 12 N·m", {"form": "range", "min": "10", "max": "12", "unit": "N·m"}),
+                      ("-1 - -0.5 degrees", {"form": "range", "min": "-1", "max": "-0.5", "unit": "degree"}),
+                      ("+24 mm -12 mm (+0.94 in -0.47 in)", {"form": "tolerance", "lower": "-12", "upper": "+24", "unit": "mm"})):
+        parse(text(_cell("Size", raw, form)))
+
+
+def _cell(header: str, raw: str, quantity: dict) -> dict:
+    value = json.loads(row(f"Part | {header}", f"Nut | {raw}", header, raw, "1", "mm"))
+    value["body"]["quantity"] = quantity
+    return value
+
+
 @pytest.mark.parametrize("excerpt,raw", [
+    ("Gap \u00ad12 mm", "12 mm"), ("Gap (-) 12 mm", "12 mm"), ("Gap (-)12 mm", "12 mm"), ("Gap -\u200b12 mm", "12 mm"),
+    ("Gap \u207b12 mm", "12 mm"), ("Gap 0 . 25 mm", "25 mm"), ("Gap . 25 mm", "25 mm"), ("Vacuum: 450 mm Hg", "450 mm"),
+    ("Vacuum: 450 mm hg", "450 mm"), ("Stiffness 25 N·m / degree", "25 N·m"), ("Stiffness 25 N·m·s", "25 N·m"),
+    ("Gap 12 mm, per side", "12 mm"), ("The maxi\u00admum is as given. Gap 12 mm", "12 mm"),
     ("Wheel nut: 155 N·m", "5 N·m"), ("Wheel nut: 1.5 N·m", "5 N·m"), ("Gap -12 mm", "12 mm"), ("Gap − 12 mm", "12 mm"),
     ("Gap 10-12 mm", "12 mm"), ("Gap 10 to 12 mm", "12 mm"), ("Gap 10 -\n12 mm", "12 mm"), ("Gap max. 12 mm", "12 mm"),
     ("Gap not more\nthan 12 mm", "12 mm"), ("Gap up to 12 mm", "12 mm"), ("Gap ±12 mm", "12 mm"), ("Gap minus 12 mm", "12 mm"),
     ("Nut 20 N·m + 90 degrees", "20 N·m"), ("Nut 20 N·m, then a turn", "20 N·m"), ("Nut 42 N·m (31 ft-lb)", "42 N·m"),
-    ("Gap 12 mm - 14 mm", "12 mm"), ("Gap 12 mm/side", "12 mm"), ("Gap 12 mm", "12"), ("Gap 0. 25 mm", "25 mm"),
+    ("Gap 12 mm - 14 mm", "12 mm"), ("Gap 12 mm/side", "12 mm"), ("Gap 12 mm per turn", "12 mm"), ("Gap 12 mm", "12"), ("Gap 0. 25 mm", "25 mm"),
     *((f"Gap 12 mm or {word}", "12 mm") for word in ("less", "more", "greater", "higher", "lower")),
     ("Gap X12 mm", "12 mm"), ("Gap 12 mm (CVT)", "12 mm (CVT)"),
     *((f"Gap {sign}12 mm", "12 mm") for sign in "+-\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe63\uff0d"),
@@ -194,7 +240,9 @@ def test_a_value_outside_a_table_stands_alone(excerpt, raw):
         refused(text(value))
 
 
-@pytest.mark.parametrize("excerpt", ["Opens at 82 degrees C", "Opens at 82 degrees F.", "Opens at 82 degrees Celsius"])
+@pytest.mark.parametrize("excerpt", ["Opens at 82 degrees C", "Opens at 82 degrees F.", "Opens at 82 degrees Celsius",
+                                     "Opens at 82 degrees celsius", "Opens at 82 degrees Centigrade", "Opens at 82 degrees, C",
+                                     "Opens at 82 degrees Kelvin", "Opens at 82 degrees c"])
 def test_a_temperature_is_not_an_angle(excerpt):
     value = document("specification", raw_value="82 degrees", quantity={"form": "value", "value": "82", "unit": "degree"})
     value["source"]["excerpt"] = excerpt
@@ -203,6 +251,13 @@ def test_a_temperature_is_not_an_angle(excerpt):
     parse(text(value))
     refused(row("Item | Opens at (°F)", "Thermostat | 180", "Opens at (°F)", "180", "180", "degree"))
     parse(row("Item | Angle (°)", "Bolt | 90", "Angle (°)", "90", "90", "degree"))
+
+
+@pytest.mark.parametrize("excerpt", [
+    "Tighten the wheel nuts to 120 N·m.", "Wheel nut (front): 120 N·m", "Wheel nut=120 N·m", "120 N·m", "Wheel nut, 120 N·m, with the wheel raised",
+    "Turn the bolt 90 degrees. Wheel nut: 120 N·m! Refit the cap.", "Wheel nut | 120 N·m | dry", "Angle 90°. Tighten to 120 N·m"])
+def test_an_ordinary_sentence_is_accepted(excerpt):
+    parse(changed("specification", "source.excerpt", excerpt))
 
 
 def test_a_limit_in_the_name_of_the_table_is_refused():

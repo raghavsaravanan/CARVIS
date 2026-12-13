@@ -8,9 +8,10 @@ serving both go through :func:`parse` again, so a row that was inserted around i
   or rounded. A value, its unit and its place are accepted only in known forms, and everything else is refused, good values
   that this code cannot place included:
   - the value: a number or a range, with its unit and at most that value's conversion behind it, or with nothing at all;
-  - in a table row it is the whole cell of the named ``value_column``. A bare number takes its unit from that column's
-    header ("Torque (N·m)", see :func:`header_unit`) or from a unit column. All that name one must name the same;
-  - elsewhere it has its own unit and stands alone: its sentence holds no other number and no sign beside it.
+  - in a table row it is the whole cell of the named ``value_column``. Its unit is the cell's own, that column's header's
+    ("Torque (N·m)", see :func:`header_unit`) or a unit column's. All that name one must name the same, and a header
+    that may name something else is refused even if the cell has a unit;
+  - elsewhere it has its own unit and stands alone: its sentence holds no other number, and directly beside it stand only ordinary words.
 - What a source says *in words* is found with fixed lists: limits and further stages (:data:`LIMIT`, refused until B7b extends
   the parser), variants of the vehicle (:data:`VARIANT_LABELS`, :data:`VARIANT_WORDS`, which must be set or unresolved) and
   the axle of the value's column. They are a net, not proof: the reviewer compares the record with the page.
@@ -260,12 +261,19 @@ LIMIT = re.compile(r"\b(?:max|min|maximum|minimum|limits?|least|most|up\s+to|exc
                    r"lower)|below|above|under|over|within|between|approx\w*|about|minus|negative|then|plus|followed|further|"
                    r"additional|another)\b|[±<>≤≥~≈]", re.I)
 SECTION_LIMIT = re.compile(r"\b(?:max|min|maximum|minimum|limits?)\b", re.I)
-SENTENCE_END = re.compile(r";|(?<!\d)[.!?]\s")  # not "0. 25"
-SIGN = r"+\-‐-―−﹘﹣－"  # inside a character class: plus, and every hyphen, dash and minus
-PLAIN = re.compile(r"[+-]?\d+(?:\.\d+)?(?:\s*[–—-]\s*[+-]?\d+(?:\.\d+)?)?")
-CONVERSION = re.compile(r"\([\s\d.+–—-]*\d\s*(?:[A-Za-z]+\.?(?:\s*[·⋅. -]\s*[A-Za-z]+\.?)?)"
-                        r"(?:\s*[+-]\s*\d+(?:\.\d+)?\s*[A-Za-z]+\.?)?\)")
-HEADER_WORDS = frozenset("nut oil gap of the and for to at on".split())  # shorter than the units they could be taken for
+NUMBER = r"\d+(?:\.\d+)?"
+PLAIN = re.compile(rf"[+-]?{NUMBER}(?:\s*[–—-]\s*[+-]?{NUMBER})?")
+# "+0.1 -0.2" and "0 -0.05" are two offsets, not a range: their unit must stand behind both (``Tolerance``).
+OFFSETS = re.compile(rf"\d\s+[+–—-]\d|^\+{NUMBER}\s*[–—-]")
+_CONVERTED = r"(?:in|ft|lbs?|lbf|kgf?|cm|mm|m|N|psi|kPa|bar|qts?|gal|US|Imp|L)\.?"
+_CONVERTED = rf"{_CONVERTED}(?:\s*[·⋅ -]?\s*{_CONVERTED})?"
+CONVERSION = re.compile(rf"\([+-]?{NUMBER}(?:\s*[–—-]\s*{NUMBER})?\s*(?P<unit>{_CONVERTED})(?:\s*-{NUMBER}\s*(?P=unit))?\)", re.I)
+# What may stand directly before and after a value in a sentence; anything else could be a part of it.
+SENTENCE_END = re.compile(r";|(?<=[^\W\d_]|[)°])[.!?]\s")  # after a word: not "0 . 25"
+BEFORE = re.compile(r"(?:^\s*|[^\W\d_]\)?[:,]?\s+|[:=|]\s*)$")
+AFTER = re.compile(r"\s*[.!?:]?\s*$|\s*\||[,:]?\s+(?P<word>[a-z]{2,})\b")
+NOT_AFTER = UNIT_WORDS | {"per", "hg", "mercury", "water", "kelvin", "centigrade", "squared", "cubed"}
+HEADER_WORDS = frozenset("nut oil gap lug hub pad end cap rod pin cam new air of the and for to at on".split())  # shorter than the units they could be taken for
 
 VARIANT_LABELS = {"engine": "engine", "transmission": "transmission", "gearbox": "transmission", "drivetrain": "drivetrain",
                   "drive": "drivetrain", "trim": "trim", "grade": "trim", "market": "market", "region": "market",
@@ -274,12 +282,13 @@ VARIANT_LABELS = {"engine": "engine", "transmission": "transmission", "gearbox":
 LABEL_ENDINGS = re.compile(r"\s+(?:type|code|model|level)$")
 VARIANT_WORDS = {**dict.fromkeys(("5mt", "6mt", "m/t", "a/t", "cvt", "dct"), "transmission"),
                  **dict.fromkeys(("2wd", "4wd", "awd", "fwd", "rwd"), "drivetrain")}
+NOT_IN_HEADER = UNIT_WORDS | NUMBER_WORDS | {"foot", "pound", "bars", "thousandths", "hundredths", "radian", "radians", "cups"}
 NOT_GIVEN = ("", "-", "–", "—", "n/a")
 
 
 def _cells(row: str) -> list[str]:
     row = row.strip()
-    return [cell.strip() for cell in row.removeprefix("|").removesuffix("|").split("|")]
+    return [cell.strip() for cell in (row[1:-1] if re.fullmatch(r"\|.*\|", row) else row).split("|")]
 
 
 def _label(header: str) -> str:
@@ -306,7 +315,7 @@ def header_unit(header: str) -> str | None:
             re.fullmatch(r"(.*?),\s*([^,]+)", header.strip())
         unit, rest = (_unit(match[2]), match[1]) if match and _unit(match[2]) else (None, header)
     for word in rest.lower().replace(",", " ").split():
-        if not (word in HEADER_WORDS or word in VARIANT_WORDS or (re.fullmatch(r"[a-z]{4,}", word) and word not in UNIT_WORDS)):
+        if not (word in HEADER_WORDS or word in VARIANT_WORDS or (re.fullmatch(r"[a-z]{4,}", word) and word not in NOT_IN_HEADER)):
             raise ValueError("a header that may name another unit")
     return unit
 
@@ -319,31 +328,41 @@ def source_row(source: Source) -> dict[str, str]:
     return dict(zip(headers, cells))
 
 
+def _signs(text: str) -> list[str]:
+    """Plus and minus (or "to") before a number."""
+    return ["+" if sign == "+" else "-" for sign in re.findall(r"[+–—-](?=\s*\d)", text)]
+
+
+def _is_conversion(value: str, conversion: str) -> bool:
+    """It gives the same shape (one value, a range or a tolerance) in another unit."""
+    found = CONVERSION.fullmatch(conversion)
+    return found is not None and _unit(found["unit"]) != parse_quantity(value).get("unit") and _signs(value) == _signs(conversion)
+
+
 def outside_unit(source: Source, raw: str) -> str | None:
     """Raise unless ``raw`` stands whole in the source, in a known form. Return the unit that the table gives a bare number."""
-    if any(LIMIT.search(text or "") for text in (raw, source.excerpt, source.table, source.value_column)) \
-            or SECTION_LIMIT.search(source.section):
+    texts = [text or "" for text in (raw, source.excerpt, source.table, source.value_column)]
+    if any(LIMIT.search(text) for text in texts) or SECTION_LIMIT.search(source.section):
         raise ValueError("a limit or a sequence")
+    if any(unicodedata.category(ch) == "Cf" for ch in "".join(texts) + source.section):
+        raise ValueError("an invisible character")  # it could hide a sign or a word
     bare = PLAIN.fullmatch(raw) is not None
     own = None if bare else parse_quantity(raw).get("unit")
-    if not bare and (own is None or ("(" in raw and not CONVERSION.fullmatch(raw[raw.index("("):]))):
+    value, bracket, rest = raw.partition("(")
+    if OFFSETS.search(raw) or (not bare and own is None) or (bracket and not _is_conversion(value, bracket + rest)):
         raise ValueError("the value has no known form")
     if source.header is None:
         for sentence in SENTENCE_END.split(source.excerpt):
             before, found, after = sentence.partition(raw)
-            if found and not re.search(r"\d", before + after) \
-                    and not re.search(rf"(?:[\w.,/]|[{SIGN}]\s*)$", before) \
-                    and not re.match(rf"[\w/]|\s*[{SIGN}(]|\s+(?:[CF]|Celsius|Fahrenheit)\b", after):
+            if found and not re.search(r"\d", before + after) and BEFORE.search(before) \
+                    and (behind := AFTER.match(after)) and behind["word"] not in NOT_AFTER:
                 return None
         raise ValueError("the value does not stand alone in the excerpt")
     row = source_row(source)
     if source.value_column is None or row.get(source.value_column) != raw:
         raise ValueError("the value is not the cell of its column")
     units = {_unit(cell) for header, cell in row.items() if {"unit", "units"} & _words(header) and cell not in NOT_GIVEN}
-    if bare:
-        units |= {header_unit(source.value_column)} - {None}
-    else:  # the cell speaks for itself, if nothing beside it says otherwise
-        units |= {own, *(u for u, pattern in UNIT_PATTERNS.items() if re.search(pattern, source.value_column, re.I))}
+    units |= ({header_unit(source.value_column)} | {own}) - {None}
     if len(units) != 1:  # an unknown unit counts as one
         raise ValueError("the table does not give exactly one unit")
     return units.pop()
