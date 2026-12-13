@@ -4,9 +4,13 @@
 bytes. PostgreSQL checks structure, vocabulary keys and links; this module checks the values. A reviewer's approval and
 serving both go through :func:`parse` again, so a row that was inserted around it can never be served.
 
-- Numbers are decimal strings at source precision, and the quantity must read back from ``raw_value``, which must stand in
-  the excerpt. Nothing is converted or rounded. Until B7b extends the parser, a limit or a sequence never reads back, so
-  it is refused.
+- Numbers are decimal strings at source precision, and the quantity must read back from ``raw_value``. Nothing is converted
+  or rounded. In a table row ``raw_value`` is the whole cell of the named ``value_column``, and a unit that the cell lacks
+  comes from that column's header or from the row's ``Unit`` column, if those name exactly one. Elsewhere it stands alone:
+  its sentence holds no other number or sign. So a wrong column, half a range or another column's unit is refused, and so
+  is a good value that this code cannot place. Until B7b extends the parser, a word of :data:`LIMIT` near the value is
+  refused too. That is a fixed list, not proof: the reviewer compares the record with the page.
+- A row that names a variant (a transmission, trim, market or wheel size column) must have that attribute set or unresolved.
 - A quantity in prose (the title, text, warnings and conditions of a procedure, a step or a warning, and every ``when``) is
   a placeholder ``{value:N}`` for the Nth entry of ``requires``. :func:`prose_problem` is a fixed list, not proof that a
   text states no quantity: the reviewer confirms that. A specification's own conditions, warnings and notes are the
@@ -26,7 +30,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from spec_schema import UNIT_PATTERNS, parse_quantity
+from spec_schema import UNIT_PATTERNS, VARIANTS, parse_quantity
 
 MAX_BYTES = 32768
 MAX_REQUIRES = 64
@@ -153,11 +157,14 @@ class Source(_Model):
     row: int | None = Field(default=None, ge=1)
     excerpt: SourceText
     header: SourceText | None = None
+    value_column: Line | None = None  # the header of the cell that a specification's raw_value is
 
     @model_validator(mode="after")
     def _distinct(self):
         if len(set(self.fragment_ids)) != len(self.fragment_ids):
             raise ValueError("a fragment is named twice")
+        if self.value_column and not self.header:
+            raise ValueError("a column without a header")
         return self
 
 
@@ -220,7 +227,7 @@ class SpecificationBody(_Model):
 
 
 class ProcedureBody(_Model):
-    procedure_key: Line
+    procedure_key: _text(100)
     title: Prose
     step_count: int = Field(ge=1, le=MAX_REQUIRES)
     tools: tuple[Key, ...] = ()
@@ -229,7 +236,7 @@ class ProcedureBody(_Model):
 
 
 class StepBody(_Model):
-    procedure_key: Line
+    procedure_key: _text(100)
     number: int = Field(ge=1, le=MAX_REQUIRES)
     text: Prose
     warnings: tuple[Prose, ...] = ()
@@ -243,12 +250,63 @@ BODIES: dict[str, type[_Model]] = {"specification": SpecificationBody, "procedur
                                    "procedure_step": StepBody, "warning": WarningBody}
 
 
-def read_quantity(raw: str, unit: str, source_text: str) -> Quantity | None:
-    """The quantity that ``raw`` states. Its unit stands in ``raw``, or else in ``source_text`` (a table's header or
-    row)."""
-    found = parse_quantity(raw)
-    if not found and re.search(UNIT_PATTERNS[unit], source_text, re.I):
-        found = parse_quantity(raw, unit)
+# --- A specification's value in its source -----------------------------------------------------------------------------
+
+# Words of a limit, a sign or a further stage.
+LIMIT = re.compile(r"\b(?:max|min|maximum|minimum|limits?|least|most|up\s+to|exceed\w*|than|below|above|under|over|within|"
+                   r"between|approx\w*|about|minus|negative|then|plus|followed|further|additional|another)\b|[±<>≤≥~≈]", re.I)
+SENTENCE_END = re.compile(r";|[.!?]\s")
+VARIANT_FIELDS = {name: "engine" if name == "engine_code" else name for name in VARIANTS}
+NOT_GIVEN = ("", "-", "–", "—", "n/a")
+
+
+def _cells(row: str) -> list[str]:
+    return [cell.strip() for cell in row.strip().strip("|").split("|")]
+
+
+def _label(header: str) -> str:
+    return header.lower().replace(" ", "_")
+
+
+def _units(text: str) -> set[str]:
+    return {unit for unit, pattern in UNIT_PATTERNS.items() if re.search(pattern, text, re.I)}
+
+
+def source_row(source: Source) -> dict[str, str]:
+    """The table row by column header."""
+    headers, cells = _cells(source.header or ""), _cells(source.excerpt)
+    if len(headers) != len(cells) or len(set(headers)) != len(headers):
+        raise ValueError("the row does not fit its header")
+    return dict(zip(headers, cells))
+
+
+def outside_unit(source: Source, raw: str) -> str | None:
+    """Raise unless ``raw`` stands whole in the source. Return the one unit that the table gives it, or None."""
+    if any(LIMIT.search(text or "") for text in (raw, source.excerpt, source.table, source.value_column)):
+        raise ValueError("a limit or a sequence")
+    if source.header is None:
+        for sentence in SENTENCE_END.split(source.excerpt):
+            before, found, after = sentence.partition(raw)
+            if found and not re.search(r"\d", before + after) and not re.search(r"(?:[\w.,/]|[+−–—-]\s*)$", before) \
+                    and not re.match(r"[\w/]|\s*[+−–—(-]", after):
+                return None
+        raise ValueError("the value does not stand alone in the excerpt")
+    row = source_row(source)
+    if source.value_column is None or row.get(source.value_column) != raw:
+        raise ValueError("the value is not the cell of its column")
+    if any(re.search(rf"\d[\s-]*(?:{pattern})", source.value_column, re.I) for pattern in UNIT_PATTERNS.values()):
+        raise ValueError("a size in the column's header")  # "Torque, 12 mm bolt" gives no unit of the value
+    columns = [cell for header, cell in row.items() if _label(header) in ("unit", "units")]
+    units = _units("\n".join([source.value_column, *columns]))
+    own = _units(parse_quantity(raw).get("unit", ""))
+    if len(units) > 1 or (units and own and units != own):
+        raise ValueError("the table gives more than one unit")
+    return next(iter(units), None)
+
+
+def read_quantity(raw: str, unit: str | None = None) -> Quantity | None:
+    """The quantity that ``raw`` states, with its own unit or else with ``unit``."""
+    found = parse_quantity(raw) or parse_quantity(raw, unit)
     if "numeric_value" in found:
         return Value(form="value", value=found["numeric_value"], unit=found["unit"])
     if "value_min" not in found:
@@ -312,12 +370,16 @@ class Evidence(_Model):
             raise ValueError("this kind has no requirement of that role")
 
     def _check_quantity(self, body: SpecificationBody) -> None:
-        if body.raw_value not in self.source.excerpt:
-            raise ValueError("the value is not in the excerpt")
-        units = {s.unit for s in body.quantity.stages} if isinstance(body.quantity, Sequence) else {body.quantity.unit}
-        source_text = f"{self.source.header or ''}\n{self.source.excerpt}"
-        if not any(read_quantity(body.raw_value, unit, source_text) == body.quantity for unit in units):
+        if read_quantity(body.raw_value, outside_unit(self.source, body.raw_value)) != body.quantity:
             raise ValueError("the quantity does not read back from the value in the source")
+        if self.source.header is None:
+            return
+        named = {field for header, cell in source_row(self.source).items()
+                 if (field := VARIANT_FIELDS.get(_label(header))) and cell.lower() not in NOT_GIVEN}
+        if re.search(r"\b(?:6mt|cvt)\b", self.source.value_column.lower()):
+            named.add("transmission")
+        if any(getattr(self.applicability, name) is None and name not in self.unresolved for name in named):
+            raise ValueError("the row names a variant that the record leaves out")
 
     def _check_placeholders(self, body: ProcedureBody | StepBody | WarningBody) -> None:
         texts = [getattr(body, "title", ""), getattr(body, "text", ""), *getattr(body, "warnings", ()),

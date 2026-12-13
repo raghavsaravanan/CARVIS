@@ -79,6 +79,7 @@ def test_numbers_stay_the_strings_of_the_source():
 
 @pytest.mark.parametrize("raw,header,quantity", [
     ("10-12 mm", None, {"form": "range", "min": "10", "max": "12", "unit": "mm"}),
+    ("42 N·m (31 ft-lb)", None, {"form": "value", "value": "42", "unit": "N·m"}),
     ("+24 mm -12 mm (+0.94 in -0.47 in)", None, {"form": "tolerance", "lower": "-12", "upper": "+24", "unit": "mm"}),
     ("120", "Torque (N·m)", {"form": "value", "value": "120", "unit": "N·m"}),
 ])
@@ -86,7 +87,7 @@ def test_each_form_that_the_parser_reads(raw, header, quantity):
     value = document("specification", raw_value=raw, quantity=quantity)
     value["source"]["excerpt"] = f"Wheel nut | {raw}"
     if header:
-        value["source"]["header"] = header
+        value["source"].update(header=f"Part | {header}", value_column=header)
     assert parse(text(value)).body.quantity.model_dump() == quantity
 
 
@@ -105,6 +106,93 @@ def test_a_quantity_that_does_not_read_back_is_refused(raw, quantity):
     value = document("specification", raw_value=raw, quantity=quantity)
     value["source"]["excerpt"] = f"Wheel nut | {raw}"
     refused(text(value))
+
+
+def row(header, excerpt, column, raw, value, unit, **fits) -> str:
+    """A specification whose value is the cell of ``column`` in a table row."""
+    result = document("specification", raw_value=raw, quantity={"form": "value", "value": value, "unit": unit})
+    result["source"].update(excerpt=excerpt, header=header, value_column=column)
+    result["applicability"].update(fits)
+    return text(result)
+
+
+@pytest.mark.parametrize("header,excerpt,column,raw,value,unit", [
+    ("Part | N·m | ft-lb", "Nut | 42 | 31", "N·m", "42", "42", "N·m"),
+    ("Part | N·m | ft-lb", "Nut | 42 | 31", "ft-lb", "31", "31", "ft-lb"),
+    ("| Part | Torque | Unit |", "| Nut | 42 | N·m |", "Torque", "42", "42", "N·m"),
+    ("Part | Torque | Unit", "Nut | 42 N·m | N·m", "Torque", "42 N·m", "42", "N·m"),
+    ("Part | N·m (ft-lb)", "Nut | 42 N·m", "N·m (ft-lb)", "42 N·m", None, None),
+    ("Part | Torque | Unit | Units", "Nut | 42 | N·m | ft-lb", "Torque", "42", None, None),
+    ("Part | Torque | Unit", "Nut | 42 N·m | ft-lb", "Torque", "42 N·m", None, None),
+    ("Part | Torque | Note", "Nut | 42 | ft-lb scale", "Torque", "42", None, None),
+    ("Part | Torque | Unit", "Nut | 42 | see note", "Torque", "42", None, None),
+    ("Part | Torque, 12 mm bolt", "Nut | 42", "Torque, 12 mm bolt", "42", None, None),
+    ("Part | N·m | ft-lb", "Nut | 42 | 31", "N·m", "31", None, None),
+    ("Part | N·m | N·m", "Nut | 42 | 31", "N·m", "31", None, None),
+    ("Part | N·m", "Nut | 42 | 31", "N·m", "42", None, None),
+    ("Part | N·m | ft-lb", "Nut | 42 | 31", "Torque", "42", None, None),
+    ("Part | N·m | ft-lb", "Nut | 42 | 31", None, "42", None, None),
+    ("Part | N·m", "Nut | 142", "N·m", "42", None, None),
+    ("Part | Max. N·m", "Nut | 42", "Max. N·m", "42", None, None),
+    ("Part | N·m | Note", "Nut | 42 | then loosen", "N·m", "42", None, None),
+])
+def test_a_value_is_the_whole_cell_of_its_column(header, excerpt, column, raw, value, unit):
+    """With exactly one unit, its own column's. ``None`` marks a row that is refused whatever it claims."""
+    units = ("N·m", "ft-lb", "mm")
+    accepted = {claim for claim in units
+                if not _refuses(row(header, excerpt, column, raw, raw.split()[0], claim))}
+    assert accepted == ({unit} if value else set())
+
+
+def _refuses(content: str) -> bool:
+    try:
+        parse(content)
+    except EvidenceError:
+        return True
+    return False
+
+
+@pytest.mark.parametrize("excerpt,raw", [
+    ("Wheel nut: 155 N·m", "5 N·m"), ("Wheel nut: 1.5 N·m", "5 N·m"), ("Gap -12 mm", "12 mm"), ("Gap − 12 mm", "12 mm"),
+    ("Gap 10-12 mm", "12 mm"), ("Gap 10 to 12 mm", "12 mm"), ("Gap 10 -\n12 mm", "12 mm"), ("Gap max. 12 mm", "12 mm"),
+    ("Gap not more\nthan 12 mm", "12 mm"), ("Gap up to 12 mm", "12 mm"), ("Gap ±12 mm", "12 mm"), ("Gap minus 12 mm", "12 mm"),
+    ("Nut 20 N·m + 90 degrees", "20 N·m"), ("Nut 20 N·m, then a turn", "20 N·m"), ("Nut 42 N·m (31 ft-lb)", "42 N·m"),
+    ("Gap 12 mm - 14 mm", "12 mm"), ("Gap 12 mm/side", "12 mm"), ("Gap 12 mm", "12"),
+])
+def test_a_value_outside_a_table_stands_alone(excerpt, raw):
+    """Part of a number, range, limit, sign, sequence or conversion is not the value that the source states."""
+    for unit in ("N·m", "mm"):
+        value = document("specification", raw_value=raw, quantity={"form": "value", "value": raw.split()[0], "unit": unit})
+        value["source"]["excerpt"] = excerpt
+        refused(text(value))
+
+
+def test_a_limit_in_the_name_of_the_table_is_refused():
+    refused(changed("specification", "source.table", "Maximum torque"))
+    parse(changed("specification", "source.table", "Wheel torque"))
+
+
+def test_a_column_needs_a_header():
+    refused(changed("specification", "source.value_column", "Torque"))
+
+
+@pytest.mark.parametrize("header,cell,column,name", [
+    ("Transmission", "CVT", "N·m", "transmission"), ("Engine code", "K20", "N·m", "engine"), ("Trim", "Sport", "N·m", "trim"),
+    ("Market", "US", "N·m", "market"), ("Wheel size", "17", "N·m", "wheel_size"), ("Part", "Nut", "6MT N·m", "transmission")])
+def test_a_variant_in_the_row_is_set_or_unresolved(header, cell, column, name):
+    source = (f"{header} | {column}", f"{cell} | 42", column, "42", "42", "N·m")
+    refused(row(*source))
+    parse(row(*source, **{name: "some"}))
+    value = json.loads(row(*source))
+    value["unresolved"] = [name]
+    parse(text(value))
+    parse(row(f"{header} | N·m", "- | 42", *source[2:]) if column == "N·m" else row(*source, transmission="some"))
+
+
+def test_a_procedure_key_is_at_most_100_characters():
+    for kind in ("procedure", "procedure_step"):
+        parse(changed(kind, "body.procedure_key", "x" * 100))
+        refused(changed(kind, "body.procedure_key", "x" * 101))
 
 
 @pytest.mark.parametrize("kind,path,value", [
@@ -218,6 +306,10 @@ def test_placeholders_and_values_belong_together():
         return text({**document("procedure_step", text=words), "requires": list(requires)})
     parse(step("Tighten to {value:2}.", warning, value))
     parse(step("Tighten.", warning))
+    caution = {**document("warning", text="Hot oil."), "requires": [value]}
+    refused(text(caution))
+    caution["body"]["text"] = "Keep below {value:1}."
+    parse(text(caution))
     for content in (step("Tighten to {value:1}.", warning, value), step("Tighten to {value:3}.", warning, value),
                     step("Tighten.", value), step("Tighten to {value:1}.")):
         refused(content)

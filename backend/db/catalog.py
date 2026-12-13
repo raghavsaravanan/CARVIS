@@ -57,8 +57,8 @@ it the only violation is a role that a later revision creates:
   applies only while no conversation table exists;
 - while ``carvis.brain_scopes`` exists (M2 B7a-1, revision 0011 on), every :data:`BRAIN_TABLES` table exists with forced
   RLS (by name: most have no ``workspace_id``), exact privileges, policies and triggers; ``brain_scope_ids`` has its exact
-  ACL; :data:`BRAIN_CONSTRAINTS` (what keeps every real source out, and the two partitions apart) are there, validated and
-  unchanged; and ``vehicles`` and ``workspaces`` carry their :data:`SYNTHETIC_TRIGGERS`. Without ``brain_scopes`` any of
+  ACL; :data:`BRAIN_FUNCTIONS` are unchanged; :data:`BRAIN_CONSTRAINTS` (what keeps every real source out, and the two
+  partitions apart) are there, validated and unchanged; and ``vehicles`` and ``workspaces`` carry their :data:`SYNTHETIC_TRIGGERS`. Without ``brain_scopes`` any of
   these tables, constraints and triggers is unexpected;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, so a later migration that rewrites the list fails instead of breaking keyed feedback.
@@ -291,6 +291,7 @@ EXACT_POLICIES = {
 # constraints together.
 _SCOPE_KEY = f"FOREIGN KEY (scope_id, synthetic) REFERENCES {SCHEMA}.brain_scopes(id, synthetic) ON DELETE RESTRICT"
 BRAIN_CONSTRAINTS = {
+    ("workspaces", "workspaces_synthetic_shop"): "CHECK (((NOT synthetic) OR (kind = 'shop'::text)))",
     ("source_documents", "source_documents_synthetic_only"): "CHECK (synthetic)",
     ("source_documents", "source_documents_scope_fk"): _SCOPE_KEY,
     ("brain_scopes", "brain_scopes_workspace_fk"):
@@ -302,6 +303,32 @@ BRAIN_CONSTRAINTS = {
     ("evidence_records", "evidence_records_synthetic_make"): "CHECK ((synthetic = (make = 'simmotors'::text)))",
     ("evidence_references", "evidence_references_evidence_fk"):
         f"FOREIGN KEY (evidence_id, digest) REFERENCES {SCHEMA}.evidence_records(id, digest) ON DELETE RESTRICT",
+}
+# The functions of 0011: SHA-256 of language, definer flag, volatility, settings and body. They decide who sees which
+# knowledge and what may be cited, so a changed or a missing one is a violation.
+BRAIN_FUNCTIONS = {
+    "carvis.brain_immutable()":
+        "f4b03eea39050b587c0d3ef74a3c1fb6a776d85574e1c833a92020b7afbecc23",
+    "carvis.brain_scope_ids(pg_catalog.uuid)":
+        "58c895414a1618bfdcca4a44bd7f335758c5bc3f757999fd2c170c9e35f29e49",
+    "carvis.brain_text_allowed(pg_catalog.uuid)":
+        "71f771dec56379eb619037c90b9d467a908f813b8561c1ce71ede6c535d50178",
+    "carvis.evidence_dependencies_admit()":
+        "77d20fb554e63537b2ed534282b0f79ea788302644a864379f9a3ebe3bd5f7f4",
+    "carvis.evidence_records_admit()":
+        "b3469499b2a1edfc694b07f487c716c1c40653c1077c58a783e779cd2ee12ff0",
+    "carvis.evidence_records_link()":
+        "eb03d5a1e14c46cf389b07c91d811726ed1dee985b970c6739d0341f92441d01",
+    "carvis.evidence_references_admit()":
+        "69d7cd584f9c4ffb1cf276407fd5f6ff6d5a1695c842c0717810e838493c1599",
+    "carvis.source_fragments_admit()":
+        "c4dc0261c7e2201bda462f6f63be8c7e4982feffe3e4c1880db5922b5a0c9076",
+    "carvis.source_rights_admit()":
+        "cd1e5d5ef1b9ba0214df6cef56136c183221ebe59353b8fc503c7cd834a1d62f",
+    "carvis.vehicles_synthetic_identity()":
+        "bbc3637d3b4fb6f54cc005b3b0b5a08688dd084ea582916edfbef6844411995f",
+    "carvis.workspaces_synthetic_immutable()":
+        "37a7bdc685c346d42eae29d93c6cd9e8a31766ed53b9eb682c768d524cacb98e",
 }
 # Policies of EXACT_POLICIES that also need another table to exist.
 CONDITIONAL_POLICIES = {("idempotency_keys", "idempotency_keys_own_feedback_delete"): "feedback"}
@@ -800,6 +827,15 @@ def _brain_violations(connection: Connection, brain: set[str]) -> list[str]:
                                                                   schema=SCHEMA, names=[n for _, n in BRAIN_CONSTRAINTS])}
     found += [f"brain_constraint:{table}:{name}" for (table, name), definition in BRAIN_CONSTRAINTS.items()
               if definitions.get((table, name)) != (definition if shipped else None)]
+    if shipped:
+        functions = {row[0]: row[1] for row in _rows(connection, f"""
+            SELECT {SIGNATURE}, pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat_ws('|',
+                   l.lanname, p.prosecdef, p.provolatile, pg_catalog.array_to_string(p.proconfig, ','), p.prosrc), 'UTF8')),
+                   'hex')
+            FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+            JOIN pg_catalog.pg_language l ON l.oid = p.prolang WHERE n.nspname = :schema""", schema=SCHEMA)}
+        found += [f"brain_function:{signature}" for signature, body in BRAIN_FUNCTIONS.items()
+                  if functions.get(signature) != body]
     return found
 
 

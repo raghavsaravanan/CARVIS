@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from db.catalog import BRAIN_CONSTRAINTS, BRAIN_TABLES, EXACT_POLICIES, HISTORY_TRIGGERS, SYNTHETIC_TRIGGERS
+from db.catalog import BRAIN_CONSTRAINTS, BRAIN_FUNCTIONS, BRAIN_TABLES, EXACT_POLICIES, HISTORY_TRIGGERS, SYNTHETIC_TRIGGERS
 from tests.test_b1_migrations import _sql, admin_url, scratch  # noqa: F401
 from tests.test_b2a_migrations import migrator, ok, run_alembic  # noqa: F401
 from tests.test_b2b1_identity import violations
@@ -201,7 +201,7 @@ def test_every_drift_of_the_barrier_and_the_partition_is_reported(scratch, head)
         weaker = "CHECK (true)" if definition.startswith("CHECK") else definition.replace("RESTRICT", "CASCADE")
         cases.append(([drop, f"ALTER TABLE carvis.{table} ADD CONSTRAINT {name} {weaker}"], found))
         cases.append(([drop, f"ALTER TABLE carvis.{table} ADD CONSTRAINT {name} {definition}"], []))
-    assert len(keys) == 7
+    assert len(keys) == 8
     for table, name, function, *_ in SYNTHETIC_TRIGGERS:
         drop = f"DROP TRIGGER {name} ON carvis.{table}"
         cases += [([drop], [f"synthetic_trigger_missing:{table}:{name}"]),
@@ -239,6 +239,25 @@ def test_every_drift_of_a_knowledge_table_is_reported(scratch, head):
         if table in BRAIN_TABLES:
             cases += [([f"DROP TRIGGER {name} ON carvis.{table}"], [f"history_trigger_missing:{table}:{name}"]),
                       ([f"ALTER TABLE carvis.{table} DISABLE TRIGGER {name}"], [f"history_trigger:{table}:{name}"])]
+    drifts(scratch, cases)
+
+
+def test_every_drift_of_a_knowledge_function_is_reported(scratch, head):
+    """Every function that 0011 creates or replaces is pinned: its body, definer flag, volatility and settings."""
+    assert {signature.split("(")[0] for signature in BRAIN_FUNCTIONS} == \
+        {f"carvis.{routine.split('(')[0]}" for routine in (*migration().ROUTINES, CITE.removeprefix("carvis."))}
+    cases = []
+    for signature in BRAIN_FUNCTIONS:
+        name, found = signature.replace("pg_catalog.", ""), [f"brain_function:{signature}"]
+        body = admin(scratch, f"SELECT pg_get_functiondef('{name}'::regprocedure)")[0][0]
+        changed = body.replace("$function$", "$function$ ", 1)
+        assert changed != body
+        cases += [([changed], found), ([f"ALTER FUNCTION {name} COST 7"], []),
+                  ([f"ALTER FUNCTION {name} SET search_path = carvis"], found)]
+    scope = "carvis.brain_scope_ids(pg_catalog.uuid)"
+    cases += [(["ALTER FUNCTION carvis.brain_scope_ids(uuid) VOLATILE"], [f"brain_function:{scope}"]),
+              (["ALTER FUNCTION carvis.brain_scope_ids(uuid) SECURITY DEFINER"],
+               [f"brain_function:{scope}", f"definer_not_allowed:{scope}"])]
     drifts(scratch, cases)
 
 

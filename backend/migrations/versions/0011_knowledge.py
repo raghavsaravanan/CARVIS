@@ -94,7 +94,8 @@ def _revoke_public_and_issuers(what: str) -> None:
 
 
 def _lock_tables() -> None:
-    """The existing tables this revision changes, locked first and in the order requests touch them."""
+    """The existing tables this revision changes, locked first. No single order fits every request (0010), so under
+    traffic this can deadlock; PostgreSQL then rolls one side back completely."""
     with as_owner(op.get_bind()):
         _exec(f"LOCK TABLE {S}.workspaces, {S}.vehicles, {S}.evidence_references IN ACCESS EXCLUSIVE MODE")
 

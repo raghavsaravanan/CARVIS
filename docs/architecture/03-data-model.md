@@ -70,7 +70,7 @@ Indexes on tenant tables lead with `workspace_id`: conversations `(workspace_id,
 for the history list, `(workspace_id, user_id, id DESC)` (B6a), turns `(call_id, seq)`, vehicles
 `(workspace_id, archived_at)`, evidence_references `(workspace_id, turn_id, ordinal)` (B6a), feedback
 `(workspace_id, created_at)`.
-`evidence_records` carries btree indexes on scope, subject and vehicle (B7a-1). Every table with `workspace_id` has RLS enabled and forced
+`evidence_records` carries one btree index, on scope, component, operation and property (B7a-1). Every table with `workspace_id` has RLS enabled and forced
 ([04-identity-tenancy-rls.md](04-identity-tenancy-rls.md)).
 
 ## Immutability rules

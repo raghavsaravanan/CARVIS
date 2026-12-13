@@ -291,7 +291,8 @@ Physical tables are those of B7a-1 (`0011_knowledge`, [03](03-data-model.md)) an
   VIN constraints where required). Unknown is never a wildcard; a VIN decode is not sufficient for
   every variant.
 - **Specification:** subject, operation, property, position, raw and decimal value, unit, range,
-  limit, tolerance or ordered torque-angle sequence, conditions and warnings, at source precision.
+  limit, tolerance or ordered torque-angle sequence, conditions and warnings, at source precision. In a table the raw
+  value is the whole cell of a named column, with the one unit that its cell, header or unit column gives.
   Only deterministic, explicitly supported unit conversions.
 - **Procedure:** prerequisites, tools, warnings, ordered steps, conditional branches, dependencies
   and linked specifications; completeness is checked as a group.

@@ -43,16 +43,21 @@ VEHICLE = "INSERT INTO carvis.vehicles (workspace_id, vin, year, make, model) VA
 # --- fixtures and helpers --------------------------------------------------------------------------------------------
 
 @pytest.fixture(scope="module")
-def prepared(admin_url):  # noqa: F811
+def empty_database(admin_url):  # noqa: F811
+    yield from scratch_database(admin_url)  # its own fixture, so a failed setup below still drops it
+
+
+@pytest.fixture(scope="module")
+def prepared(empty_database):
     """The migrated database with users a, b, c, the shops and one synthetic source, committed."""
-    for database in scratch_database(admin_url):
-        migrator = database.login(MIGRATOR, "CREATEROLE")
-        _sql(database.admin, f"ALTER DATABASE {database.database} OWNER TO {MIGRATOR}")
-        ok(run_alembic(migrator, "upgrade", HEAD))
-        database.runtime = database.login(RUNTIME)
-        assert runtime_login(migrator, "grant", RUNTIME).returncode == 0
-        database.world = people_and_shops(database)
-        yield database
+    database = empty_database
+    migrator = database.login(MIGRATOR, "CREATEROLE")
+    _sql(database.admin, f"ALTER DATABASE {database.database} OWNER TO {MIGRATOR}")
+    ok(run_alembic(migrator, "upgrade", HEAD))
+    database.runtime = database.login(RUNTIME)
+    assert runtime_login(migrator, "grant", RUNTIME).returncode == 0
+    database.world = people_and_shops(database)
+    return database
 
 
 def people_and_shops(database) -> dict:
@@ -282,7 +287,8 @@ def test_derived_columns_cannot_be_supplied(db, world):
     ("evidence_records_content_schema", {"unresolved": None}),
     ("evidence_records_content_schema", {"requires": [(GLOBAL, "value")] * 65}),
     ("evidence_records_vocabulary", {"subject__component": "nothing"}),
-    ("evidence_records_vocabulary", {"applicability__trim": "nothing"}),
+    *(("evidence_records_vocabulary", {f"applicability__{name}": "nothing"})
+      for name in ("trim", "engine", "transmission", "drivetrain", "wheel_size", "market", "production_plant")),
     ("evidence_records_subject", {"subject__operation": None}),
     ("evidence_records_subject", {"subject__property": None}),
     ("evidence_records_axle_value", {"subject__axle": "middle"}),
