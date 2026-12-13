@@ -11,8 +11,8 @@ serving both go through :func:`parse` again, so a row that was inserted around i
   - in a table row it is the whole cell of the named ``value_column``. Its unit is the cell's own, that column's header's
     ("Torque (N·m)", see :func:`header_unit`) or a unit column's. All that name one must name the same, and a header
     that may name something else is refused even if the cell has a unit;
-  - elsewhere it has its own unit and stands alone: the excerpt holds no other number and no other unit (so cut it to
-    one value), and directly beside it stand only ordinary words.
+  - elsewhere it has its own unit and stands alone: the excerpt holds no other number and no other unit that this
+    code knows (so cut it to one value), and directly beside it stand only ordinary words.
 - What a source says *in words* is found with fixed lists: limits and further stages (:data:`LIMIT`, refused until B7b extends
   the parser), variants of the vehicle (:data:`VARIANT_LABELS`, :data:`VARIANT_WORDS`, which must be set or unresolved) and
   the axle of the value's column. They are a net, not proof: the reviewer compares the record with the page.
@@ -310,6 +310,11 @@ def _unit(text: str) -> str | None:
     return next((unit for unit, pattern in UNIT_PATTERNS.items() if re.fullmatch(pattern, text.strip(), re.I)), None)
 
 
+def _names_a_unit(text: str) -> bool:
+    return bool(_words(text) & NOT_BESIDE or UNIT_SYMBOLS.search(text.lower())
+                or any(re.search(pattern, text, re.I) for pattern in UNIT_PATTERNS.values()))
+
+
 def header_unit(header: str) -> str | None:
     """The unit at the end of a column's header: "N·m", "Torque, N·m", "Torque (N·m)". None: it consists of words alone.
 
@@ -360,8 +365,9 @@ def outside_unit(source: Source, raw: str) -> str | None:
         raise ValueError("the value has no known form")
     if source.header is None:
         before, found, after = source.excerpt.partition(raw)
-        if found and BEFORE.search(before) and AFTER.match(after) and not _words(before + " " + after) & NOT_BESIDE \
-                and not any(unicodedata.numeric(ch, None) is not None for ch in before + after):
+        beside = f"{before} | {after}"
+        if found and BEFORE.search(before) and AFTER.match(after) and not _names_a_unit(beside) \
+                and not any(unicodedata.numeric(ch, None) is not None for ch in beside):
             return None
         raise ValueError("the value does not stand alone in the excerpt")
     row = source_row(source)
