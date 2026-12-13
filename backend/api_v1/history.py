@@ -7,8 +7,7 @@ personal workspace; malformed or repeated: 422; not a member: 404), resolved ins
 by the garage helper. History is the caller's own: **every statement** filters by the conversation's owner
 (``c.user_id = :u``) and the selected workspace (``c.workspace_id = :ws``), including the follow-up statements whose IDs
 come from an earlier filtered statement (defense in depth; each is tested on its own). Row-level security is the second
-layer. It is workspace-wide on ``turns`` and ``conversations`` today, so in a shared workspace the owner filter alone
-keeps a co-member out (database-level user scoping, N-8, is B5's). Unknown, malformed, another user's and another
+layer: since M2 B5a (N-8) it too shows a conversation and its turns only to their user. Unknown, malformed, another user's and another
 workspace's IDs all answer the same 404. No route reads a user, workspace or vehicle identifier from the query or the
 body; only ``cursor`` and ``limit`` are read, each at most once.
 

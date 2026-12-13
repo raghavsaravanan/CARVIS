@@ -43,8 +43,8 @@ Rules (both CARVIS schemas, ``carvis`` and ``carvis_migrations``):
   :data:`GARAGE_ROUTINE_ACLS`;
 - each :data:`HISTORY_TRIGGERS` entry (M2 B6a, revision 0008 on) is checked only while its own table exists, exactly
   as above, and the non-internal triggers on that table are exactly its entries;
-- the policies on ``idempotency_keys`` and ``feedback`` (the tables on which a runtime role may DELETE, M2 B6b) are
-  exactly :data:`EXACT_POLICIES`: name, command, permissiveness, roles and both expressions. Permissive policies are
+- the policies on ``idempotency_keys`` and ``feedback`` (the tables on which a runtime role may DELETE, M2 B6b) and on
+  ``evidence_references`` (readable only with its turn, M2 B6a) are exactly :data:`EXACT_POLICIES`: name, command, permissiveness, roles and both expressions. Permissive policies are
   OR-ed, so one more policy could widen a DELETE without changing any other rule. A package that needs another policy
   adds it to the list in the same change;
 - who may read a transcript (M2 B5a, decision N-8) is decided by the **revision**, read from the version table, never by
@@ -228,6 +228,12 @@ EXACT_POLICIES = {
     ("feedback", "feedback_own_insert"): ("INSERT", True, (APP_ROLE,), None, _OWN_EXPR),
     ("feedback", "feedback_own_delete"): ("DELETE", True, (APP_ROLE,), _OWN_EXPR, None),
     ("feedback", "feedback_tenant_read"): ("SELECT", True, (WORKER_ROLE,), _TENANT_EXPR, None),
+    # M2 B6a, exact since B5a: a reference is readable only with its turn.
+    ("evidence_references", "evidence_references_tenant_read"):
+        ("SELECT", True, (APP_ROLE, WORKER_ROLE),
+         f"({_TENANT_EXPR} AND (EXISTS ( SELECT 1\n   FROM {SCHEMA}.turns t\n  WHERE ((t.id = "
+         "evidence_references.turn_id) AND (t.workspace_id = evidence_references.workspace_id)))))", None),
+    ("evidence_references", "evidence_references_tenant_insert"): ("INSERT", True, (APP_ROLE,), None, _TENANT_EXPR),
 }
 # Policies of EXACT_POLICIES that also need another table to exist.
 CONDITIONAL_POLICIES = {("idempotency_keys", "idempotency_keys_own_feedback_delete"): "feedback"}
@@ -359,7 +365,8 @@ def _tables(connection: Connection, names: Iterable[str], schema: str = SCHEMA) 
 def violations(connection: Connection, migration_login: str | None = None, revision: str | None = None) -> list[str]:
     """``migration_login`` is the only role allowed to hold the PostgreSQL 16 automatic ADMIN-only
     membership in a definer owner (doc 04); ``None`` allows no member at all. ``revision`` is for a migration, which
-    passes the one it is going to; everybody else leaves it out, and the recorded one is read."""
+    passes the one it is going to; everybody else leaves it out, and the recorded one is read (so the caller needs
+    SELECT on the version table; without it this raises)."""
     isolated = _transcripts_are_isolated(connection, revision)
     checked_roles = (*CHECKED_ROLES, CASCADE_ROLE) if isolated else CHECKED_ROLES
     definer_owners = {**DEFINER_ALLOW_LIST, **(N8_DEFINER_ALLOW_LIST if isolated else {})}

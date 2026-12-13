@@ -219,7 +219,7 @@ def test_the_old_set_is_required_before_0010(scratch, previous):
 
 def test_every_policy_drift_is_reported(scratch, head):
     """T-CAT-1: on the four tables and the two garage tables the cascade reads, an extra policy of any command and
-    every listed policy dropped, opened, or given to another role."""
+    every listed policy dropped, opened, or given to another role; and on evidence_references."""
     cases = []
     for table in (*TABLES, "vehicles", "vehicle_snapshots"):
         for extra in ("FOR SELECT TO carvis_app USING (true)", "FOR ALL TO PUBLIC USING (true)",
@@ -233,6 +233,18 @@ def test_every_policy_drift_is_reported(scratch, head):
     for table in TABLES:  # one condition fewer: the tenant alone, as in 0007
         cases.append(([f"ALTER POLICY {table}_owner_read ON carvis.{table} USING ({TENANT})"],
                       [f"policy:{table}:{table}_owner_read"]))
+    turn = "EXISTS (SELECT 1 FROM carvis.turns t WHERE t.id = evidence_references.turn_id{})"
+    for using in (TENANT, f"{TENANT} AND {turn.format('')}", "true"):  # evidence references follow the turn
+        cases.append(([f"ALTER POLICY evidence_references_tenant_read ON carvis.evidence_references USING ({using})"],
+                      ["policy:evidence_references:evidence_references_tenant_read"]))
+    cases += [(["ALTER POLICY evidence_references_tenant_read ON carvis.evidence_references TO PUBLIC"],
+               ["policy:evidence_references:evidence_references_tenant_read"]),
+              (["ALTER POLICY evidence_references_tenant_insert ON carvis.evidence_references WITH CHECK (true)"],
+               ["policy:evidence_references:evidence_references_tenant_insert"]),
+              (["CREATE POLICY extra ON carvis.evidence_references FOR SELECT TO carvis_app USING (true)"],
+               ["unexpected_policy:evidence_references:extra"]),
+              (["DROP POLICY evidence_references_tenant_insert ON carvis.evidence_references"],
+               ["policy_missing:evidence_references:evidence_references_tenant_insert"])]
     cases.append((["ALTER POLICY vehicles_cascade_read ON carvis.vehicles USING (archived_at IS NOT NULL)"],
                   ["policy:vehicles:vehicles_cascade_read"]))
     drifts(scratch, cases)

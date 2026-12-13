@@ -50,7 +50,7 @@ depends_on = None
 
 S = SCHEMA
 TABLES = ("conversations", "calls", "turns", "webhook_events")
-# The global lock order of 0007: vehicle, snapshot, conversation, call, then what hangs off the call.
+# Parents first, like the row locks of 0007: vehicle, snapshot, conversation, call, then what hangs off the call.
 LOCKED = ("vehicles", "vehicle_snapshots", *TABLES)
 CASCADE = "vehicles_end_conversations"
 CASCADE_TRIGGER = (f"CREATE TRIGGER {CASCADE} AFTER UPDATE OF archived_at ON {S}.vehicles FOR EACH ROW "
@@ -115,7 +115,9 @@ def _as_cascade() -> Iterator[None]:
 
 
 def _lock_tables() -> None:
-    """Every lock first, in the order the running code takes them, so this transaction cannot deadlock with it."""
+    """Every lock first, so a busy database stops this transaction before it changes anything. No single order fits every
+    statement of the running code (an INSERT locks its own table before its trigger reads the parents), so under traffic
+    this can deadlock: PostgreSQL then rolls one side back completely. Run it without traffic, or repeat it."""
     with as_owner(op.get_bind()):
         _exec("LOCK TABLE " + ", ".join(f"{S}.{table}" for table in LOCKED) + " IN ACCESS EXCLUSIVE MODE")
 
