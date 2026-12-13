@@ -63,9 +63,10 @@ tool error shape; quarantine ⇒ `brain_unavailable`.
 
 ## Retention
 
-The API process clears expired turn text itself (B8a): one pass when it starts and one every hour, in every Vapi mode,
+The API process clears expired turn text itself (B8a): one pass when it starts and one every hour,
 whenever `CARVIS_DATABASE_URL` is valid. There is no worker or scheduler. A pass runs `carvis.purge_expired()` in
-committed batches of 1000 until one returns 0. It never delays or stops the start of the server.
+committed batches of 1000 until one returns 0. It never delays or stops the start of the server. (B5e adds the v2 mode, and
+with it the rule that a v2 server does not start before its first pass has succeeded.)
 
 - **What is seen.** Each batch adds a `retention_purge` audit event, so each complete pass adds one with a count of 0.
   The alert (B10) fires when there is no such event for three hours; a pass that hangs or fails fires it too. The log
