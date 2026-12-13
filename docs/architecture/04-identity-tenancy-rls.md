@@ -260,7 +260,7 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
 
 ### Retention purge
 
-`carvis.purge_expired()` (B8a, migration `0013_retention`) is the one operation that crosses tenants without a user.
+`carvis.purge_expired()` (B8a, migration `0013_retention`) is the one write that crosses tenants without a user.
 
 - It takes no argument and returns a count. One call sets both texts of at most 1000 turns older than 2112 hours (88
   days) to NULL and adds one `retention_purge` audit event with the number. `carvis_app` may call it at any time, with
@@ -270,7 +270,8 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
 - `carvis_maintenance` has `SELECT (id, created_at)` and `UPDATE (question_text, answer_text)` on `turns`. Its two
   policies show it only turns that are due and refuse an update that leaves any text.
 - `carvis_app` may add one other audit event, `call_bind_conflict`, only for a call of the current user. Nobody reads,
-  changes or deletes an event as a runtime role; the owner reads them.
+  changes or deletes an event as a runtime role, and forced row security shows `carvis_owner` none: reading them (B10's
+  alert) needs its own role and policy.
 - The API process calls it ([09](09-deployment-operations.md), "Retention").
 
 ### Policy scope

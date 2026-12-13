@@ -497,6 +497,24 @@ def test_a_statement_that_hangs_ends_at_the_deadline_and_clears_nothing(scratch,
     assert admin(scratch, EVENTS) == [] and due(scratch) == 1
 
 
+def test_postgresql_ends_a_batch_that_waits_for_a_lock(scratch, head, login, call):
+    """The batch's own ``lock_timeout``, long before the process deadline."""
+    turn, = seed(scratch, call, 2200)
+
+    async def batch():
+        resolver = retention.SharedResolver(threads=1)
+        try:
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                await purge_batch(retention.libpq_conninfo(url_of(login)), resolver)
+        finally:
+            resolver.shutdown()
+
+    with psycopg.connect(scratch.db_admin) as holder:
+        holder.execute(f"SELECT 1 FROM carvis.turns WHERE id = '{turn}' FOR UPDATE")
+        asyncio.run(batch())
+    assert due(scratch) == 1
+
+
 def test_a_pass_ends_with_the_first_failure():
     async def batch():
         value = results.pop(0)
