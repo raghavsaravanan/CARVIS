@@ -18,12 +18,21 @@ import pytest
 from conversation_store import store as cs
 from db.context import ProvisionedUser
 from tests.test_b1_migrations import _sql, admin_url, scratch  # noqa: F401
-from tests.test_b2a_migrations import migrator  # noqa: F401
+from tests.test_b2a_migrations import migrator, ok, run_alembic  # noqa: F401
 from tests.test_b4_migration import (add_call, add_snapshot, add_vehicle, call_row, chain, conversation_row,  # noqa: F401
-                                     count, ctx, driver, head, in_thread, joined, login, people, refused,
+                                     count, ctx, driver, in_thread, joined, login, people, refused,
                                      tenant_connection, wait_until_blocked)
 
 RESPONSE = {"status": "answered", "answer": "Torque the caliper bolts to the reviewed value.", "source_grounded": True}
+
+HEADS = ("0007_conversations", "0010_transcript_isolation")
+
+
+@pytest.fixture(params=HEADS)
+def head(request, scratch, migrator):
+    """Every test runs under B4's workspace-wide read policies and under the owner-only ones (M2 B5a, T-N8-8)."""
+    ok(run_alembic(migrator, "upgrade", request.param))
+    return migrator
 
 
 def principal(p, who) -> ProvisionedUser:

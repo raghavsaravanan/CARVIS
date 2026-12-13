@@ -523,8 +523,8 @@ dependencies change. GitHub CI runs these checks without provider credentials or
 - **Jobs:**
   - `Plan` sorts the changed paths into categories (`scripts/ci-plan.py`).
   - `Hygiene` always runs.
-  - The backend tests run as a unit job without PostgreSQL, plus seven database shards, each on its own PostgreSQL
-    service: `Backend tests (unit)` and `Backend tests (db-1)` to `(db-7)`.
+  - The backend tests run as a unit job without PostgreSQL, plus eight database shards, each on its own PostgreSQL
+    service: `Backend tests (unit)` and `Backend tests (db-1)` to `(db-8)`.
   - The rest are `Runtime lockfile`, `Swift tests` and `SpacetimeDB module typecheck`.
 - **Required checks:** `Backend and hygiene`, `Swift pure checks` and `SpacetimeDB typecheck` are gate jobs that
   always run (`scripts/ci-gate.py`). A gate passes only when every job it needs succeeded, or was skipped while the

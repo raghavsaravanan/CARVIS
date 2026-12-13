@@ -7,7 +7,8 @@ later packages extend :data:`IDENTITY_TABLES`, :data:`TENANT_TABLES`, :data:`DEF
 routine signatures (argument types included) from catalog columns rather than ``regprocedure`` or
 ``oidvectortypes`` output, so the caller's ``search_path`` changes nothing.
 
-Rules (both CARVIS schemas, ``carvis`` and ``carvis_migrations``):
+Rules (both CARVIS schemas, ``carvis`` and ``carvis_migrations``), from 0003_runtime_roles on. At the two revisions before
+it the only violation is a role that a later revision creates:
 
 - every table in ``carvis`` with a ``workspace_id`` column, and every identity table, has row-level
   security enabled **and forced**;
@@ -34,7 +35,7 @@ Rules (both CARVIS schemas, ``carvis`` and ``carvis_migrations``):
   trigger (``BEFORE INSERT`` row) and the snapshot immutability triggers (``BEFORE UPDATE`` and ``BEFORE DELETE``
   row, ``BEFORE TRUNCATE`` statement);
 - while ``carvis.conversations`` exists (M2 B4, revision 0007 on), the conversation triggers match
-  :data:`CONVERSATION_TRIGGERS` exactly (function, full ``tgtype``, ``UPDATE OF`` columns, presence of ``WHEN``,
+  :data:`CONVERSATION_TRIGGERS` exactly (function, full ``tgtype``, ``UPDATE OF`` columns, the text of ``WHEN``,
   enabled), and the non-internal triggers on the conversation tables and on ``vehicles`` are exactly those plus
   ``vehicles_guard``. (The guards admit a non-owner end only when the cascade's precondition holds in the database,
   re-derived in the guard; they do not rely on trigger depth, which a caller can raise through a trigger on its own
@@ -43,41 +44,61 @@ Rules (both CARVIS schemas, ``carvis`` and ``carvis_migrations``):
   :data:`GARAGE_ROUTINE_ACLS`;
 - each :data:`HISTORY_TRIGGERS` entry (M2 B6a, revision 0008 on) is checked only while its own table exists, exactly
   as above, and the non-internal triggers on that table are exactly its entries;
-- the policies on ``idempotency_keys`` and ``feedback`` (the tables on which a runtime role may DELETE, M2 B6b) are
-  exactly :data:`EXACT_POLICIES`: name, command, permissiveness, roles and both expressions. Permissive policies are
+- the policies on ``idempotency_keys`` and ``feedback`` (the tables on which a runtime role may DELETE, M2 B6b) and on
+  ``evidence_references`` (readable only with its turn, M2 B6a) are exactly :data:`EXACT_POLICIES`: name, command, permissiveness, roles and both expressions. Permissive policies are
   OR-ed, so one more policy could widen a DELETE without changing any other rule. A package that needs another policy
   adds it to the list in the same change;
+- who may read a transcript (M2 B5a, decision N-8) is decided by the **revision**, read from the version table, never by
+  what is present: at each revision of :data:`BEFORE_N8` the tenant-wide policies, the worker's table grants and the
+  invoker cascade are required and ``carvis_cascade`` must not exist; at every other revision, known or not, the
+  owner-only policies, the worker's column grants and the cascade role with its one definer function, its policies and
+  its grants are required. So a restored old set is a violation, even when it is complete. Both sets are exact, with
+  every policy on the tables concerned, because permissive policies are OR-ed. Without a recorded revision the old set
+  applies only while no conversation table exists;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, so a later migration that rewrites the list fails instead of breaking keyed feedback.
 
-The last two rules compare ``pg_get_expr`` and ``pg_get_constraintdef`` text, whose schema qualification follows
-``search_path``. They are read with only ``pg_catalog`` on the path, so a same-named function or operator in another
-schema can never be rendered like the built-in one; the caller's ``search_path`` is restored afterwards.
+The policy, operation and trigger rules compare ``pg_get_expr``, ``pg_get_constraintdef`` and ``pg_get_triggerdef``
+text, whose schema qualification follows ``search_path``. They are read with only ``pg_catalog`` on the path, so a
+same-named function or operator in another schema can never be rendered like the built-in one; the caller's
+``search_path`` is restored afterwards.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from contextlib import contextmanager
 from typing import Iterator
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, ISSUER_ROLES, METADATA_SCHEMA, OWNER_ROLE, PROVISIONER_ROLE, SCHEMA,
-                      WORKER_ROLE)
+from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, CASCADE_ROLE, ISSUER_ROLES, METADATA_SCHEMA, OWNER_ROLE, PROVISIONER_ROLE, SCHEMA,
+                      VERSION_TABLE, WORKER_ROLE)
+
+# The revisions before 0010_transcript_isolation, exactly (M2 B5a): the only ones at which a workspace's members may
+# read each other's conversations. A revision that is inserted before 0010 joins this list; a later one never does.
+BEFORE_N8 = ("0001_baseline", "0002_roles", "0003_runtime_roles", "0004_identity", "0005_garage", "0006_garage_api",
+             "0007_conversations", "0008_history", "0009_feedback")
 
 IDENTITY_TABLES = ("users", "workspaces", "memberships")
 # Tenant tables with exact privileges (M2 B3a). Every table with workspace_id needs forced RLS regardless.
 TENANT_TABLES = ("vehicles", "vehicle_snapshots", "idempotency_keys", "conversations", "calls", "turns",
                  "webhook_events", "evidence_references", "feedback")
+# These roles are NOLOGIN, unprivileged and own nothing, except that a definer owner owns its routines.
 CHECKED_ROLES = (APP_ROLE, WORKER_ROLE, BOOTSTRAP_ROLE, PROVISIONER_ROLE)
-NON_OWNING_ROLES = (APP_ROLE, WORKER_ROLE, BOOTSTRAP_ROLE, PROVISIONER_ROLE)
-DEFINER_OWNERS = (PROVISIONER_ROLE,)
-# routine signature -> exact ACL entries "grantee=privileges/grantor"
+# 0003_runtime_roles completes the roles and closes the metadata schema: the privilege model starts there.
+BEFORE_MODEL = ("0001_baseline", "0002_roles")
+# definer owner -> routine signature -> exact ACL entries "grantee=privileges/grantor"
 DEFINER_ALLOW_LIST = {
-    f"{SCHEMA}.ensure_principal(pg_catalog.text,pg_catalog.text,pg_catalog.text)": {
-        f"{PROVISIONER_ROLE}=X/{PROVISIONER_ROLE}", f"{BOOTSTRAP_ROLE}=X/{PROVISIONER_ROLE}"},
+    PROVISIONER_ROLE: {
+        f"{SCHEMA}.ensure_principal(pg_catalog.text,pg_catalog.text,pg_catalog.text)": {
+            f"{PROVISIONER_ROLE}=X/{PROVISIONER_ROLE}", f"{BOOTSTRAP_ROLE}=X/{PROVISIONER_ROLE}"}},
+}
+# From 0010 (M2 B5a): the archive cascade. Nobody but its owner may execute it.
+N8_DEFINER_ALLOW_LIST = {
+    CASCADE_ROLE: {f"{SCHEMA}.vehicles_end_conversations()": {f"{CASCADE_ROLE}=X/{CASCADE_ROLE}"}},
 }
 # Invoker routines whose ACL is fixed exactly (other invoker routines only need no PUBLIC/issuer entry).
 EXACT_ROUTINE_ACLS = {
@@ -95,17 +116,19 @@ REQUIRED_TRIGGERS = (
     ("vehicle_snapshots", "vehicle_snapshots_immutable", "delete", 1 | 2 | 8),
     ("vehicle_snapshots", "vehicle_snapshots_immutable", "truncate", 2 | 32),
 )
-# M2 B4: (table, trigger, function, exact tgtype, UPDATE OF columns, has WHEN), required while carvis.conversations
-# exists (revision 0007 on), compared exactly rather than by bits. tgtype: ROW 1, BEFORE 2, INSERT 4, UPDATE 16.
+# M2 B4: (table, trigger, function, exact tgtype, UPDATE OF columns, WHEN as rendered), required while
+# carvis.conversations exists (revision 0007 on), compared exactly rather than by bits. tgtype: ROW 1, BEFORE 2, INSERT 4, UPDATE 16.
 CONVERSATION_TRIGGERS = (
-    ("conversations", "conversations_admit", "conversations_admit", 1 | 2 | 4, (), False),
-    ("conversations", "conversations_guard", "conversations_guard", 1 | 2 | 16, (), False),
-    ("conversations", "conversations_end_calls", "conversations_end_calls", 1 | 16, ("ended_at",), True),
-    ("calls", "calls_admit", "calls_admit", 1 | 2 | 4, (), False),
-    ("calls", "calls_guard", "calls_guard", 1 | 2 | 16, (), False),
-    ("turns", "turns_admit", "turns_admit", 1 | 2 | 4, (), False),
-    ("webhook_events", "webhook_events_admit", "webhook_events_admit", 1 | 2 | 4, (), False),
-    ("vehicles", "vehicles_end_conversations", "vehicles_end_conversations", 1 | 16, ("archived_at",), True),
+    ("conversations", "conversations_admit", "conversations_admit", 1 | 2 | 4, (), None),
+    ("conversations", "conversations_guard", "conversations_guard", 1 | 2 | 16, (), None),
+    ("conversations", "conversations_end_calls", "conversations_end_calls", 1 | 16, ("ended_at",),
+     "((old.ended_at IS NULL) AND (new.ended_at IS NOT NULL))"),
+    ("calls", "calls_admit", "calls_admit", 1 | 2 | 4, (), None),
+    ("calls", "calls_guard", "calls_guard", 1 | 2 | 16, (), None),
+    ("turns", "turns_admit", "turns_admit", 1 | 2 | 4, (), None),
+    ("webhook_events", "webhook_events_admit", "webhook_events_admit", 1 | 2 | 4, (), None),
+    ("vehicles", "vehicles_end_conversations", "vehicles_end_conversations", 1 | 16, ("archived_at",),
+     "((old.archived_at IS NULL) AND (new.archived_at IS NOT NULL))"),
 )
 # While the conversation tables exist, these tables carry exactly the CONVERSATION_TRIGGERS entries plus these.
 CONVERSATION_TRIGGER_TABLES = ("conversations", "calls", "turns", "webhook_events", "vehicles")
@@ -114,8 +137,8 @@ OTHER_ALLOWED_TRIGGERS = {("vehicles", "vehicles_guard")}
 # 0008 on for evidence_references, 0009 on for feedback), and the non-internal triggers on that table are exactly its
 # entries.
 HISTORY_TRIGGERS = (
-    ("evidence_references", "evidence_references_admit", "evidence_references_admit", 1 | 2 | 4, (), False),
-    ("feedback", "feedback_admit", "feedback_admit", 1 | 2 | 4, (), False),
+    ("evidence_references", "evidence_references_admit", "evidence_references_admit", 1 | 2 | 4, (), None),
+    ("feedback", "feedback_admit", "feedback_admit", 1 | 2 | 4, (), None),
 )
 _VEHICLE_ATTRIBUTES = ("trim", "engine", "transmission", "drivetrain", "wheel_size", "market", "production_date",
                        "production_plant")
@@ -151,16 +174,22 @@ EXACT_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     (APP_ROLE, "conversations"): {("SELECT", ""), ("INSERT", "vehicle_snapshot_id")}
     | {("UPDATE", c) for c in ("ended_at", "end_reason", "last_activity_at", "work_component", "work_operation",
                                "work_spec_type", "pending_question", "grounded_turn_id", "visual_hypothesis")},
-    (WORKER_ROLE, "conversations"): {("SELECT", "")},
+    (WORKER_ROLE, "conversations"): {("SELECT", c) for c in (
+        "id", "workspace_id", "user_id", "vehicle_snapshot_id", "created_at", "last_activity_at", "ended_at",
+        "ended_xact", "end_reason", "work_component", "work_operation", "work_spec_type", "grounded_turn_id",
+        "state_version")},  # M2 B5a: no pending_question, no visual_hypothesis
     (APP_ROLE, "calls"): {("SELECT", ""), ("INSERT", "conversation_id")}
     | {("UPDATE", c) for c in ("status", "ended_at", "end_reason")},
     (WORKER_ROLE, "calls"): {("SELECT", "")},
     (APP_ROLE, "turns"): {("SELECT", "")}
     | {("INSERT", c) for c in ("call_id", "tool_call_id", "question_text", "answer_text", "outcome", "refusal_reason",
                                "latency_ms")},
-    (WORKER_ROLE, "turns"): {("SELECT", "")},
+    (WORKER_ROLE, "turns"): {("SELECT", c) for c in (
+        "id", "workspace_id", "conversation_id", "vehicle_snapshot_id", "call_id", "seq", "tool_call_id", "outcome",
+        "refusal_reason", "latency_ms", "created_at", "created_xact")},  # M2 B5a: no question_text, no answer_text
     (APP_ROLE, "webhook_events"): {("SELECT", "")} | {("INSERT", c) for c in ("call_id", "event_key", "response")},
-    (WORKER_ROLE, "webhook_events"): {("SELECT", "")},
+    (WORKER_ROLE, "webhook_events"): {("SELECT", c) for c in (
+        "id", "workspace_id", "call_id", "event_key", "received_at")},  # M2 B5a: no response
     # M2 B6a. carvis_app supplies the turn and the recorded evidence triple; the admit trigger derives the rest.
     (APP_ROLE, "evidence_references"): {("SELECT", "")}
     | {("INSERT", c) for c in ("turn_id", "evidence_id", "state_version", "digest")},
@@ -168,6 +197,19 @@ EXACT_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     # M2 B6b. carvis_app supplies the turn and the category, and may delete (its policy: only the user's own reports).
     (APP_ROLE, "feedback"): {("SELECT", ""), ("DELETE", "")} | {("INSERT", c) for c in ("turn_id", "kind")},
     (WORKER_ROLE, "feedback"): {("SELECT", "")},
+    # M2 B5a. The archive cascade: no text column.
+    (CASCADE_ROLE, "vehicles"): {("SELECT", c) for c in ("id", "workspace_id", "archived_at", "archived_xact")},
+    (CASCADE_ROLE, "vehicle_snapshots"): {("SELECT", c) for c in ("id", "workspace_id", "vehicle_id")},
+    (CASCADE_ROLE, "conversations"): {("SELECT", c) for c in (
+        "id", "workspace_id", "user_id", "vehicle_snapshot_id", "ended_at", "ended_xact")}
+    | {("UPDATE", c) for c in ("ended_at", "end_reason")},
+    (CASCADE_ROLE, "calls"): {("SELECT", c) for c in ("id", "workspace_id", "conversation_id", "status")}
+    | {("UPDATE", c) for c in ("status", "ended_at", "end_reason")},
+}
+# What the entries above were at the revisions of BEFORE_N8.
+BEFORE_N8_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    **{(WORKER_ROLE, table): {("SELECT", "")} for table in ("conversations", "turns", "webhook_events")},
+    **{(CASCADE_ROLE, table): set() for table in ("vehicles", "vehicle_snapshots", "conversations", "calls")},
 }
 # (role, table) -> (other table, privileges): held exactly while the other table exists, on top of the above.
 # M2 B6b: deleting a report also deletes its Idempotency-Key row.
@@ -189,9 +231,67 @@ EXACT_POLICIES = {
     ("feedback", "feedback_own_insert"): ("INSERT", True, (APP_ROLE,), None, _OWN_EXPR),
     ("feedback", "feedback_own_delete"): ("DELETE", True, (APP_ROLE,), _OWN_EXPR, None),
     ("feedback", "feedback_tenant_read"): ("SELECT", True, (WORKER_ROLE,), _TENANT_EXPR, None),
+    # M2 B6a, exact since B5a: a reference is readable only with its turn.
+    ("evidence_references", "evidence_references_tenant_read"):
+        ("SELECT", True, (APP_ROLE, WORKER_ROLE),
+         f"({_TENANT_EXPR} AND (EXISTS ( SELECT 1\n   FROM {SCHEMA}.turns t\n  WHERE ((t.id = "
+         "evidence_references.turn_id) AND (t.workspace_id = evidence_references.workspace_id)))))", None),
+    ("evidence_references", "evidence_references_tenant_insert"): ("INSERT", True, (APP_ROLE,), None, _TENANT_EXPR),
 }
 # Policies of EXACT_POLICIES that also need another table to exist.
 CONDITIONAL_POLICIES = {("idempotency_keys", "idempotency_keys_own_feedback_delete"): "feedback"}
+
+
+def _writes(table: str, update: bool) -> dict:
+    """0005's and 0007's INSERT and UPDATE policies, the same at every revision."""
+    policies = {(table, f"{table}_tenant_insert"): ("INSERT", True, (APP_ROLE,), None, _TENANT_EXPR)}
+    if update:
+        policies[table, f"{table}_tenant_update"] = ("UPDATE", True, (APP_ROLE,), _TENANT_EXPR, _TENANT_EXPR)
+    return policies
+
+
+def _tenant_read(table: str) -> dict:
+    return {(table, f"{table}_tenant_read"): ("SELECT", True, (APP_ROLE, WORKER_ROLE), _TENANT_EXPR, None)}
+
+
+def _under(table: str, parent: str, link: str) -> str:
+    """``table``'s parent row is visible, as PostgreSQL 16 renders it."""
+    return (f"(EXISTS ( SELECT 1\n   FROM {SCHEMA}.{parent} parent\n"
+            f"  WHERE ((parent.id = {table}.{link}) AND (parent.workspace_id = {table}.workspace_id))))")
+
+
+_WRITES = {**_writes("conversations", True), **_writes("calls", True), **_writes("turns", False),
+           **_writes("webhook_events", False)}
+_SNAPSHOT_VISIBLE = _under("conversations", "vehicle_snapshots", "vehicle_snapshot_id")
+_CONVERSATION_VISIBLE = _under("calls", "conversations", "conversation_id")
+# M2 B5a: every policy on the conversation tables at the revisions of BEFORE_N8 ...
+BEFORE_N8_POLICIES = {**_WRITES, **{key: value for table in ("conversations", "calls", "turns", "webhook_events")
+                                    for key, value in _tenant_read(table).items()}}
+# ... and from 0010 on, with the garage tables that the cascade role also reads.
+N8_POLICIES = {
+    **_WRITES,
+    ("conversations", "conversations_owner_read"): ("SELECT", True, (APP_ROLE,), _OWN_EXPR, None),
+    ("calls", "calls_owner_read"):
+        ("SELECT", True, (APP_ROLE,), f"({_TENANT_EXPR} AND {_CONVERSATION_VISIBLE})", None),
+    ("turns", "turns_owner_read"):
+        ("SELECT", True, (APP_ROLE,),
+         f"({_TENANT_EXPR} AND {_under('turns', 'conversations', 'conversation_id')})", None),
+    ("webhook_events", "webhook_events_owner_read"):
+        ("SELECT", True, (APP_ROLE,), f"({_TENANT_EXPR} AND {_under('webhook_events', 'calls', 'call_id')})", None),
+    **{(table, f"{table}_worker_read"): ("SELECT", True, (WORKER_ROLE,), _TENANT_EXPR, None)
+       for table in ("conversations", "calls", "turns", "webhook_events")},
+    **_tenant_read("vehicles"), **_writes("vehicles", True),
+    **_tenant_read("vehicle_snapshots"), **_writes("vehicle_snapshots", False),
+    ("vehicles", "vehicles_cascade_read"):
+        ("SELECT", True, (CASCADE_ROLE,),
+         "((archived_xact = pg_current_xact_id_if_assigned()) AND (archived_at = now()))", None),
+    ("vehicle_snapshots", "vehicle_snapshots_cascade_read"):
+        ("SELECT", True, (CASCADE_ROLE,), _under("vehicle_snapshots", "vehicles", "vehicle_id"), None),
+    ("conversations", "conversations_cascade_read"): ("SELECT", True, (CASCADE_ROLE,), _SNAPSHOT_VISIBLE, None),
+    ("conversations", "conversations_cascade_end"): ("UPDATE", True, (CASCADE_ROLE,), _SNAPSHOT_VISIBLE, None),
+    ("calls", "calls_cascade_read"): ("SELECT", True, (CASCADE_ROLE,), _CONVERSATION_VISIBLE, None),
+    ("calls", "calls_cascade_end"): ("UPDATE", True, (CASCADE_ROLE,), _CONVERSATION_VISIBLE, None),
+}
 _POLICY_COMMANDS = {"*": "ALL", "r": "SELECT", "a": "INSERT", "w": "UPDATE", "d": "DELETE"}
 OPERATION_CHECK = "idempotency_keys_operation"
 _OPERATION_VALUE = re.compile(r"'([a-z0-9_]+)'::text")
@@ -246,10 +346,48 @@ def operation_check_values(definition: str | None) -> list[str] | None:
     return values if values and definition == canonical else None
 
 
-def violations(connection: Connection, migration_login: str | None = None) -> list[str]:
+def _revisions(connection: Connection, revision: str | None) -> set[str]:
+    """The revision a migration passes, or the recorded one; empty when none is recorded."""
+    if revision is not None:
+        return {revision}
+    # Catalog joins, not to_regclass: that needs USAGE on the schema.
+    if not _tables(connection, [VERSION_TABLE], schema=METADATA_SCHEMA):
+        return set()
+    return {row[0] for row in _rows(connection, f"SELECT version_num FROM {METADATA_SCHEMA}.{VERSION_TABLE}")}
+
+
+def _transcripts_are_isolated(connection: Connection, revisions: set[str]) -> bool:
+    """Whether 0010's read model is required: at every revision that is not in :data:`BEFORE_N8` (see the module text)."""
+    if revisions:
+        return not revisions <= set(BEFORE_N8)
+    return bool(_tables(connection, ["conversations", "calls", "turns", "webhook_events"]))
+
+
+def _tables(connection: Connection, names: Iterable[str], schema: str = SCHEMA) -> set[str]:
+    return {row[0] for row in _rows(connection, """
+            SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema AND c.relname = ANY(:tables) AND c.relkind = 'r'""",
+                                    schema=schema, tables=list(names))}
+
+
+def violations(connection: Connection, migration_login: str | None = None, revision: str | None = None) -> list[str]:
     """``migration_login`` is the only role allowed to hold the PostgreSQL 16 automatic ADMIN-only
-    membership in a definer owner (doc 04); ``None`` allows no member at all."""
+    membership in a definer owner (doc 04); ``None`` allows no member at all. ``revision`` is for a migration, which
+    passes the one it is going to; everybody else leaves it out, and the recorded one is read (so the caller needs
+    SELECT on the version table; without it this raises)."""
+    revisions = _revisions(connection, revision)
+    isolated = _transcripts_are_isolated(connection, revisions)
+    if revisions and revisions <= set(BEFORE_MODEL):  # no model to check yet, only that nothing of it is there
+        return [f"unexpected_role:{row[0]}" for row in _rows(
+            connection, "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(:r) ORDER BY 1",
+            r=[BOOTSTRAP_ROLE, PROVISIONER_ROLE, CASCADE_ROLE])]
+    checked_roles = (*CHECKED_ROLES, CASCADE_ROLE) if isolated else CHECKED_ROLES
+    definer_owners = {**DEFINER_ALLOW_LIST, **(N8_DEFINER_ALLOW_LIST if isolated else {})}
+    definers = {signature: (owner, acl) for owner, routines in definer_owners.items()
+                for signature, acl in routines.items()}
     found: list[str] = []
+    if not isolated and _rows(connection, "SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = :r", r=CASCADE_ROLE):
+        found.append(f"unexpected_role:{CASCADE_ROLE}")
     schemas = [SCHEMA, METADATA_SCHEMA]
     issuers = list(ISSUER_ROLES)
 
@@ -266,7 +404,7 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
             found.append(f"rls_not_forced:{name}")
 
     # Role attributes, memberships held and ownership.
-    for role in CHECKED_ROLES:
+    for role in checked_roles:
         rows = _rows(connection, f"SELECT {', '.join(ELEVATED)} FROM pg_catalog.pg_roles WHERE rolname = :r", r=role)
         if not rows:
             found.append(f"role_missing:{role}")
@@ -281,7 +419,7 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
     # which PostgreSQL records for every object owned by a non-pinned role: relations, types,
     # routines, schemas, default ACLs, the database itself (dbid 0) and the rest. A definer owner may
     # own its allow-listed routines and its own default ACLs (0003) in this database; nothing else.
-    for role in NON_OWNING_ROLES:
+    for role in checked_roles:
         for catalog, here, signature in _rows(connection, f"""
                 SELECT (SELECT k.relname FROM pg_catalog.pg_class k WHERE k.oid = d.classid),
                        d.dbid = (SELECT db.oid FROM pg_catalog.pg_database db
@@ -292,13 +430,16 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
                 FROM pg_catalog.pg_shdepend d JOIN pg_catalog.pg_roles r ON r.oid = d.refobjid
                 WHERE d.refclassid = 'pg_catalog.pg_authid'::pg_catalog.regclass AND d.deptype = 'o'
                   AND r.rolname = :r""", r=role):
-            if role in DEFINER_OWNERS and here and (
-                    catalog == "pg_default_acl" or (catalog == "pg_proc" and signature in DEFINER_ALLOW_LIST)):
+            if role in definer_owners and here and (
+                    catalog == "pg_default_acl" or (catalog == "pg_proc" and signature in definer_owners[role])):
                 continue
             found.append(f"role_owns:{role}:{catalog}" + (f":{signature}" if here and signature else ""))
 
-    # Effective CREATE (PUBLIC and inherited grants included) on both CARVIS schemas and the database.
-    for role in CHECKED_ROLES:
+    # Effective CREATE (PUBLIC and inherited grants included) on both CARVIS schemas and the database. A missing role is
+    # already reported, and has_*_privilege raises for one.
+    for role in checked_roles:
+        if f"role_missing:{role}" in found:
+            continue
         for schema in schemas:
             if _rows(connection, "SELECT 1 WHERE pg_catalog.has_schema_privilege(:r, :s, 'CREATE')", r=role, s=schema):
                 found.append(f"role_create:{role}:{schema}")
@@ -326,7 +467,7 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
                 "JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace, pg_catalog.aclexplode(t.typacl) a "
                 "WHERE n.nspname = ANY(:schemas) AND a.grantee = :g AND a.is_grantable",
     }
-    for role in CHECKED_ROLES:
+    for role in checked_roles:
         oid = _rows(connection, "SELECT oid FROM pg_catalog.pg_roles WHERE rolname = :r", r=role)
         if not oid:
             continue
@@ -370,28 +511,27 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
             FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
             JOIN pg_catalog.pg_roles r ON r.oid = p.proowner
             WHERE n.nspname = ANY(:schemas) AND p.prosecdef""", schemas=schemas):
-        expected = DEFINER_ALLOW_LIST.get(signature)
-        if expected is None:
+        if signature not in definers:
             found.append(f"definer_not_allowed:{signature}")
             continue
-        if set(acl or []) != expected:
+        if set(acl or []) != definers[signature][1]:
             found.append(f"definer_acl:{signature}")
         if PINNED_SEARCH_PATH not in (config or []):
             found.append(f"definer_search_path:{signature}")
         if owner_super or _rows(connection, "SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_roles r "
                                             "ON r.oid = c.relowner WHERE r.rolname = :r", r=owner):
             found.append(f"definer_owner:{signature}")
-    # Allow-listed definers must stay SECURITY DEFINER and owned by a definer owner, and must exist
-    # whenever the identity tables do (the provisioning path depends on them).
+    # Allow-listed definers must stay SECURITY DEFINER and owned by their own definer owner, and must exist
+    # whenever the identity tables do (the provisioning path and the archive cascade depend on them).
     allow_listed = {row[0]: row[1:] for row in _rows(connection, f"""
             SELECT {SIGNATURE}, p.prosecdef, r.rolname
             FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
             JOIN pg_catalog.pg_roles r ON r.oid = p.proowner WHERE n.nspname = ANY(:schemas)""", schemas=schemas)
-                    if row[0] in DEFINER_ALLOW_LIST}
+                    if row[0] in definers}
     tables_present = bool(_rows(connection, """
             SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = :schema AND c.relname = ANY(:tables)""", schema=SCHEMA, tables=list(IDENTITY_TABLES)))
-    for signature in DEFINER_ALLOW_LIST:
+    for signature, (definer_owner, _) in definers.items():
         if signature not in allow_listed:
             if tables_present:
                 found.append(f"definer_missing:{signature}")
@@ -399,7 +539,7 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
         secdef, owner = allow_listed[signature]
         if not secdef:
             found.append(f"definer_not_definer:{signature}")
-        if owner not in DEFINER_OWNERS:
+        if owner != definer_owner:
             found.append(f"definer_owner:{signature}")
     garage_present = bool(_rows(connection, """
             SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -415,7 +555,7 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
             found.append(f"routine_acl:{signature}")
 
     # Definer owners: only the migration login's ADMIN-only member.
-    for role in DEFINER_OWNERS:
+    for role in definer_owners:
         members = _rows(connection, """
                 SELECT mr.rolname, m.admin_option, m.inherit_option, m.set_option
                 FROM pg_catalog.pg_auth_members m JOIN pg_catalog.pg_roles r ON r.oid = m.roleid
@@ -453,11 +593,12 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
     found.extend(_history_trigger_violations(connection))
 
     # Exact privileges on the identity and tenant tables.
-    present = {row[0] for row in _rows(connection, """
-            SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = :schema AND c.relname = ANY(:tables) AND c.relkind = 'r'""",
-                                       schema=SCHEMA, tables=[*IDENTITY_TABLES, *TENANT_TABLES])}
-    found.extend(_policy_violations(connection, present))
+    present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES])
+    found.extend(_policy_violations(connection, present, {**EXACT_POLICIES,
+                                                          **(N8_POLICIES if isolated else BEFORE_N8_POLICIES)}))
+    if isolated:
+        found.extend(_cascade_role_violations(connection))
+    privileges = EXACT_TABLE_PRIVILEGES if isolated else {**EXACT_TABLE_PRIVILEGES, **BEFORE_N8_TABLE_PRIVILEGES}
     if "feedback" in present and "create_feedback" not in (
             operation_check_values(operation_check_definition(connection)) or []):
         found.append(f"operation_check:{OPERATION_CHECK}")
@@ -478,8 +619,8 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
                 continue
             # A grant option is extra authority: it never matches the (non-grantable) allow-list.
             held.setdefault(grantee, set()).add((f"{privilege} WITH GRANT OPTION" if grantable else privilege, column))
-        for role in set(held) | {r for r, t in EXACT_TABLE_PRIVILEGES if t == table}:
-            expected = EXACT_TABLE_PRIVILEGES.get((role, table), set())
+        for role in set(held) | {r for r, t in privileges if t == table}:
+            expected = privileges.get((role, table), set())
             other, extra = CONDITIONAL_TABLE_PRIVILEGES.get((role, table), (None, set()))
             if other in present:
                 expected = expected | extra
@@ -488,9 +629,33 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
     return sorted(set(found))
 
 
-def _policy_violations(connection: Connection, present: set[str]) -> list[str]:
-    """Every policy on the :data:`EXACT_POLICIES` tables that exist, compared in full (M2 B6b)."""
-    tables = sorted({table for table, _ in EXACT_POLICIES} & present)
+def _cascade_role_violations(connection: Connection) -> list[str]:
+    """``carvis_cascade`` outside the tables it is for (M2 B5a): USAGE on ``carvis`` and nothing else on either schema,
+    and no privilege on or policy for any relation that :data:`EXACT_TABLE_PRIVILEGES` does not give it."""
+    allowed = {table for role, table in EXACT_TABLE_PRIVILEGES if role == CASCADE_ROLE}
+    where = "WHERE n.nspname = ANY(:schemas) AND r.rolname = :role"
+    parameters = {"schemas": [SCHEMA, METADATA_SCHEMA], "role": CASCADE_ROLE}
+    held = {tuple(row) for row in _rows(connection, "SELECT n.nspname, a.privilege_type FROM pg_catalog.pg_namespace n, "
+                                        "pg_catalog.aclexplode(n.nspacl) a, pg_catalog.pg_roles r "
+                                        f"{where} AND r.oid = a.grantee", **parameters)}
+    found = [] if held == {(SCHEMA, "USAGE")} else [f"schema_privileges:{CASCADE_ROLE}"]
+    for schema, table in _rows(connection, f"""
+            SELECT n.nspname, c.relname FROM pg_catalog.pg_class c
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace, pg_catalog.pg_roles r
+            {where} AND (
+                EXISTS (SELECT 1 FROM pg_catalog.aclexplode(c.relacl) a WHERE a.grantee = r.oid)
+                OR EXISTS (SELECT 1 FROM pg_catalog.pg_attribute t, pg_catalog.aclexplode(t.attacl) a
+                           WHERE t.attrelid = c.oid AND a.grantee = r.oid)
+                OR EXISTS (SELECT 1 FROM pg_catalog.pg_policy p
+                           WHERE p.polrelid = c.oid AND r.oid = ANY(p.polroles)))""", **parameters):
+        if schema != SCHEMA or table not in allowed:
+            found.append(f"unexpected_access:{CASCADE_ROLE}:{schema}.{table}")
+    return found
+
+
+def _policy_violations(connection: Connection, present: set[str], policies: dict) -> list[str]:
+    """Every policy on the tables of ``policies`` that exist, compared in full (M2 B6b, B5a)."""
+    tables = sorted({table for table, _ in policies} & present)
     if not tables:
         return []
     with _catalog_search_path(connection):
@@ -505,7 +670,7 @@ def _policy_violations(connection: Connection, present: set[str]) -> list[str]:
             WHERE n.nspname = :schema AND c.relname = ANY(:tables)""", schema=SCHEMA, tables=tables)
     actual = {(table, name): (_POLICY_COMMANDS.get(command, command), permissive, tuple(roles), using, check)
               for table, name, command, permissive, roles, using, check in rows}
-    expected = {key: value for key, value in EXACT_POLICIES.items()
+    expected = {key: value for key, value in policies.items()
                 if key[0] in present and CONDITIONAL_POLICIES.get(key, key[0]) in present}
     found = [f"policy_missing:{table}:{name}" for table, name in set(expected) - set(actual)]
     found += [f"unexpected_policy:{table}:{name}" for table, name in set(actual) - set(expected)]
@@ -520,29 +685,16 @@ def _conversation_trigger_violations(connection: Connection) -> list[str]:
             WHERE n.nspname = :schema AND c.relname = 'conversations' AND c.relkind = 'r'""", schema=SCHEMA):
         return []
     found: list[str] = []
-    present = {}
-    for table, name, schema, function, tgtype, enabled, has_when, columns in _rows(connection, """
-            SELECT c.relname, g.tgname, pn.nspname, p.proname, g.tgtype::pg_catalog.int4, g.tgenabled,
-                   g.tgqual IS NOT NULL,
-                   ARRAY(SELECT a.attname::pg_catalog.text
-                         FROM pg_catalog.unnest(g.tgattr::pg_catalog.int2[]) WITH ORDINALITY AS k(num, ord)
-                         JOIN pg_catalog.pg_attribute a ON a.attrelid = g.tgrelid AND a.attnum = k.num
-                         ORDER BY k.ord)
-            FROM pg_catalog.pg_trigger g JOIN pg_catalog.pg_class c ON c.oid = g.tgrelid
-            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace JOIN pg_catalog.pg_proc p ON p.oid = g.tgfoid
-            JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace
-            WHERE n.nspname = :schema AND c.relname = ANY(:tables) AND NOT g.tgisinternal""",
-            schema=SCHEMA, tables=list(CONVERSATION_TRIGGER_TABLES)):
-        present[(table, name)] = (schema, function, tgtype, enabled, has_when, tuple(columns or ()))
-    expected = {(table, name): (SCHEMA, function, tgtype, has_when, columns)
-                for table, name, function, tgtype, columns, has_when in CONVERSATION_TRIGGERS}
-    for key, (schema, function, tgtype, has_when, columns) in expected.items():
+    present = _trigger_rows(connection, list(CONVERSATION_TRIGGER_TABLES))
+    expected = {(table, name): (SCHEMA, function, tgtype, when, columns)
+                for table, name, function, tgtype, columns, when in CONVERSATION_TRIGGERS}
+    for key, (schema, function, tgtype, when, columns) in expected.items():
         actual = present.get(key)
         if actual is None:
             found.append(f"conversation_trigger_missing:{key[0]}:{key[1]}")
             continue
         a_schema, a_function, a_tgtype, a_enabled, a_when, a_columns = actual
-        if (a_schema, a_function, a_tgtype, a_when, a_columns) != (schema, function, tgtype, has_when, columns) \
+        if (a_schema, a_function, a_tgtype, a_when, a_columns) != (schema, function, tgtype, when, columns) \
                 or a_enabled not in ("O", "A"):
             found.append(f"conversation_trigger:{key[0]}:{key[1]}")
     for key in sorted(set(present) - set(expected) - OTHER_ALLOWED_TRIGGERS):
@@ -551,10 +703,12 @@ def _conversation_trigger_violations(connection: Connection) -> list[str]:
 
 
 def _trigger_rows(connection: Connection, tables: list[str]) -> dict:
-    present = {}
-    for table, name, schema, function, tgtype, enabled, has_when, columns in _rows(connection, """
+    """Every non-internal trigger on ``tables``: (table, name) -> function, tgtype, enabled, WHEN text and columns."""
+    with _catalog_search_path(connection):
+        rows = _rows(connection, r"""
             SELECT c.relname, g.tgname, pn.nspname, p.proname, g.tgtype::pg_catalog.int4, g.tgenabled,
-                   g.tgqual IS NOT NULL,
+                   CASE WHEN g.tgqual IS NOT NULL THEN pg_catalog.substring(
+                       pg_catalog.pg_get_triggerdef(g.oid), ' WHEN \((.*)\) EXECUTE FUNCTION ') END,
                    ARRAY(SELECT a.attname::pg_catalog.text
                          FROM pg_catalog.unnest(g.tgattr::pg_catalog.int2[]) WITH ORDINALITY AS k(num, ord)
                          JOIN pg_catalog.pg_attribute a ON a.attrelid = g.tgrelid AND a.attnum = k.num
@@ -563,9 +717,9 @@ def _trigger_rows(connection: Connection, tables: list[str]) -> dict:
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace JOIN pg_catalog.pg_proc p ON p.oid = g.tgfoid
             JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace
             WHERE n.nspname = :schema AND c.relname = ANY(:tables) AND NOT g.tgisinternal""",
-            schema=SCHEMA, tables=tables):
-        present[(table, name)] = (schema, function, tgtype, enabled, has_when, tuple(columns or ()))
-    return present
+                     schema=SCHEMA, tables=tables)
+    return {(table, name): (schema, function, tgtype, enabled, when, tuple(columns or ()))
+            for table, name, schema, function, tgtype, enabled, when, columns in rows}
 
 
 def _history_trigger_violations(connection: Connection) -> list[str]:
@@ -578,15 +732,15 @@ def _history_trigger_violations(connection: Connection) -> list[str]:
         return []
     found: list[str] = []
     present = _trigger_rows(connection, sorted(existing))
-    expected = {(table, name): (SCHEMA, function, tgtype, has_when, columns)
-                for table, name, function, tgtype, columns, has_when in HISTORY_TRIGGERS if table in existing}
-    for key, (schema, function, tgtype, has_when, columns) in sorted(expected.items()):
+    expected = {(table, name): (SCHEMA, function, tgtype, when, columns)
+                for table, name, function, tgtype, columns, when in HISTORY_TRIGGERS if table in existing}
+    for key, (schema, function, tgtype, when, columns) in sorted(expected.items()):
         actual = present.get(key)
         if actual is None:
             found.append(f"history_trigger_missing:{key[0]}:{key[1]}")
             continue
         a_schema, a_function, a_tgtype, a_enabled, a_when, a_columns = actual
-        if (a_schema, a_function, a_tgtype, a_when, a_columns) != (schema, function, tgtype, has_when, columns) \
+        if (a_schema, a_function, a_tgtype, a_when, a_columns) != (schema, function, tgtype, when, columns) \
                 or a_enabled not in ("O", "A"):
             found.append(f"history_trigger:{key[0]}:{key[1]}")
     for key in sorted(set(present) - set(expected)):

@@ -3,7 +3,7 @@
 Each test names the B6 design's test ID and invariant rows (design sections 1, 10 and 11). Statements run as
 ``carvis_app`` with a tenant context, as ``carvis_worker``, or as the superuser only where a row says so (the owner
 channel: staging a restore collision, disabling a trigger in a rolled-back transaction, seeding a lone row). The
-helpers here (``head``, ``turn_in``, ``ref_in``, ``tenant_only_policies``, ``install_n8_stand_in``) are shared with
+helpers here (``head``, ``turn_in``, ``ref_in``, ``tenant_only_policies``) are shared with
 ``test_b6_evidence.py`` and ``test_b6_history.py``. Same server requirements as ``test_b1_migrations.py``.
 """
 from __future__ import annotations
@@ -87,8 +87,8 @@ B4_READ_POLICIES = [(t, f"{t}_tenant_read", "PERMISSIVE", "{carvis_app,carvis_wo
 
 def tenant_only_policies(scratch) -> None:
     """Design section 2.4: as the owner, replace every ``carvis_app`` SELECT policy on ``turns``, ``conversations`` and
-    ``calls`` with the B4 tenant shape, so the application's owner filter is tested alone. A no-op on B4's head; under
-    N-8 (or its stand-in) it removes the user scoping for this scratch database only."""
+    ``calls`` with the B4 tenant shape, so the application's owner filter is tested alone. A no-op before 0010;
+    under N-8 (M2 B5a) it removes the user scoping for this scratch database only."""
     for table, name, *_ in app_select_policies(scratch):
         _sql(scratch.db_admin, f"DROP POLICY {name} ON carvis.{table}")
     for table in ("turns", "conversations", "calls"):
@@ -96,19 +96,6 @@ def tenant_only_policies(scratch) -> None:
              f"CREATE POLICY {table}_tenant_read ON carvis.{table} FOR SELECT TO carvis_app, carvis_worker "
              "USING (workspace_id = ANY (nullif(current_setting('app.workspace_ids', true), '')::uuid[]))")
     assert app_select_policies(scratch) == B4_READ_POLICIES
-
-
-def install_n8_stand_in(scratch) -> None:
-    """T-N8-1 scaffolding, never shipped: a user-scoped SELECT policy on ``turns`` for ``carvis_app`` (the turn's
-    conversation must be the principal's), standing in for B5's undesigned N-8."""
-    _sql(scratch.db_admin, "DROP POLICY turns_tenant_read ON carvis.turns",
-         "CREATE POLICY turns_worker_read ON carvis.turns FOR SELECT TO carvis_worker USING "
-         "(workspace_id = ANY (nullif(current_setting('app.workspace_ids', true), '')::uuid[]))",
-         "CREATE POLICY turns_owner_read ON carvis.turns FOR SELECT TO carvis_app USING "
-         "(workspace_id = ANY (nullif(current_setting('app.workspace_ids', true), '')::uuid[]) AND EXISTS "
-         "(SELECT 1 FROM carvis.conversations AS c WHERE c.id = turns.conversation_id "
-         "AND c.workspace_id = turns.workspace_id "
-         "AND c.user_id = nullif(current_setting('app.user_id', true), '')::uuid))")
 
 
 def schema(url: str) -> dict:

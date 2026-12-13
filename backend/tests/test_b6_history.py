@@ -25,10 +25,9 @@ from tests.test_b4_concurrency import RESPONSE, principal, run_store
 from tests.test_b4_migration import (add_snapshot, add_vehicle, admin, app, chain, ctx, driver,  # noqa: F401
                                      login, people, tenant_connection)
 from tests.test_b4_store import NoSql, U, fake_capture
-from tests.test_b6_migration import (DIGEST, install_n8_stand_in, ref_in, tenant_only_policies,  # noqa: F401
-                                     turn_in)
+from tests.test_b6_migration import DIGEST, ref_in, tenant_only_policies, turn_in  # noqa: F401
 
-HEAD = "0009_feedback"  # the turn reads query carvis.feedback (M2 B6b)
+HEAD = "0010_transcript_isolation"
 ZERO = "00000000-0000-7000-8000-000000000000"
 
 
@@ -627,14 +626,11 @@ def test_another_users_ids_are_404_like_unknown_and_malformed_ids(scratch, login
     assert theirs["conversation"] not in json.dumps(ok_json(responses[6]))
 
 
-@pytest.mark.parametrize("n8", [False, True])
-def test_a_co_member_is_kept_out_by_the_application_filter_alone(scratch, login, people, n8):
-    """T-ISO-2 (I-02, I-03; section 2.4): in the shared workspace, after ``tenant_only_policies`` (which also removes
-    an N-8 stand-in), RLS lets co-member a read c's rows directly, yet a's history routes answer 404 for c's
+def test_a_co_member_is_kept_out_by_the_application_filter_alone(scratch, login, people):
+    """T-ISO-2 (I-02, I-03; section 2.4): in the shared workspace, after ``tenant_only_policies`` (which removes
+    N-8's owner-only reads, M2 B5a), RLS lets co-member a read c's rows directly, yet a's history routes answer 404 for c's
     conversation and turn and a's list omits it."""
     c, turns = conversation_with_turns(scratch, login, people, who="c", workspace=people["ws"])
-    if n8:
-        install_n8_stand_in(scratch)
     tenant_only_policies(scratch)
     assert app(scratch, people, "a", f"SELECT count(*) FROM carvis.turns WHERE conversation_id = "
                                      f"'{c['conversation']}'") == [(2,)]
@@ -702,9 +698,9 @@ def test_a_forged_cursor_only_bounds_the_callers_own_rows(scratch, login, people
     assert [t["id"] for t in page["turns"]["items"]] == my_turns[1:]
 
 
-def test_routes_are_unchanged_under_an_n8_stand_in(scratch, login, people):
-    """T-N8-1 (section 2.4), route part: with a user-scoped stand-in policy on turns, each B6 route returns exactly
-    what it returns without it, for the owner and for a co-member."""
+def test_routes_answer_the_same_under_either_read_policy(scratch, login, people):
+    """T-N8-1 and T-N8-4 (section 2.4), route part: each B6 route returns under the owner-only policies (M2 B5a) exactly
+    what it returns under the workspace-wide ones before 0010, for the owner and for a co-member."""
     c, turns = conversation_with_turns(scratch, login, people, who="c", workspace=people["ws"])
     requests = [(p, headers(who, people["ws"])) for who in "ca"
                 for p in ("/v1/conversations", f"/v1/conversations/{c['conversation']}", f"/v1/turns/{turns[0]}")]
@@ -713,10 +709,10 @@ def test_routes_are_unchanged_under_an_n8_stand_in(scratch, login, people):
         return [(r.status_code, r.json() if r.status_code == 200 else without_request_id(r)) for r in
                 get(login, *requests)]
 
-    before = shapes()
-    install_n8_stand_in(scratch)
-    assert shapes() == before
-    assert [s for s, _ in before] == [200, 200, 200, 200, 404, 404]
+    isolated = shapes()
+    tenant_only_policies(scratch)
+    assert shapes() == isolated
+    assert [s for s, _ in isolated] == [200, 200, 200, 200, 404, 404]
 
 
 # --- logs (T-LOG-1; I-35) -----------------------------------------------------------------------------------------

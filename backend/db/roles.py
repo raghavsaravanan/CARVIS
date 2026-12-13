@@ -31,6 +31,9 @@ BOOTSTRAP_ROLE = "carvis_bootstrap"
 PROVISIONER_ROLE = "carvis_provisioner"
 B2A_ROLES = (BOOTSTRAP_ROLE, PROVISIONER_ROLE)
 MARKER_0003 = "carvis:managed-by-migration:0003"
+# M2 B5a (revision 0010_transcript_isolation): owns only vehicles_end_conversations(), the archive cascade.
+CASCADE_ROLE = "carvis_cascade"
+MARKER_0010 = "carvis:managed-by-migration:0010"
 # Issuer and host roles that may exist on a hosted PostgreSQL (Supabase); they must hold nothing on
 # CARVIS objects (ADR-0002). Revoked only where they exist.
 ISSUER_ROLES = ("anon", "authenticated", "service_role")
