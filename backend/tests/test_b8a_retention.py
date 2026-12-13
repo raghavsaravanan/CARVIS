@@ -19,6 +19,7 @@ import psycopg
 import pytest
 
 import db.retention as retention
+from db.catalog import BEFORE_MODEL
 from db.retention import NotShipped, Retention, purge_batch, run_pass
 from db.roles import MAINTENANCE_ROLE
 from tests.test_b1_migrations import _sql, admin_url, scratch  # noqa: F401
@@ -152,6 +153,13 @@ def test_the_downgrade_refuses_while_anything_must_be_kept(scratch, head, call):
 
 
 # --- catalog (T-CAT-3) ------------------------------------------------------------------------------------------------
+
+def test_the_maintenance_role_before_the_privilege_model_is_reported(scratch, migrator):
+    """T-CAT-1: 0001 and 0002 know no such role, so a later database does not pass as one of them."""
+    for revision in BEFORE_MODEL:
+        ok(run_alembic(migrator, "upgrade", revision))
+        drifts(scratch, [([], []), ([f"CREATE ROLE {MAINTENANCE_ROLE} NOLOGIN"], [f"unexpected_role:{MAINTENANCE_ROLE}"])])
+
 
 def test_every_drift_of_the_purge_and_the_audit_table_is_reported(scratch, head):
     routine = "carvis.purge_expired()"
