@@ -42,10 +42,24 @@ Rules (both CARVIS schemas, ``carvis`` and ``carvis_migrations``):
   revisions (0005, 0006) have ``vehicles`` without these triggers, so the rule is conditional, like
   :data:`GARAGE_ROUTINE_ACLS`;
 - each :data:`HISTORY_TRIGGERS` entry (M2 B6a, revision 0008 on) is checked only while its own table exists, exactly
-  as above, and the non-internal triggers on that table are exactly its entries.
+  as above, and the non-internal triggers on that table are exactly its entries;
+- the policies on ``idempotency_keys`` and ``feedback`` (the tables on which a runtime role may DELETE, M2 B6b) are
+  exactly :data:`EXACT_POLICIES`: name, command, permissiveness, roles and both expressions. Permissive policies are
+  OR-ed, so one more policy could widen a DELETE without changing any other rule. A package that needs another policy
+  adds it to the list in the same change;
+- while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
+  allows ``create_feedback``, so a later migration that rewrites the list fails instead of breaking keyed feedback.
+
+The last two rules compare ``pg_get_expr`` and ``pg_get_constraintdef`` text, whose schema qualification follows
+``search_path``. They are read with only ``pg_catalog`` on the path, so a same-named function or operator in another
+schema can never be rendered like the built-in one; the caller's ``search_path`` is restored afterwards.
 """
 
 from __future__ import annotations
+
+import re
+from contextlib import contextmanager
+from typing import Iterator
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
@@ -56,7 +70,7 @@ from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, ISSUER_ROLES, METADATA_SCHEMA, O
 IDENTITY_TABLES = ("users", "workspaces", "memberships")
 # Tenant tables with exact privileges (M2 B3a). Every table with workspace_id needs forced RLS regardless.
 TENANT_TABLES = ("vehicles", "vehicle_snapshots", "idempotency_keys", "conversations", "calls", "turns",
-                 "webhook_events", "evidence_references")
+                 "webhook_events", "evidence_references", "feedback")
 CHECKED_ROLES = (APP_ROLE, WORKER_ROLE, BOOTSTRAP_ROLE, PROVISIONER_ROLE)
 NON_OWNING_ROLES = (APP_ROLE, WORKER_ROLE, BOOTSTRAP_ROLE, PROVISIONER_ROLE)
 DEFINER_OWNERS = (PROVISIONER_ROLE,)
@@ -97,9 +111,11 @@ CONVERSATION_TRIGGERS = (
 CONVERSATION_TRIGGER_TABLES = ("conversations", "calls", "turns", "webhook_events", "vehicles")
 OTHER_ALLOWED_TRIGGERS = {("vehicles", "vehicles_guard")}
 # M2 B6a: the same row shape as CONVERSATION_TRIGGERS. Each entry is required while its own table exists (revision
-# 0008 on for evidence_references), and the non-internal triggers on that table are exactly its entries.
+# 0008 on for evidence_references, 0009 on for feedback), and the non-internal triggers on that table are exactly its
+# entries.
 HISTORY_TRIGGERS = (
     ("evidence_references", "evidence_references_admit", "evidence_references_admit", 1 | 2 | 4, (), False),
+    ("feedback", "feedback_admit", "feedback_admit", 1 | 2 | 4, (), False),
 )
 _VEHICLE_ATTRIBUTES = ("trim", "engine", "transmission", "drivetrain", "wheel_size", "market", "production_date",
                        "production_plant")
@@ -149,7 +165,36 @@ EXACT_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     (APP_ROLE, "evidence_references"): {("SELECT", "")}
     | {("INSERT", c) for c in ("turn_id", "evidence_id", "state_version", "digest")},
     (WORKER_ROLE, "evidence_references"): {("SELECT", "")},
+    # M2 B6b. carvis_app supplies the turn and the category, and may delete (its policy: only the user's own reports).
+    (APP_ROLE, "feedback"): {("SELECT", ""), ("DELETE", "")} | {("INSERT", c) for c in ("turn_id", "kind")},
+    (WORKER_ROLE, "feedback"): {("SELECT", "")},
 }
+# (role, table) -> (other table, privileges): held exactly while the other table exists, on top of the above.
+# M2 B6b: deleting a report also deletes its Idempotency-Key row.
+CONDITIONAL_TABLE_PRIVILEGES = {(APP_ROLE, "idempotency_keys"): ("feedback", {("DELETE", "")})}
+# M2 B6b: the exact policies of the tables on which a runtime role may DELETE, as PostgreSQL 16 renders them.
+_TENANT_EXPR = "(workspace_id = ANY ((NULLIF(current_setting('app.workspace_ids'::text, true), ''::text))::uuid[]))"
+_USER_EXPR = "(user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)"
+_OWN_EXPR = f"({_TENANT_EXPR} AND {_USER_EXPR})"
+# (table, policy) -> (command, permissive, roles, USING, WITH CHECK); checked while the table exists.
+EXACT_POLICIES = {
+    ("idempotency_keys", "idempotency_keys_own_read"): ("SELECT", True, (APP_ROLE,), _OWN_EXPR, None),
+    ("idempotency_keys", "idempotency_keys_own_insert"): ("INSERT", True, (APP_ROLE,), None, _OWN_EXPR),
+    ("idempotency_keys", "idempotency_keys_own_complete"):
+        ("UPDATE", True, (APP_ROLE,), f"({_TENANT_EXPR} AND {_USER_EXPR} AND (status_code IS NULL))", _OWN_EXPR),
+    ("idempotency_keys", "idempotency_keys_own_feedback_delete"):
+        ("DELETE", True, (APP_ROLE,),
+         f"({_TENANT_EXPR} AND {_USER_EXPR} AND (operation = 'create_feedback'::text))", None),
+    ("feedback", "feedback_own_read"): ("SELECT", True, (APP_ROLE,), _OWN_EXPR, None),
+    ("feedback", "feedback_own_insert"): ("INSERT", True, (APP_ROLE,), None, _OWN_EXPR),
+    ("feedback", "feedback_own_delete"): ("DELETE", True, (APP_ROLE,), _OWN_EXPR, None),
+    ("feedback", "feedback_tenant_read"): ("SELECT", True, (WORKER_ROLE,), _TENANT_EXPR, None),
+}
+# Policies of EXACT_POLICIES that also need another table to exist.
+CONDITIONAL_POLICIES = {("idempotency_keys", "idempotency_keys_own_feedback_delete"): "feedback"}
+_POLICY_COMMANDS = {"*": "ALL", "r": "SELECT", "a": "INSERT", "w": "UPDATE", "d": "DELETE"}
+OPERATION_CHECK = "idempotency_keys_operation"
+_OPERATION_VALUE = re.compile(r"'([a-z0-9_]+)'::text")
 ELEVATED = ("rolsuper", "rolcreatedb", "rolcreaterole", "rolreplication", "rolbypassrls", "rolcanlogin")
 NOT_ARRAY = ("NOT (t.typelem <> 0 AND t.typsubscript = "
              "'pg_catalog.array_subscript_handler'::pg_catalog.regproc)")
@@ -168,6 +213,37 @@ PRIVILEGE_NAMES = {"SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENC
 
 def _rows(connection: Connection, sql: str, **params) -> list:
     return list(connection.execute(text(sql), params).all())
+
+
+@contextmanager
+def _catalog_search_path(connection: Connection) -> Iterator[None]:
+    """Only ``pg_catalog`` on the path while expressions are rendered (transaction-local), then the caller's path. On
+    an error the transaction is aborted, which restores the path by itself."""
+    previous = _rows(connection, "SELECT pg_catalog.current_setting('search_path')")[0][0]
+    _rows(connection, "SELECT pg_catalog.set_config('search_path', 'pg_catalog, pg_temp', true)")
+    yield
+    _rows(connection, "SELECT pg_catalog.set_config('search_path', :p, true)", p=previous)
+
+
+def operation_check_definition(connection: Connection) -> str | None:
+    """``pg_get_constraintdef`` of ``idempotency_keys_operation``, or None if it does not exist."""
+    with _catalog_search_path(connection):
+        rows = _rows(connection, """
+            SELECT pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k
+            JOIN pg_catalog.pg_class c ON c.oid = k.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema AND c.relname = 'idempotency_keys' AND k.conname = :name AND k.contype = 'c'""",
+                     schema=SCHEMA, name=OPERATION_CHECK)
+    return rows[0][0] if rows else None
+
+
+def operation_check_values(definition: str | None) -> list[str] | None:
+    """The operations the CHECK allows, in order; None unless the definition is exactly the canonical rendering of
+    ``CHECK (operation IN (...))`` (so a ``NOT VALID`` or any other condition is refused, never half-read)."""
+    if definition is None:
+        return None
+    values = _OPERATION_VALUE.findall(definition)
+    canonical = "CHECK ((operation = ANY (ARRAY[" + ", ".join(f"'{v}'::text" for v in values) + "])))"
+    return values if values and definition == canonical else None
 
 
 def violations(connection: Connection, migration_login: str | None = None) -> list[str]:
@@ -381,6 +457,10 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
             SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = :schema AND c.relname = ANY(:tables) AND c.relkind = 'r'""",
                                        schema=SCHEMA, tables=[*IDENTITY_TABLES, *TENANT_TABLES])}
+    found.extend(_policy_violations(connection, present))
+    if "feedback" in present and "create_feedback" not in (
+            operation_check_values(operation_check_definition(connection)) or []):
+        found.append(f"operation_check:{OPERATION_CHECK}")
     for table in sorted(present):
         held: dict[str, set[tuple[str, str]]] = {}
         for grantee, privilege, column, grantable in _rows(connection, """
@@ -399,9 +479,39 @@ def violations(connection: Connection, migration_login: str | None = None) -> li
             # A grant option is extra authority: it never matches the (non-grantable) allow-list.
             held.setdefault(grantee, set()).add((f"{privilege} WITH GRANT OPTION" if grantable else privilege, column))
         for role in set(held) | {r for r, t in EXACT_TABLE_PRIVILEGES if t == table}:
-            if held.get(role, set()) != EXACT_TABLE_PRIVILEGES.get((role, table), set()):
+            expected = EXACT_TABLE_PRIVILEGES.get((role, table), set())
+            other, extra = CONDITIONAL_TABLE_PRIVILEGES.get((role, table), (None, set()))
+            if other in present:
+                expected = expected | extra
+            if held.get(role, set()) != expected:
                 found.append(f"table_privileges:{role}:{table}")
     return sorted(set(found))
+
+
+def _policy_violations(connection: Connection, present: set[str]) -> list[str]:
+    """Every policy on the :data:`EXACT_POLICIES` tables that exist, compared in full (M2 B6b)."""
+    tables = sorted({table for table, _ in EXACT_POLICIES} & present)
+    if not tables:
+        return []
+    with _catalog_search_path(connection):
+        rows = _rows(connection, """
+            SELECT c.relname, p.polname, p.polcmd::pg_catalog.text, p.polpermissive,
+                   ARRAY(SELECT CASE WHEN o.oid = 0 THEN 'PUBLIC' ELSE r.rolname::pg_catalog.text END
+                         FROM pg_catalog.unnest(p.polroles) AS o(oid)
+                         LEFT JOIN pg_catalog.pg_roles r ON r.oid = o.oid ORDER BY 1),
+                   pg_catalog.pg_get_expr(p.polqual, p.polrelid), pg_catalog.pg_get_expr(p.polwithcheck, p.polrelid)
+            FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c ON c.oid = p.polrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema AND c.relname = ANY(:tables)""", schema=SCHEMA, tables=tables)
+    actual = {(table, name): (_POLICY_COMMANDS.get(command, command), permissive, tuple(roles), using, check)
+              for table, name, command, permissive, roles, using, check in rows}
+    expected = {key: value for key, value in EXACT_POLICIES.items()
+                if key[0] in present and CONDITIONAL_POLICIES.get(key, key[0]) in present}
+    found = [f"policy_missing:{table}:{name}" for table, name in set(expected) - set(actual)]
+    found += [f"unexpected_policy:{table}:{name}" for table, name in set(actual) - set(expected)]
+    found += [f"policy:{table}:{name}" for table, name in set(actual) & set(expected)
+              if actual[table, name] != expected[table, name]]
+    return found
 
 
 def _conversation_trigger_violations(connection: Connection) -> list[str]:

@@ -21,6 +21,8 @@ opaque 11-character position cursor.
 (the version is never resolved to a later one). Its ``status`` is always ``unresolved`` in this server version: it
 does not resolve the source record, revision or review state, and nothing is ever presented as verified (D-13, D-20).
 
+**Feedback** (M2 B6b). Each turn shows the caller's own report on it, or null.
+
 **Text.** ``question_text`` and ``answer_text`` are returned while they exist; ``text_available: false`` means no text
 is held (never recorded, or removed under the 90-day rule; this version cannot say which). The list ``preview`` is the
 first 120 characters of the first question still held, computed per request and never stored.
@@ -103,6 +105,9 @@ REFERENCES = ("SELECT e.turn_id, e.ordinal, e.evidence_id, e.state_version FROM 
               "WHERE e.turn_id = ANY(:ids) AND c.user_id = :u AND c.workspace_id = :ws "
               "ORDER BY e.turn_id, e.ordinal")
 
+FEEDBACK = ("SELECT f.turn_id, f.id, f.kind, f.created_at FROM carvis.feedback AS f "
+            "WHERE f.turn_id = ANY(:ids) AND f.workspace_id = :ws AND f.user_id = :u")
+
 # The turn's own snapshot, through turns.vehicle_snapshot_id (equal to its conversation's by constraint).
 GET_TURN = (f"SELECT {_TURN_COLUMNS}, {_SNAPSHOT_COLUMNS} FROM carvis.turns AS t "
             "JOIN carvis.conversations AS c ON c.id = t.conversation_id AND c.workspace_id = t.workspace_id "
@@ -129,6 +134,12 @@ class EvidenceItem(BaseModel):
     status: Literal["unresolved"] = Field(json_schema_extra={"enum": ["unresolved"]})
 
 
+class FeedbackView(BaseModel):
+    id: uuid.UUID
+    kind: Literal["incorrect", "unhelpful", "missing"]
+    created_at: str
+
+
 class Turn(BaseModel):
     id: uuid.UUID
     conversation_id: uuid.UUID
@@ -139,6 +150,7 @@ class Turn(BaseModel):
     answer_text: str | None
     text_available: bool
     evidence: list[EvidenceItem]
+    feedback: FeedbackView | None  # the caller's own report on this turn (B6b)
 
 
 class TurnPage(BaseModel):
@@ -226,12 +238,13 @@ def _snapshot(row) -> Snapshot:
                     source=row.source, confirmed_at=utc_timestamp(row.confirmed_at))
 
 
-def _turn_fields(row, references: dict[uuid.UUID, list[EvidenceItem]]) -> dict:
+def _turn_fields(row, references: dict[uuid.UUID, list[EvidenceItem]],
+                 feedback: dict[uuid.UUID, FeedbackView]) -> dict:
     return {"id": row.id, "conversation_id": row.conversation_id, "created_at": utc_timestamp(row.created_at),
             "outcome": row.outcome, "refusal_reason": row.refusal_reason, "question_text": row.question_text,
             "answer_text": row.answer_text,
             "text_available": row.question_text is not None or row.answer_text is not None,
-            "evidence": references.get(row.id, [])}
+            "evidence": references.get(row.id, []), "feedback": feedback.get(row.id)}
 
 
 async def _references(session, turn_ids: list[uuid.UUID], workspace: uuid.UUID,
@@ -243,6 +256,15 @@ async def _references(session, turn_ids: list[uuid.UUID], workspace: uuid.UUID,
         found.setdefault(row.turn_id, []).append(EvidenceItem(ordinal=row.ordinal, evidence_id=row.evidence_id,
                                                               version=row.state_version, status="unresolved"))
     return found
+
+
+async def _feedback(session, turn_ids: list[uuid.UUID], workspace: uuid.UUID,
+                    user: uuid.UUID) -> dict[uuid.UUID, FeedbackView]:
+    if not turn_ids:
+        return {}
+    rows = (await session.execute(text(FEEDBACK), {"ids": turn_ids, "u": user, "ws": workspace})).all()
+    return {row.turn_id: FeedbackView(id=row.id, kind=row.kind, created_at=utc_timestamp(row.created_at))
+            for row in rows}
 
 
 def _logged(outcome: str, started: float) -> None:
@@ -310,7 +332,8 @@ async def get_conversation(conversation_id: str, request: Request, caller: Calle
                 **params, "generation": position[0], "seq": position[1]})).all()
         page = rows[:limit]
         references = await _references(session, [row.id for row in page], workspace, user)
-    turns = TurnPage(items=[Turn(**_turn_fields(row, references)) for row in page],
+        feedback = await _feedback(session, [row.id for row in page], workspace, user)
+    turns = TurnPage(items=[Turn(**_turn_fields(row, references, feedback)) for row in page],
                      next_cursor=encode_position(page[-1].generation, page[-1].seq) if len(rows) > limit else None)
     _logged("detail", started)
     return ConversationDetail(
@@ -335,5 +358,6 @@ async def get_turn(turn_id: str, request: Request, caller: Caller = Depends(curr
             _logged("not_found", started)
             raise ApiError(NOT_FOUND, "turn_not_found")
         references = await _references(session, [row.id], workspace, user)
+        feedback = await _feedback(session, [row.id], workspace, user)
     _logged("turn", started)
-    return TurnDetail(**_turn_fields(row, references), vehicle=_snapshot(row))
+    return TurnDetail(**_turn_fields(row, references, feedback), vehicle=_snapshot(row))
