@@ -385,7 +385,8 @@ Autonomous iteration is bounded; the budget never waives a mandatory review or a
   carry a class analysis: the rule, the paths examined, the paths changed and the regression
   evidence. A path in the class that lies outside the task's scope is reported as an out-of-scope
   finding; if fixing the defect requires it, that is a scope expansion and a stop.
-- **Stopping conditions.** Stop autonomous iteration when:
+- **Stopping conditions.** Stop autonomous iteration when (for M2 and M3, as modified only by "Standing
+  continuation for M2 and M3" below):
   - all mandatory gates pass and no blocking finding remains: the task completes;
   - the review budget is exhausted, including when the last permitted round leaves a blocker;
   - the same defect category (the same requirement violated by the same mechanism) recurs in a
@@ -401,25 +402,37 @@ Autonomous iteration is bounded; the budget never waives a mandatory review or a
 
 ### Standing continuation for M2 and M3
 
-On 2026-12-12 the owner authorized M2 and M3 packages to continue without a separate approval for each
-further round. This changes who must be asked, never what must be proven.
+On 2026-12-12 the owner authorized M2 and M3 work to continue without a separate approval for each
+further review round. This changes who must be asked, never what must be proven. It covers roadmap
+rows the owner has already authorized and starts none.
 
-- **What no longer waits for the owner:** a further design or implementation review round, and the
-  correction before it, when the only reason to stop is the round count, the time budget or a
-  recurring defect category.
+- **The only waived stops:** the round count, the time budget and a recurring defect category, when
+  nothing else requires a stop. The coordinator then runs the further design or implementation round
+  and the correction before it.
 - **What replaces the stop.** Before each such round the checkpoint records the merged blocking
-  findings, the class analysis and the correction. When a defect category recurs, or a third round
-  still finds blocking defects, the record also answers in writing whether the approach itself is
-  wrong: which simpler or different design would remove the whole category, and why it is or is not
-  adopted. Patching the instance again without that answer is not allowed.
+  findings, the class analysis and the correction.
+- **Reconsider, do not patch.** When a defect category recurs, or a third round still finds blocking
+  defects, the next correction must remove the cause of the whole category: a different or simpler
+  design, or a different way of specifying or proving it. The record names that cause and the change
+  that removes it. Correcting only the reported instances is not allowed, and a written reason for
+  keeping the approach does not permit it. If no such change can be found, stop for the owner. A
+  changed design goes through design review before it is implemented.
 - **What is unchanged:** every reviewer class, full renewal for T3 and T4, the severity rubric, the
   mutation checks and all mandatory gates. A package is complete only when every required reviewer
   approves the same pinned candidate.
-- **What still stops for the owner:** reviewers who disagree on what a rule requires; a correction that
-  would change a safety or review mechanism; a scope expansion; an unexpected permission escalation;
-  and every decision reserved to the owner. Those include merging, explicit acceptance of the D-13
-  evidence protocol before any dependent implementation (approving or merging a pull request is not that
-  acceptance), live provider calls and changes (D-9), purchases, and changes to live databases.
+- **What still stops for the owner:** every other stopping condition above, and every decision reserved
+  to the owner, including merging, live provider calls and changes (D-9), purchases, and changes to
+  live databases.
+- **D-13.** The "Protocol gate" in [`architecture/07-brain.md`](architecture/07-brain.md) applies in
+  full. Nothing that depends on the evidence protocol is implemented before the owner accepts it
+  explicitly; approving or merging a pull request is not that acceptance. The protocol is presented
+  only after both reviewer classes approve it, with a plain-language explanation of its core
+  invariants, concurrency model, locking strategy, recovery behavior, failure scenarios,
+  alternatives and trade-offs.
+- **Parallel rows.** While D-13 waits, B7a-1, B5 and other independent eligible rows may proceed beside
+  each other, as an exception to the one-active-assignment rule under "Concurrency, serial M2, and
+  recovery". The limit of two implementation packages in flight stays. If both add a migration, the
+  second to reach `main` merges `origin/main`, renumbers its migration and is fully reviewed again.
 - The authorization ends when M3 is complete or the owner withdraws it. Other work keeps the rules above.
 
 ### Handoff and workflow record
@@ -472,7 +485,8 @@ procedural controls until the owner changes them.
 
 - At most two implementation packages are in flight, each in its own worktree. Count them from
   `orca worktree ps` and the open PRs, not from memory.
-- Roadmap rows stay serial until the V1 architecture freeze. The coordinator holds at most one
+- Roadmap rows stay serial until the V1 architecture freeze, except as "Standing continuation for M2 and
+  M3" allows. The coordinator holds at most one
   active M2 assignment; that rule is authoritative because the preflight only sees open PRs. The
   implementer reruns the open-PR query before pushing and stops if another row's PR appeared.
 - The second package must not be a roadmap row, must own disjoint files, and must not change a

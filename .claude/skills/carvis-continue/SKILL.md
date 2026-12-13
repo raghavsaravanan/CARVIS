@@ -183,7 +183,8 @@ Reviews inspect a committed candidate, never a working tree.
      reviewer. Focused verification of the correction may precede a full renewal but never
      replaces it, and a new blocking finding in unchanged code counts like any other. Record nonblocking and out-of-scope findings as deferred open
    items. Stop and escalate to the owner on any stopping condition there, including when the
-   tier's review budget is used up, except under "Standing continuation for M2 and M3" there.
+   tier's review budget is used up. "Standing continuation for M2 and M3" there lists the only
+   waived stops.
 
 ## 5. Revalidate, push, draft PR, CI
 
