@@ -5,8 +5,8 @@
 PostgreSQL is the only source of truth for source documents, revisions, evidence state, review
 decisions and coverage. Qdrant is a rebuildable projection (payload: `evidence_id`, `state_version`,
 `payload_digest`, `scope`, applicability fields) and never holds identity, decisions or transactions.
-Global versus shop-specific access is explicit: `source_documents.scope` (global or workspace) with a
-server-derived `brain_scopes` filter. `rights_basis` is mandatory before activation (contract D-10: a
+Global versus shop-specific access is explicit: every source and record names its `brain_scopes` row (global or one
+workspace), and the server derives the scopes of an answer ([04](04-identity-tenancy-rls.md) "Authorization"). A `source_rights` row is mandatory before activation (contract D-10: a
 subscription is not permission to process or present content). Operator workflows stay CLI plus
 internal API; no mechanic-facing administration.
 
@@ -278,15 +278,15 @@ as an additive schema generation, activated only through the full acceptance sui
 
 ## Knowledge model (logical)
 
-Physical tables, indexes and API payloads are designed in roadmap B7a under bounded review; this is
-the logical contract they must satisfy ([ADR-0010](../decisions/0010-brain-knowledge-model-and-retrieval.md)).
+Physical tables are those of B7a-1 (`0011_knowledge`, [03](03-data-model.md)) and the content contract is
+`backend/brain/contracts.py`; this is the logical contract they must satisfy ([ADR-0010](../decisions/0010-brain-knowledge-model-and-retrieval.md)).
 
 - **Source document and revision:** origin, rights basis and permitted processing and presentation,
   `global` or workspace scope, source hash, revision, integrity.
 - **Source fragment:** original text, table, row, page, section, warning or figure locator, parser
   and extraction version, exact link to the source revision.
-- **Entity and terminology:** canonical component, system, tool or identifier; scoped, reviewed
-  aliases; typed relationships. An actuator is not an alias for its whole system.
+- **Entity and terminology:** canonical component, system, tool or identifier (`vocabulary`); one
+  list of reviewed aliases for every shop, kept in B7d's code and reviewed like it, not as evidence (B7a design); typed relationships. An actuator is not an alias for its whole system.
 - **Applicability:** explicit configuration (market, engine, transmission, trim, equipment, build or
   VIN constraints where required). Unknown is never a wildcard; a VIN decode is not sufficient for
   every variant.
@@ -334,8 +334,8 @@ reconcile.
   workspace: never part of any real workspace's or the global scope resolution; labeled "simulated" in spoken
   and displayed output and durably in turns, history, evidence cards and feedback; never shown as verified;
   never counted as coverage or as Stage R or C evidence. The owner approved this direction on 2026-12-11 (roadmap
-  D-20); its details are left to B7a's design review and must be settled before B7a design acceptance, any B7c publication decision that encodes the synthetic partition, or
-  any Stage S serving run.
+  D-20). B7a-1 encodes the partition in the schema: an immutable marker on the workspace, scope, source and record, a reserved
+  fictional make, and `brain_scope_ids`, which never returns real and synthetic scopes together. Serving and labels come with B7e and B7f.
 
 ## Retrieval layers
 
