@@ -190,7 +190,7 @@ _OWN_OPEN_CONVERSATION = (
 BIND_CALL = ("UPDATE carvis.calls AS k SET status = 'bound', vapi_call_id = :vapi_call_id, bind_nonce_hash = NULL "
              f"{_OWN_OPEN_CONVERSATION}AND k.status = 'created' AND k.vapi_call_id IS NULL "
              "AND k.bind_nonce_hash = :nonce_hash AND k.bind_expires_at > clock_timestamp() RETURNING k.id")
-# Only right after Vapi said that this call is live. The database sets live_until: a minute, never past the hour.
+# After the same two locks, and only right after Vapi said that this call is live. The database sets live_until: a minute, never past the hour.
 CONFIRM_CALL = ("UPDATE carvis.calls AS k SET status = 'active' "
                 f"{_OWN_OPEN_CONVERSATION}AND k.status IN ('bound', 'active') AND k.vapi_call_id = :vapi_call_id "
                 "AND k.bound_at > clock_timestamp() - interval '1 hour' RETURNING k.id")

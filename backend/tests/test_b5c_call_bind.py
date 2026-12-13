@@ -10,6 +10,8 @@ import gzip
 import itertools
 import json
 import logging
+import threading
+import tracemalloc
 import uuid
 from datetime import datetime, timedelta, timezone
 
@@ -412,7 +414,7 @@ GOOD = json.dumps(vapi_record()).encode()
     lambda: httpx.Response(200, content=GOOD + b" " * vapi.MAX_RESPONSE_BYTES),
     lambda: httpx.Response(200, content=gzip.compress(GOOD + b" " * vapi.MAX_RESPONSE_BYTES),
                            headers={"content-encoding": "gzip"}),
-    lambda: httpx.Response(200, content=b"not gzip", headers={"content-encoding": "gzip"}),
+    lambda: httpx.Response(200, content=gzip.compress(GOOD), headers={"content-encoding": "gzip"}),
     lambda: (_ for _ in ()).throw(httpx.ConnectError("no")), lambda: (_ for _ in ()).throw(httpx.ReadTimeout("slow"))])
 def test_every_failure_of_the_provider_is_unclear(response, caplog):
     """T-F2-2, I-18. A redirect is not followed. Nothing of the answer, the key or the ID is logged."""
@@ -428,6 +430,21 @@ def test_every_failure_of_the_provider_is_unclear(response, caplog):
     messages = " ".join(str(r.__dict__) for r in caplog.records)
     assert "vapi_call_unreadable" in messages
     assert not any(marker in messages for marker in (KEY, "vapi-1", CALL, "nonce"))
+
+
+def test_a_compressed_answer_is_never_expanded():
+    """A few kilobytes that would become 16 MB are refused without the memory for them."""
+    small = gzip.compress(GOOD + b" " * 16_000_000)
+
+    def handler(request):
+        return httpx.Response(200, stream=httpx.ByteStream(small), headers={"content-encoding": "gzip"})
+
+    tracemalloc.start()
+    try:
+        assert checked(handler) == UNCLEAR
+        assert tracemalloc.get_traced_memory()[1] < 2_000_000
+    finally:
+        tracemalloc.stop()
 
 
 def test_a_slow_provider_ends_at_the_deadline(monkeypatch):
@@ -758,6 +775,47 @@ def test_the_bind_waits_for_a_change_and_the_change_for_a_bind(scratch, head, lo
         assert joined(thread, result) == {"value": None}
 
 
+@pytest.mark.parametrize("held", ["edit", "conversation"])
+@pytest.mark.parametrize("nth", [1, 2])
+def test_both_steps_wait_for_a_change_that_is_not_committed(scratch, head, login, people, nth, held):
+    """I-20, R-22: the bind (1) and the confirmation (2) lock the vehicle and then the conversation. An edit that is open
+    when Vapi answers is waited for and then counts: never 200 for the vehicle of before."""
+    from tests.test_b4_migration import in_thread, joined
+
+    c, threads = chain(scratch, people), []
+    sql = {"edit": f"UPDATE carvis.vehicles SET make = 'Changed' WHERE id = '{c['vehicle']}'",
+           "conversation": f"SELECT 1 FROM carvis.conversations WHERE id = '{c['conversation']}' FOR UPDATE"}[held]
+
+    async def scenario(phone, provider):
+        call = await phone.dial(c["conversation"])
+
+        def hold():
+            ready = threading.Event()
+
+            def change():
+                with tenant_connection(scratch, people, "a") as conn:
+                    conn.execute(sql)
+                    ready.set()
+                    try:
+                        wait_until_blocked(scratch, timeout=1.5)
+                    finally:
+                        conn.commit()
+            threads.append(in_thread(change))
+            assert ready.wait(5)
+
+        provider.before[nth] = hold
+        return call, await phone.bind(call)
+
+    call, response = calling(login, scenario)
+    assert joined(*threads[0]) == {"value": None}  # it was waited for
+    if held == "edit":
+        assert error(response) == STALE
+    else:
+        assert response.status_code == 200
+    expected = "active" if held == "conversation" else "created" if nth == 1 else "bound"
+    assert stored(scratch, call["call_id"])[0] == expected
+
+
 def test_one_vapi_call_belongs_to_one_row(scratch, head, login, people):
     """T-BIND-3 (I-17, I-43): a second row for the same Vapi call, and a second Vapi call for a bound row: 409 and one
     stored event each. The first binding is untouched."""
@@ -793,7 +851,7 @@ def test_a_conflict_that_cannot_be_recorded_is_unavailable(scratch, head, login,
         await asyncio.to_thread(_sql, scratch.db_admin, "REVOKE INSERT (action) ON carvis.audit_events FROM carvis_app")
         return await phone.bind(call, "vapi-2")
 
-    assert calling(login, scenario).status_code in (500, 503)
+    assert calling(login, scenario).status_code == 503
     assert events(scratch) == []
 
 
@@ -823,7 +881,8 @@ def test_a_repeated_bind_is_confirmed_again(scratch, head, login, people):
 
 
 def test_a_record_that_does_not_fit_binds_nothing(scratch, head, login, people):
-    """I-16, I-18: another row's variables, a changed assistant, no record. It can be tried again."""
+    """I-16, I-18: another row's variables, a changed assistant, another nonce, an old call, no record. It can be tried
+    again."""
     c = chain(scratch, people)
 
     async def scenario(phone, provider):
@@ -831,9 +890,13 @@ def test_a_record_that_does_not_fit_binds_nothing(scratch, head, login, people):
         good, out = provider.records["vapi-1"], []
         for record in (None, {**good, "assistant": {}}, {**good, "status": "ended"},
                        {**good, "assistantOverrides": {"variableValues": {"carvis_call_id": c["call"],
-                                                                          "bind_nonce": call["bind_nonce"]}}}):
+                                                                          "bind_nonce": call["bind_nonce"]}}},
+                       {**good, "assistantOverrides": {"variableValues": {"carvis_call_id": call["call_id"],
+                                                                          "bind_nonce": "another"}}},
+                       {**good, "createdAt": "2026-01-01T00:00:00Z"}):
             provider.records = {"vapi-1": record} if record else {}
             out.append(await phone.bind(call))
+            await asyncio.sleep(0.25)  # below the limit per second
         state = await asyncio.to_thread(stored, scratch, call["call_id"])
         provider.records = {"vapi-1": good}
         return out, state, await phone.bind(call)

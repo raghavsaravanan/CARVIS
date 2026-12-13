@@ -17,12 +17,10 @@ Privacy: the URL holds the call ID, so the ``httpx`` loggers are silenced. Error
 from __future__ import annotations
 
 import asyncio
-import gzip
 import hashlib
 import hmac
 import json
 import logging
-import zlib
 from datetime import datetime, timezone
 from typing import Callable
 
@@ -105,8 +103,7 @@ class VapiClient:
                 async with self._slots:
                     body = await self._fetch(vapi_call_id)
             record = json.loads(body)
-        except (_Unclear, TimeoutError, httpx.HTTPError, OSError, zlib.error, gzip.BadGzipFile, ValueError,
-                RecursionError) as exc:
+        except (_Unclear, TimeoutError, httpx.HTTPError, OSError, ValueError, RecursionError) as exc:
             log_event(logger, logging.WARNING, "vapi_call_unreadable", error=type(exc).__name__)
             return UNCLEAR
         return classify(record, vapi_call_id=vapi_call_id, assistant_id=self._assistant_id, call_id=call_id,
@@ -119,9 +116,13 @@ class VapiClient:
                 log_event(logger, logging.ERROR, "vapi_key_refused")
             if response.status_code != 200:
                 raise _Unclear
+            # The request asks for an uncompressed answer. A compressed one is refused unread: a few bytes could become
+            # many megabytes before any limit is asked.
+            if response.headers.get("content-encoding", "identity").strip().lower() != "identity":
+                raise _Unclear
             body = bytearray()
-            async for chunk in response.aiter_bytes():  # decoded bytes
-                body += chunk
-                if len(body) > MAX_RESPONSE_BYTES:
+            async for chunk in response.aiter_bytes():  # nothing to decode
+                if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
                     raise _Unclear
+                body += chunk
             return bytes(body)

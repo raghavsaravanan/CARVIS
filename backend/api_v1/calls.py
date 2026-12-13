@@ -138,6 +138,13 @@ async def _read(session, caller: Caller, call_id: uuid.UUID):
     return row
 
 
+async def _lock(session, params: dict, row) -> None:
+    """The vehicle, then the conversation, in the global order; the statement after it locks the call. An edit or an end that
+    is not committed yet is waited for, so the statement decides on what is true until this transaction commits."""
+    await session.execute(text(store.LOCK_VEHICLE), {"vehicle": row.vehicle_id, "wsid": row.workspace_id})
+    await session.execute(text(store.LOCK_CONVERSATION), {**params, "conversation": row.conversation_id})
+
+
 def _bound_already(row, body: BindRequest) -> bool:
     """Whether the row is already bound to this Vapi call; ``False`` when it waits for this nonce. Otherwise raises."""
     if (row.status in ("ended", "failed") or row.conversation_over or row.archived or row.edited or row.too_old):
@@ -163,8 +170,7 @@ async def _bind(request: Request, caller: Caller, call_id: uuid.UUID, body: Bind
         raise ApiError(BIND_UNVERIFIED, "bind_unverified")
     async with tenant(request, caller) as session:
         params = _params(session, caller, call_id)
-        await session.execute(text(store.LOCK_VEHICLE), {"vehicle": row.vehicle_id, "wsid": row.workspace_id})
-        await session.execute(text(store.LOCK_CONVERSATION), {**params, "conversation": row.conversation_id})
+        await _lock(session, params, row)
         result, error = await _savepoint(session, store.BIND_CALL, {
             **params, "vapi_call_id": body.vapi_call_id, "nonce_hash": digest})
         if error is not None and store._diagnostics(error)[1] == store.VAPI_CALL_TAKEN:
@@ -185,13 +191,14 @@ async def _confirm(request: Request, caller: Caller, call_id: uuid.UUID, vapi_ca
     if answer in (LIVE, ENDED):
         async with tenant(request, caller) as session:
             params = _params(session, caller, call_id)
+            row = await _read(session, caller, call_id)
+            await _lock(session, params, row)
             if answer == LIVE:
                 result, error = await _savepoint(session, store.CONFIRM_CALL, {**params, "vapi_call_id": vapi_call_id})
                 if error is not None and store._refusal(error) is None:
                     raise error
                 confirmed = error is None and result.first() is not None
             else:
-                row = await _read(session, caller, call_id)
                 await session.execute(text(store.END_CALL), {**params, "generation": row.generation,
                                                              "reason": "provider"})
         if not confirmed:
