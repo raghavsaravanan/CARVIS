@@ -547,6 +547,17 @@ def test_the_limit_is_per_user(scratch, head, login, people):
     assert len(open_ones(scratch)) == 1
 
 
+def test_a_retry_gets_its_first_response_whatever_the_limit(scratch, head, login, people):
+    """I-11: the stored 201 comes back although the minute is used up; a new key is refused and not kept."""
+    s = add_snapshot(scratch, people, "a", add_vehicle(scratch, people, "a"))
+    responses = posts(login, ("a", s, "first", None), *[("a", str(uuid.uuid4()), None, None)] * 19,
+                      ("a", s, "first", None), ("a", s, "second", None))
+    assert responses[0].status_code == 201 and {r.status_code for r in responses[1:20]} == {404}
+    assert (responses[20].status_code, responses[20].json()) == (201, responses[0].json())
+    assert error(responses[21]) == (429, "rate_limited", True)
+    assert admin(scratch, "SELECT count(*) FROM carvis.idempotency_keys") == [(1,)]
+
+
 def test_the_log_holds_no_identifier(scratch, head, login, people, caplog):
     """I-32: created, replayed and refused requests log a fixed outcome and a time."""
     s = add_snapshot(scratch, people, "a", add_vehicle(scratch, people, "a"))

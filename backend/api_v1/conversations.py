@@ -83,9 +83,6 @@ async def create_conversation(body: ConversationCreate, request: Request, caller
     started = time.monotonic()
     snapshot = uuid.UUID(body.vehicle_snapshot_id)
     user = caller.user.user_id
-    if not request.app.state.v1.conversation_limit.admit(user):
-        _logged("rate_limited", started)
-        raise ApiError(RATE_LIMITED, "conversation_rate_limited")
     async with tenant(request, caller) as session:
         workspace = await _workspace(request, session, caller)
         async with _idempotent(request, session, workspace, caller, OPERATION, {},
@@ -93,6 +90,10 @@ async def create_conversation(body: ConversationCreate, request: Request, caller
             if slot is not None and slot.replay is not None:
                 _logged("replayed", started)
                 return slot.replay
+            # Only a new start counts: a retry gets its first response, whatever the limit. Raising releases the key.
+            if not request.app.state.v1.conversation_limit.admit(user):
+                _logged("rate_limited", started)
+                raise ApiError(RATE_LIMITED, "conversation_rate_limited")
             # The trigger alone would accept a snapshot in any of the caller's workspaces.
             if (await session.execute(text(store.SNAPSHOT_IN_WORKSPACE),
                                       {"snapshot": snapshot, "wsid": workspace})).first() is None:

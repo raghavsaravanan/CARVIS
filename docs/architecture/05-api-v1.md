@@ -29,7 +29,7 @@ example payloads in `backend/tests/fixtures/v1/`.
   enabled, the server does not reject requests based on this header. The configuration mechanism for
   `min_supported_version` remains provisional.
 - Mutating create endpoints accept `Idempotency-Key` (B3b: `POST /v1/vehicles` and `POST /v1/vehicles/{id}/confirm`;
-  B6b: `POST /v1/turns/{id}/feedback`;
+  B5b: `POST /v1/conversations`; B6b: `POST /v1/turns/{id}/feedback`;
   IETF draft-ietf-httpapi-idempotency-key-header-09). The value is a UUID (recommended) or any 1–128 characters from
   `[A-Za-z0-9._:-]`, sent as an sf-string or a bare token; anything else is 422. A key is scoped to the workspace,
   the user and the operation. Repeating a request with the same key and body replays the first response, with
