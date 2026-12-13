@@ -126,6 +126,9 @@ def test_the_upgrade_stops_at_anything_it_does_not_know(scratch, previous):
     """T-MIG-1, preflight: an existing role, a changed or missing old policy, a policy under a new name and a changed
     cascade function each refuse the upgrade, which changes nothing."""
     body = admin(scratch, f"SELECT pg_get_functiondef('{FUNCTION}'::regprocedure)")[0][0]
+    trigger = admin(scratch, "SELECT pg_get_triggerdef(oid) FROM pg_trigger "
+                             "WHERE tgname = 'vehicles_end_conversations'")[0][0]
+    drop = "DROP TRIGGER vehicles_end_conversations ON carvis.vehicles; "
     read = (f"CREATE POLICY turns_tenant_read ON carvis.turns FOR SELECT TO carvis_app, carvis_worker USING ({TENANT})")
     for setup, undo, message in (
             ("CREATE ROLE carvis_cascade NOLOGIN", "DROP ROLE carvis_cascade", "carvis_cascade already exists"),
@@ -134,6 +137,8 @@ def test_the_upgrade_stops_at_anything_it_does_not_know(scratch, previous):
             ("DROP POLICY turns_tenant_read ON carvis.turns", read, "policy_missing:turns:turns_tenant_read"),
             ("CREATE POLICY calls_owner_read ON carvis.calls FOR SELECT TO carvis_app USING (false)",
              "DROP POLICY calls_owner_read ON carvis.calls", "unexpected_policy:calls:calls_owner_read"),
+            (drop + trigger.replace("old.archived_at IS NULL", "old.archived_at IS NOT NULL"), drop + trigger,
+             "conversation_trigger:vehicles:vehicles_end_conversations"),
             (body.replace("RETURN NULL;", "RETURN NULL; -- changed"), body, "is not the function of 0007")):
         _sql(scratch.db_admin, setup)
         before = schema(scratch.db_admin)
@@ -230,6 +235,19 @@ def test_every_policy_drift_is_reported(scratch, head):
                       [f"policy:{table}:{table}_owner_read"]))
     cases.append((["ALTER POLICY vehicles_cascade_read ON carvis.vehicles USING (archived_at IS NOT NULL)"],
                   ["policy:vehicles:vehicles_cascade_read"]))
+    drifts(scratch, cases)
+
+
+def test_the_condition_of_a_cascade_trigger_is_compared(scratch, head):
+    """T-CAT-1: a trigger of the right shape whose WHEN never holds would stop the cascade; its text is checked."""
+    cases = []
+    for table, name in (("vehicles", "vehicles_end_conversations"), ("conversations", "conversations_end_calls")):
+        shipped = admin(scratch, f"SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE tgname = '{name}'")[0][0]
+        drop = f"DROP TRIGGER {name} ON carvis.{table}"
+        for old, new in (("IS NULL", "IS NOT NULL"), (" AND ", " OR "), ("new.", "old.")):
+            assert old in shipped
+            cases.append(([drop, shipped.replace(old, new)], [f"conversation_trigger:{table}:{name}"]))
+        cases.append(([drop, shipped], []))
     drifts(scratch, cases)
 
 

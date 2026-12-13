@@ -85,6 +85,21 @@ def test_no_form_of_read_reaches_a_co_members_text(scratch, people, who, visible
         assert bool(rows) is visible and (SECRET in str(rows)) is visible, statement
 
 
+def test_planner_statistics_show_no_text(scratch, people):
+    """T-N8-2: ``pg_stats`` holds sampled values. PostgreSQL leaves out every table whose row security applies to the
+    reader, so nobody at runtime sees a sample, the conversation's user included. The superuser is the control."""
+    for who in "cca":  # a repeated value becomes a most common one; only the last conversation of each user keeps its state
+        transcript(scratch, people, who)
+    _sql(scratch.db_admin, "ANALYZE")
+    samples = ("SELECT tablename, attname FROM pg_stats WHERE schemaname = 'carvis' AND "
+               f"concat(most_common_vals, histogram_bounds) LIKE '%{SECRET}%'")
+    assert {row[0] for row in admin(scratch, samples)} == {"conversations", "turns", "webhook_events"}
+    for who in "ac":
+        for role in ("carvis_app", "carvis_worker"):
+            assert app(scratch, people, who, f"SELECT 1 FROM pg_stats WHERE tablename = ANY('{{{','.join(TABLES)}}}')",
+                       role=role) == [], (who, role)
+
+
 def test_an_owner_who_left_the_workspace_reads_nothing_there(scratch, people):
     """T-N8-3: the owner rule adds to the workspace rule, it does not replace it."""
     transcript(scratch, people)

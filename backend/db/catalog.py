@@ -34,7 +34,7 @@ Rules (both CARVIS schemas, ``carvis`` and ``carvis_migrations``):
   trigger (``BEFORE INSERT`` row) and the snapshot immutability triggers (``BEFORE UPDATE`` and ``BEFORE DELETE``
   row, ``BEFORE TRUNCATE`` statement);
 - while ``carvis.conversations`` exists (M2 B4, revision 0007 on), the conversation triggers match
-  :data:`CONVERSATION_TRIGGERS` exactly (function, full ``tgtype``, ``UPDATE OF`` columns, presence of ``WHEN``,
+  :data:`CONVERSATION_TRIGGERS` exactly (function, full ``tgtype``, ``UPDATE OF`` columns, the text of ``WHEN``,
   enabled), and the non-internal triggers on the conversation tables and on ``vehicles`` are exactly those plus
   ``vehicles_guard``. (The guards admit a non-owner end only when the cascade's precondition holds in the database,
   re-derived in the guard; they do not rely on trigger depth, which a caller can raise through a trigger on its own
@@ -57,9 +57,10 @@ Rules (both CARVIS schemas, ``carvis`` and ``carvis_migrations``):
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, so a later migration that rewrites the list fails instead of breaking keyed feedback.
 
-The last two rules compare ``pg_get_expr`` and ``pg_get_constraintdef`` text, whose schema qualification follows
-``search_path``. They are read with only ``pg_catalog`` on the path, so a same-named function or operator in another
-schema can never be rendered like the built-in one; the caller's ``search_path`` is restored afterwards.
+The policy, operation and trigger rules compare ``pg_get_expr``, ``pg_get_constraintdef`` and ``pg_get_triggerdef``
+text, whose schema qualification follows ``search_path``. They are read with only ``pg_catalog`` on the path, so a
+same-named function or operator in another schema can never be rendered like the built-in one; the caller's
+``search_path`` is restored afterwards.
 """
 
 from __future__ import annotations
@@ -112,17 +113,19 @@ REQUIRED_TRIGGERS = (
     ("vehicle_snapshots", "vehicle_snapshots_immutable", "delete", 1 | 2 | 8),
     ("vehicle_snapshots", "vehicle_snapshots_immutable", "truncate", 2 | 32),
 )
-# M2 B4: (table, trigger, function, exact tgtype, UPDATE OF columns, has WHEN), required while carvis.conversations
-# exists (revision 0007 on), compared exactly rather than by bits. tgtype: ROW 1, BEFORE 2, INSERT 4, UPDATE 16.
+# M2 B4: (table, trigger, function, exact tgtype, UPDATE OF columns, WHEN as rendered), required while
+# carvis.conversations exists (revision 0007 on), compared exactly rather than by bits. tgtype: ROW 1, BEFORE 2, INSERT 4, UPDATE 16.
 CONVERSATION_TRIGGERS = (
-    ("conversations", "conversations_admit", "conversations_admit", 1 | 2 | 4, (), False),
-    ("conversations", "conversations_guard", "conversations_guard", 1 | 2 | 16, (), False),
-    ("conversations", "conversations_end_calls", "conversations_end_calls", 1 | 16, ("ended_at",), True),
-    ("calls", "calls_admit", "calls_admit", 1 | 2 | 4, (), False),
-    ("calls", "calls_guard", "calls_guard", 1 | 2 | 16, (), False),
-    ("turns", "turns_admit", "turns_admit", 1 | 2 | 4, (), False),
-    ("webhook_events", "webhook_events_admit", "webhook_events_admit", 1 | 2 | 4, (), False),
-    ("vehicles", "vehicles_end_conversations", "vehicles_end_conversations", 1 | 16, ("archived_at",), True),
+    ("conversations", "conversations_admit", "conversations_admit", 1 | 2 | 4, (), None),
+    ("conversations", "conversations_guard", "conversations_guard", 1 | 2 | 16, (), None),
+    ("conversations", "conversations_end_calls", "conversations_end_calls", 1 | 16, ("ended_at",),
+     "((old.ended_at IS NULL) AND (new.ended_at IS NOT NULL))"),
+    ("calls", "calls_admit", "calls_admit", 1 | 2 | 4, (), None),
+    ("calls", "calls_guard", "calls_guard", 1 | 2 | 16, (), None),
+    ("turns", "turns_admit", "turns_admit", 1 | 2 | 4, (), None),
+    ("webhook_events", "webhook_events_admit", "webhook_events_admit", 1 | 2 | 4, (), None),
+    ("vehicles", "vehicles_end_conversations", "vehicles_end_conversations", 1 | 16, ("archived_at",),
+     "((old.archived_at IS NULL) AND (new.archived_at IS NOT NULL))"),
 )
 # While the conversation tables exist, these tables carry exactly the CONVERSATION_TRIGGERS entries plus these.
 CONVERSATION_TRIGGER_TABLES = ("conversations", "calls", "turns", "webhook_events", "vehicles")
@@ -131,8 +134,8 @@ OTHER_ALLOWED_TRIGGERS = {("vehicles", "vehicles_guard")}
 # 0008 on for evidence_references, 0009 on for feedback), and the non-internal triggers on that table are exactly its
 # entries.
 HISTORY_TRIGGERS = (
-    ("evidence_references", "evidence_references_admit", "evidence_references_admit", 1 | 2 | 4, (), False),
-    ("feedback", "feedback_admit", "feedback_admit", 1 | 2 | 4, (), False),
+    ("evidence_references", "evidence_references_admit", "evidence_references_admit", 1 | 2 | 4, (), None),
+    ("feedback", "feedback_admit", "feedback_admit", 1 | 2 | 4, (), None),
 )
 _VEHICLE_ATTRIBUTES = ("trim", "engine", "transmission", "drivetrain", "wheel_size", "market", "production_date",
                        "production_plant")
@@ -662,29 +665,16 @@ def _conversation_trigger_violations(connection: Connection) -> list[str]:
             WHERE n.nspname = :schema AND c.relname = 'conversations' AND c.relkind = 'r'""", schema=SCHEMA):
         return []
     found: list[str] = []
-    present = {}
-    for table, name, schema, function, tgtype, enabled, has_when, columns in _rows(connection, """
-            SELECT c.relname, g.tgname, pn.nspname, p.proname, g.tgtype::pg_catalog.int4, g.tgenabled,
-                   g.tgqual IS NOT NULL,
-                   ARRAY(SELECT a.attname::pg_catalog.text
-                         FROM pg_catalog.unnest(g.tgattr::pg_catalog.int2[]) WITH ORDINALITY AS k(num, ord)
-                         JOIN pg_catalog.pg_attribute a ON a.attrelid = g.tgrelid AND a.attnum = k.num
-                         ORDER BY k.ord)
-            FROM pg_catalog.pg_trigger g JOIN pg_catalog.pg_class c ON c.oid = g.tgrelid
-            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace JOIN pg_catalog.pg_proc p ON p.oid = g.tgfoid
-            JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace
-            WHERE n.nspname = :schema AND c.relname = ANY(:tables) AND NOT g.tgisinternal""",
-            schema=SCHEMA, tables=list(CONVERSATION_TRIGGER_TABLES)):
-        present[(table, name)] = (schema, function, tgtype, enabled, has_when, tuple(columns or ()))
-    expected = {(table, name): (SCHEMA, function, tgtype, has_when, columns)
-                for table, name, function, tgtype, columns, has_when in CONVERSATION_TRIGGERS}
-    for key, (schema, function, tgtype, has_when, columns) in expected.items():
+    present = _trigger_rows(connection, list(CONVERSATION_TRIGGER_TABLES))
+    expected = {(table, name): (SCHEMA, function, tgtype, when, columns)
+                for table, name, function, tgtype, columns, when in CONVERSATION_TRIGGERS}
+    for key, (schema, function, tgtype, when, columns) in expected.items():
         actual = present.get(key)
         if actual is None:
             found.append(f"conversation_trigger_missing:{key[0]}:{key[1]}")
             continue
         a_schema, a_function, a_tgtype, a_enabled, a_when, a_columns = actual
-        if (a_schema, a_function, a_tgtype, a_when, a_columns) != (schema, function, tgtype, has_when, columns) \
+        if (a_schema, a_function, a_tgtype, a_when, a_columns) != (schema, function, tgtype, when, columns) \
                 or a_enabled not in ("O", "A"):
             found.append(f"conversation_trigger:{key[0]}:{key[1]}")
     for key in sorted(set(present) - set(expected) - OTHER_ALLOWED_TRIGGERS):
@@ -693,10 +683,12 @@ def _conversation_trigger_violations(connection: Connection) -> list[str]:
 
 
 def _trigger_rows(connection: Connection, tables: list[str]) -> dict:
-    present = {}
-    for table, name, schema, function, tgtype, enabled, has_when, columns in _rows(connection, """
+    """Every non-internal trigger on ``tables``: (table, name) -> function, tgtype, enabled, WHEN text and columns."""
+    with _catalog_search_path(connection):
+        rows = _rows(connection, r"""
             SELECT c.relname, g.tgname, pn.nspname, p.proname, g.tgtype::pg_catalog.int4, g.tgenabled,
-                   g.tgqual IS NOT NULL,
+                   CASE WHEN g.tgqual IS NOT NULL THEN pg_catalog.substring(
+                       pg_catalog.pg_get_triggerdef(g.oid), ' WHEN \((.*)\) EXECUTE FUNCTION ') END,
                    ARRAY(SELECT a.attname::pg_catalog.text
                          FROM pg_catalog.unnest(g.tgattr::pg_catalog.int2[]) WITH ORDINALITY AS k(num, ord)
                          JOIN pg_catalog.pg_attribute a ON a.attrelid = g.tgrelid AND a.attnum = k.num
@@ -705,9 +697,9 @@ def _trigger_rows(connection: Connection, tables: list[str]) -> dict:
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace JOIN pg_catalog.pg_proc p ON p.oid = g.tgfoid
             JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace
             WHERE n.nspname = :schema AND c.relname = ANY(:tables) AND NOT g.tgisinternal""",
-            schema=SCHEMA, tables=tables):
-        present[(table, name)] = (schema, function, tgtype, enabled, has_when, tuple(columns or ()))
-    return present
+                     schema=SCHEMA, tables=tables)
+    return {(table, name): (schema, function, tgtype, enabled, when, tuple(columns or ()))
+            for table, name, schema, function, tgtype, enabled, when, columns in rows}
 
 
 def _history_trigger_violations(connection: Connection) -> list[str]:
@@ -720,15 +712,15 @@ def _history_trigger_violations(connection: Connection) -> list[str]:
         return []
     found: list[str] = []
     present = _trigger_rows(connection, sorted(existing))
-    expected = {(table, name): (SCHEMA, function, tgtype, has_when, columns)
-                for table, name, function, tgtype, columns, has_when in HISTORY_TRIGGERS if table in existing}
-    for key, (schema, function, tgtype, has_when, columns) in sorted(expected.items()):
+    expected = {(table, name): (SCHEMA, function, tgtype, when, columns)
+                for table, name, function, tgtype, columns, when in HISTORY_TRIGGERS if table in existing}
+    for key, (schema, function, tgtype, when, columns) in sorted(expected.items()):
         actual = present.get(key)
         if actual is None:
             found.append(f"history_trigger_missing:{key[0]}:{key[1]}")
             continue
         a_schema, a_function, a_tgtype, a_enabled, a_when, a_columns = actual
-        if (a_schema, a_function, a_tgtype, a_when, a_columns) != (schema, function, tgtype, has_when, columns) \
+        if (a_schema, a_function, a_tgtype, a_when, a_columns) != (schema, function, tgtype, when, columns) \
                 or a_enabled not in ("O", "A"):
             found.append(f"history_trigger:{key[0]}:{key[1]}")
     for key in sorted(set(present) - set(expected)):

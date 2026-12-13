@@ -55,17 +55,17 @@ Parallel: M3 corpus work after the B7 contract; iOS M4 consumes the contracts fr
 Owner, 2026-12-12: B5a to B5d may merge independently once each has met its mandatory reviews, tests, CI and security
 requirements. Provider-dependent functionality that has not been validated stays disabled and inaccessible outside the
 explicitly authorized test environment. B5e keeps the mandatory live validation before activation; no live call is
-authorized yet. This replaces "before B5 merges" below by "before B5e activates".
+authorized yet.
 
 **B5 and the live Vapi validation (D-9 sequencing, checked 2026-12-11).** There is no circular dependency. The
 single owner-approved staging call observes provider behaviour (G-V1…G-V6) and does not need B5: it needs a staging
 assistant and credential (D-9 provider authorization), a reachable endpoint that captures the payloads, and the
 owner's approval of the call. B10's staging environment is one way to provide that endpoint. B5 is built and tested on
 its branch against mocked provider shapes; the captured payloads become its fixtures and the adversarial bind tests run
-against them (G15) before B5 merges ([06](06-vapi-ingress.md) "Implementation gates", unchanged), which also clears
+against them (G15) before B5e activates ([06](06-vapi-ingress.md) "Implementation gates"), which also clears
 ADR-0005's provisional points (its acceptance stays with the owner). Open points for B5's design: what creates the
-server-created call that G-V5 needs before B5 merges (for example a harness), and whether the spoken-output-integrity
-check can be observed before B5 merges; if it cannot, a further owner-approved call validates it before the D-14
+server-created call that G-V5 needs before B5e activates (for example a harness), and whether the spoken-output-integrity
+check can be observed before B5e activates; if it cannot, a further owner-approved call validates it before the D-14
 release gate. This adds no merge dependency.
 
 **D-4 reconciliation (owner, 2026-12-11).** Each package reconciles its part with the D-4 values (transcript text 90
