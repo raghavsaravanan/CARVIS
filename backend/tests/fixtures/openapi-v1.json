@@ -207,6 +207,74 @@
         "title": "AttributesIn",
         "type": "object"
       },
+      "BindRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "bind_nonce": {
+            "pattern": "^[A-Za-z0-9_-]{43}$",
+            "title": "Bind Nonce",
+            "type": "string"
+          },
+          "vapi_call_id": {
+            "pattern": "^[A-Za-z0-9-]{1,128}$",
+            "title": "Vapi Call Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "vapi_call_id",
+          "bind_nonce"
+        ],
+        "title": "BindRequest",
+        "type": "object"
+      },
+      "CallBound": {
+        "properties": {
+          "status": {
+            "default": "bound",
+            "pattern": "^bound$",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "title": "CallBound",
+        "type": "object"
+      },
+      "CallStarted": {
+        "properties": {
+          "bind_expires_at": {
+            "title": "Bind Expires At",
+            "type": "string"
+          },
+          "bind_nonce": {
+            "description": "Single use, about 60 seconds. Never store or log it.",
+            "title": "Bind Nonce",
+            "type": "string"
+          },
+          "call_id": {
+            "format": "uuid",
+            "title": "Call Id",
+            "type": "string"
+          },
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "vapi_variables": {
+            "$ref": "#/components/schemas/VapiVariables",
+            "description": "The only overrides the Vapi call may be started with, as its `variableValues`."
+          }
+        },
+        "required": [
+          "call_id",
+          "generation",
+          "bind_nonce",
+          "bind_expires_at",
+          "vapi_variables"
+        ],
+        "title": "CallStarted",
+        "type": "object"
+      },
       "ConversationCreate": {
         "additionalProperties": false,
         "properties": {
@@ -1074,6 +1142,25 @@
         "title": "TurnPage",
         "type": "object"
       },
+      "VapiVariables": {
+        "properties": {
+          "bind_nonce": {
+            "title": "Bind Nonce",
+            "type": "string"
+          },
+          "carvis_call_id": {
+            "format": "uuid",
+            "title": "Carvis Call Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "carvis_call_id",
+          "bind_nonce"
+        ],
+        "title": "VapiVariables",
+        "type": "object"
+      },
       "Vehicle": {
         "properties": {
           "archived_at": {
@@ -1451,6 +1538,209 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/v1/calls/{call_id}/bind": {
+      "post": {
+        "description": "Repeat it after any retryable answer; a bind that already happened is confirmed again. After `bind_expires_at` start a new call.",
+        "operationId": "bind_call",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "title": "Call Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BindRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallBound"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or unacceptable credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Vapi did not confirm the call, or the nonce is not this call's or has expired (`bind_unverified`, retryable until `bind_expires_at`)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown, or not yours (one response)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The call is over (`stale_generation`), or one of the two calls is already connected to another (`bind_conflict`)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid body"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many attempts"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Temporarily unavailable (retryable)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Connect your call to the Vapi call the app started"
+      }
+    },
+    "/v1/calls/{call_id}/end": {
+      "post": {
+        "description": "204 whether the call was open or already over.",
+        "operationId": "end_call",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "call_id",
+            "required": true,
+            "schema": {
+              "title": "Call Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or unacceptable credentials"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown, or not yours (one response)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Temporarily unavailable (retryable)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "End your call"
+      }
+    },
     "/v1/conversations": {
       "get": {
         "description": "Newest first by conversation ID (creation time to the millisecond; conversations created in the same millisecond keep a stable but unspecified relative order). `preview` is the first 120 characters of the first question still held, or null.",
@@ -1848,6 +2138,111 @@
           }
         ],
         "summary": "One of your conversations, with a page of its turns in asking order"
+      }
+    },
+    "/v1/conversations/{conversation_id}/calls": {
+      "post": {
+        "description": "Supersedes the conversation's open call. Not idempotent: a retry starts another call and the previous nonce stops working. An Idempotency-Key is ignored.",
+        "operationId": "start_call",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CallStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or unacceptable credentials"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown, or not yours (one response)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The conversation has ended, or its vehicle was archived or has changed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many conversations and calls started"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Temporarily unavailable (retryable)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start a call in your open conversation"
       }
     },
     "/v1/me": {

@@ -41,7 +41,7 @@ EVENTS = "SELECT row_count FROM carvis.audit_events WHERE action = 'retention_pu
 
 @pytest.fixture
 def head(scratch, migrator):
-    ok(run_alembic(migrator, "upgrade", HEAD))
+    ok(run_alembic(migrator, "upgrade", "0014_call_bind"))
     return migrator
 
 

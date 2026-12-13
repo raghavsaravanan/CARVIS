@@ -30,13 +30,14 @@ from tests.test_b4_migration import (login, people, poke,  # noqa: F401
                                      test_the_guards_never_take_a_stamp_from_the_caller,
                                      test_the_stamps_are_not_writable_by_the_runtime,
                                      test_turn_is_refused_for_an_invisible_or_foreign_call)
-from tests.test_b6_migration import tenant_only_policies
+from tests.test_b6_migration import made_up_citations, tenant_only_policies
 
-HEAD = "0010_transcript_isolation"
+HEAD = "0014_call_bind"  # the store's statements need the columns of 0014 (M2 B5c)
 
 
 @pytest.fixture
 def head(scratch, migrator):
     ok(run_alembic(migrator, "upgrade", HEAD))
+    made_up_citations(scratch)
     tenant_only_policies(scratch)
     return migrator

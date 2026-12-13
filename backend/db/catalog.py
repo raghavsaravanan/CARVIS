@@ -64,6 +64,9 @@ it the only violation is a role that a later revision creates:
   its column grants and its two policies, the function as its one definer routine, executable only by ``carvis_app``;
 - while ``carvis_maintenance``, ``carvis.purge_expired`` or ``carvis.audit_events`` exists (M2 B8a, revision 0013 on), all
   three do, with exact grants, policies, triggers and function ACL;
+- while any of :data:`BINDING_COLUMNS` exists on ``calls`` (M2 B5c, revision 0014 on), all four do, with
+  :data:`BINDING_CONSTRAINTS` validated and unchanged, ``carvis_app`` may supply the nonce's hash and bind, and the resolver
+  sees a bound call only for an hour. Without them the resolver's policy and the grants are those before 0014;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, and with the resolver also ``create_conversation``, so a later migration that rewrites the
   list fails instead of breaking keyed requests.
@@ -276,6 +279,20 @@ RETENTION_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     (MAINTENANCE_ROLE, "audit_events"): {("INSERT", "action"), ("INSERT", "row_count")},
     (APP_ROLE, "audit_events"): {("INSERT", c) for c in ("workspace_id", "action", "target_id", "request_id")},
 }
+# While a call can be bound (M2 B5c), on top of the above.
+BINDING_COLUMNS = ("bind_nonce_hash", "bind_expires_at", "bound_at", "live_until")
+BINDING_PRIVILEGES = {("INSERT", "bind_nonce_hash"), ("UPDATE", "bind_nonce_hash"), ("UPDATE", "vapi_call_id")}
+BINDING_CONSTRAINTS = {
+    "calls_bind_nonce_hash_value":
+        "CHECK ((bind_nonce_hash ~ '^[0123456789abcdef]{64}$'::text))",
+    "calls_binding_shape":
+        "CHECK ((((vapi_call_id IS NULL) = (bound_at IS NULL)) AND ((status <> 'created'::text) "
+        "OR (bound_at IS NULL)) AND ((status <> 'bound'::text) OR ((bound_at IS NOT NULL) AND "
+        "(live_until IS NULL))) AND ((status <> 'active'::text) OR ((bound_at IS NOT NULL) AND "
+        "(live_until IS NOT NULL))) AND ((live_until IS NULL) OR (bound_at IS NOT NULL)) AND "
+        "((bind_nonce_hash IS NULL) OR ((status = 'created'::text) AND (bind_expires_at IS NOT "
+        "NULL)))))",
+}
 # (role, table) -> (other table, privileges): held exactly while the other table exists, on top of the above.
 # M2 B6b: deleting a report also deletes its Idempotency-Key row.
 CONDITIONAL_TABLE_PRIVILEGES = {(APP_ROLE, "idempotency_keys"): ("feedback", {("DELETE", "")})}
@@ -425,6 +442,13 @@ RESOLVER_POLICIES = {
         ("SELECT", True, (RESOLVER_ROLE,),
          "((status = ANY (ARRAY['bound'::text, 'active'::text])) AND (vapi_call_id IS NOT NULL))", None),
     ("conversations", "conversations_resolver_read"): ("SELECT", True, (RESOLVER_ROLE,), "(ended_at IS NULL)", None),
+}
+# M2 B5c: from 0014 on the resolver sees a bound call only during the hour after its bind.
+BINDING_POLICIES = {
+    ("calls", "calls_resolver_read"):
+        ("SELECT", True, (RESOLVER_ROLE,),
+        "((status = ANY (ARRAY['bound'::text, 'active'::text])) AND (vapi_call_id IS NOT NULL) "
+        "AND (bound_at > (clock_timestamp() - '01:00:00'::interval)))", None),
 }
 # M2 B8a: turns older than 2112 hours, for the purge alone; and who may add which audit event.
 _DUE = "(created_at < (now() - '2112:00:00'::interval))"
@@ -748,6 +772,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     # conversation tables exist (revision 0007 on).
     found.extend(_conversation_trigger_violations(connection))
     found.extend(_brain_violations(connection, brain))
+    binding = _binding_columns(connection)
+    found.extend(_binding_violations(connection, binding))
     # History triggers (M2 B6a): exact and exclusive on each of their tables, while that table exists.
     found.extend(_history_trigger_violations(connection))
 
@@ -756,6 +782,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     found.extend(_policy_violations(connection, present, {**EXACT_POLICIES,
                                                           **(N8_POLICIES if isolated else BEFORE_N8_POLICIES),
                                                           **(RESOLVER_POLICIES if resolver else {}),
+                                                          **(BINDING_POLICIES if resolver and binding else {}),
                                                           **(RETENTION_POLICIES if retention else {})}))
     if retention and "audit_events" not in present:
         found.append("audit_events_missing")
@@ -790,6 +817,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
             other, extra = CONDITIONAL_TABLE_PRIVILEGES.get((role, table), (None, set()))
             if other in present:
                 expected = expected | extra
+            if binding and (role, table) == (APP_ROLE, "calls"):
+                expected = expected | BINDING_PRIVILEGES
             if held.get(role, set()) != expected:
                 found.append(f"table_privileges:{role}:{table}")
     return sorted(set(found))
@@ -916,6 +945,27 @@ def _brain_violations(connection: Connection, brain: set[str]) -> list[str]:
         found += [f"brain_function:{signature}" for signature, body in BRAIN_FUNCTIONS.items()
                   if functions.get(signature) != body]
     return found
+
+
+def _binding_columns(connection: Connection) -> set[str]:
+    return {row[0] for row in _rows(connection, """
+            SELECT a.attname FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema AND c.relname = 'calls' AND a.attname = ANY(:columns) AND NOT a.attisdropped""",
+                                    schema=SCHEMA, columns=list(BINDING_COLUMNS))}
+
+
+def _binding_violations(connection: Connection, present: set[str]) -> list[str]:
+    """M2 B5c: all four columns or none, and the two constraints exactly while they are there."""
+    found = [f"binding_column_missing:{column}" for column in set(BINDING_COLUMNS) - present] if present else []
+    with _catalog_search_path(connection):
+        definitions = dict(_rows(connection, """
+            SELECT k.conname, pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k
+            JOIN pg_catalog.pg_class c ON c.oid = k.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema AND c.relname = 'calls' AND k.conname = ANY(:names)""",
+                                 schema=SCHEMA, names=list(BINDING_CONSTRAINTS)))
+    return found + [f"binding_constraint:{name}" for name, definition in BINDING_CONSTRAINTS.items()
+                    if definitions.get(name) != (definition if present else None)]
 
 
 def _trigger_rows(connection: Connection, tables: list[str]) -> dict:

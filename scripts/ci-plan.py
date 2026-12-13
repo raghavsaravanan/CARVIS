@@ -32,12 +32,13 @@ TESTS = "backend/tests"
 # splitting that file can shorten it. M2 B5a adds db-8 with its three files (~210 s), runs
 # the two files of db-6 at two heads (~270 s) and moves test_b6_migration to db-3 (~240 s).
 # M2 B7a-1 adds db-9 with its two database files (~140 s); M2 B5b adds its one file there (~110 s).
-# M2 B8a adds its one file to db-7 (~90 s).
+# M2 B8a adds its one file to db-7 (~90 s); M2 B5c adds its one file to db-1 (~100 s).
 # A new real-PostgreSQL test file must
 # be added to a shard; left out, it runs in unit, which has no PostgreSQL and requires it, so it fails instead of
 # skipping. Add a shard when any shard exceeds about 8 minutes in CI (each job's timeout is 15 minutes).
 DB_SHARDS = {
-    "db-1": ["test_b1_migrations.py", "test_b2a_migrations.py", "test_b2a_runtime_login.py", "test_b2a_connection.py"],
+    "db-1": ["test_b1_migrations.py", "test_b2a_migrations.py", "test_b2a_runtime_login.py", "test_b2a_connection.py",
+             "test_b5c_call_bind.py"],
     "db-2": ["test_b2b1_identity.py", "test_b2c_v1_postgres.py", "test_b6_evidence.py"],
     "db-3": ["test_b3a_garage.py", "test_b3b_migration.py", "test_b6_migration.py"],
     "db-4": ["test_b3b_vehicles.py", "test_b2b2_context.py"],

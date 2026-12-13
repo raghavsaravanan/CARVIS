@@ -115,6 +115,12 @@ phone-supplied reasons, caller-chosen IDs or exception messages. Uvicorn's own a
 - No credential is needed (vPIC is a free public API). The VIN is sent only to NHTSA and is never logged; responses
   are not stored.
 
+## Vapi ingress version (M2 B5c)
+
+- `CARVIS_VAPI_INGRESS`: `legacy` (default), the only value this build accepts. Any other value, `v2` included, refuses
+  boot in every environment until the live validation (B5e). In `legacy`, `POST /v1/conversations/{id}/calls` and
+  `POST /v1/calls/{id}/bind` answer 503; `/vapi-tool` is unchanged.
+
 ## Runtime roles, runtime login and JWT verification (M2 B2a)
 
 - Migration `0003_runtime_roles` adds `carvis_bootstrap` and `carvis_provisioner` (`NOLOGIN`), revokes

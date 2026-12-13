@@ -970,7 +970,8 @@ def test_an_internal_cascade_cannot_be_imitated(scratch, people, poke):
     assert refused(exc) == ("55000", "conversations_end_only")
     with pytest.raises(psycopg.Error) as exc:
         poke(people, "a", "UPDATE carvis.calls SET status = 'active' WHERE id = '" + c["call"] + "'")
-    assert refused(exc) == ("55000", "calls_end_only")
+    # From 0014 on (M2 B5c) this is a provider confirmation, and the owner is checked first.
+    assert refused(exc) in (("55000", "calls_end_only"), ("42501", "calls_owner_only"))
     for statement, constraint in (
             (f"UPDATE carvis.conversations SET ended_at = now(), end_reason = 'vehicle_archived' "
              f"WHERE id = '{c['conversation']}'", "conversations_owner_only"),

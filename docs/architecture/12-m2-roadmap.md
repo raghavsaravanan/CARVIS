@@ -49,7 +49,7 @@ Parallel: M3 corpus work after the B7 contract; iOS M4 consumes the contracts fr
 | --- | --- | --- |
 | B5a | N-8: transcripts readable only by their user (migration `0010_transcript_isolation`) | No behaviour change for any route |
 | B5b | `POST /v1/conversations` and `resolve_call` | Additive route |
-| B5c | Starting, binding and ending a call, with the provider check | Off everywhere until B5e; only automated tests run it |
+| B5c | Starting, binding and ending a call, with two provider checks (migration `0014_call_bind`) | Off everywhere until B5e; only automated tests run it |
 | B5d | `/vapi-tool` version 2 | Off everywhere until B5e; only automated tests run it |
 | B5e | Live validation (G-V1…G-V6, spoken output, audio cut-off), real fixtures, assistant configuration, activation | Only after the live validation |
 

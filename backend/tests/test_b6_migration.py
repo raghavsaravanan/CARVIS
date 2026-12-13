@@ -8,7 +8,9 @@ helpers here (``head``, ``turn_in``, ``ref_in``, ``tenant_only_policies``) are s
 """
 from __future__ import annotations
 
+import importlib.util
 import uuid
+from pathlib import Path
 
 import psycopg
 import pytest
@@ -46,6 +48,17 @@ def turn_in(conn, call, tool="t-1", question=None, answer=None, outcome="answere
 def ref_in(conn, turn, evidence=None, version=1, digest=DIGEST) -> None:
     conn.execute("INSERT INTO carvis.evidence_references (turn_id, evidence_id, state_version, digest) "
                  "VALUES (%s, %s, %s, %s)", (turn, str(evidence or uuid.uuid4()), version, digest))
+
+
+def made_up_citations(scratch) -> None:
+    """Let ``evidence_references`` name evidence that does not exist, as before 0011. The suites that need a later schema for the
+    store but not the knowledge tables use it; what a citation may name is tested in ``test_b7a_knowledge.py``."""
+    path = Path(__file__).parents[1] / "migrations/versions/0011_knowledge.py"
+    spec = importlib.util.spec_from_file_location("knowledge_0011", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _sql(scratch.db_admin, f"ALTER TABLE carvis.evidence_references DROP CONSTRAINT {module.CITATION_KEY}",
+         module._citation_function_0008())
 
 
 def released_with_refs(scratch, people, who, call, count=1, tool="t-1") -> tuple[str, list[str]]:

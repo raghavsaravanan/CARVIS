@@ -66,7 +66,7 @@ CODES = (NOT_FOUND, VEHICLE_ARCHIVED, SNAPSHOT_STALE, CONVERSATION_ENDED, CALL_N
 
 _REFUSALS: dict[str, str] = {"conversations_one_open_per_user": CONVERSATION_CONFLICT,
                              "conversations_ended_is_terminal": CONVERSATION_ENDED,
-                             "calls_ended_is_terminal": CALL_NOT_CURRENT}
+                             "calls_ended_is_terminal": CALL_NOT_CURRENT, "calls_bind_once": CALL_NOT_CURRENT}
 for _table in ("conversations", "calls", "turns", "webhook_events", "vehicles"):
     _REFUSALS[f"{_table}_read_committed"] = ISOLATION_UNSUPPORTED
 for _table in ("conversations", "calls", "turns", "webhook_events"):
@@ -108,6 +108,9 @@ VEHICLE_KEYS = frozenset({"vehicle", "vehicle_summary", "vehicle_on_file", "conf
 # --- statements (module constants; tests replay them on raw connections) --------------------------------
 
 OPEN_CALL = "('created', 'bound', 'active')"
+# The call's part of "current call" (M2 B5c; the admit triggers of 0014 use the same condition): the last provider answer
+# "this call is live" still counts, or the call is one that no provider knows. A bound call is not current yet.
+CURRENT_CALL = "(k.status = 'created' OR (k.status = 'active' AND k.live_until > clock_timestamp()))"
 CONVERSATION_COLUMNS = ("c.id, c.workspace_id, c.vehicle_snapshot_id, c.created_at, c.last_activity_at, c.ended_at, "
                         "c.end_reason, c.work_component, c.work_operation, c.work_spec_type, c.pending_question, "
                         "c.grounded_turn_id, c.visual_hypothesis, c.state_version")
@@ -133,7 +136,7 @@ CAPTURE = ("SELECT k.id, k.generation, k.conversation_id, k.workspace_id, s.id, 
            "JOIN carvis.conversations AS c ON c.id = k.conversation_id AND c.workspace_id = k.workspace_id "
            "JOIN carvis.vehicle_snapshots AS s ON s.id = c.vehicle_snapshot_id AND s.workspace_id = c.workspace_id "
            "JOIN carvis.vehicles AS v ON v.id = s.vehicle_id AND v.workspace_id = s.workspace_id "
-           f"WHERE k.id = :call AND c.user_id = :u AND k.workspace_id = ANY(:ws) AND k.status IN {OPEN_CALL} "
+           f"WHERE k.id = :call AND c.user_id = :u AND k.workspace_id = ANY(:ws) AND {CURRENT_CALL} "
            "AND c.ended_at IS NULL AND v.archived_at IS NULL AND v.version = s.vehicle_version")
 INSERT_TURN = ("INSERT INTO carvis.turns (call_id, tool_call_id, question_text, answer_text, outcome, refusal_reason, "
                "latency_ms) VALUES (:call, :tool_call_id, :question_text, :answer_text, :outcome, :refusal_reason, "
@@ -143,7 +146,7 @@ INSERT_EVIDENCE = ("INSERT INTO carvis.evidence_references (turn_id, evidence_id
                    "VALUES (:turn, :evidence_id, :state_version, :digest)")
 INSERT_EVENT = ("INSERT INTO carvis.webhook_events (call_id, event_key, response) "
                 "VALUES (:call, :event_key, CAST(:response AS jsonb))")
-# A replay answers only while the call is current: call open, conversation open, vehicle not archived and still at the
+# A replay answers only while the call is current: CURRENT_CALL, conversation open, vehicle not archived and still at the
 # snapshot's version. A plain read; it writes nothing.
 REPLAY = ("SELECT e.response FROM carvis.webhook_events AS e "
           "JOIN carvis.calls AS k ON k.id = e.call_id AND k.workspace_id = e.workspace_id "
@@ -151,7 +154,7 @@ REPLAY = ("SELECT e.response FROM carvis.webhook_events AS e "
           "JOIN carvis.vehicle_snapshots AS s ON s.id = c.vehicle_snapshot_id AND s.workspace_id = c.workspace_id "
           "JOIN carvis.vehicles AS v ON v.id = s.vehicle_id AND v.workspace_id = s.workspace_id "
           "WHERE e.call_id = :call AND e.event_key = :event_key AND c.user_id = :u AND e.workspace_id = ANY(:ws) "
-          f"AND k.status IN {OPEN_CALL} AND c.ended_at IS NULL AND v.archived_at IS NULL "
+          f"AND {CURRENT_CALL} AND c.ended_at IS NULL AND v.archived_at IS NULL "
           "AND v.version = s.vehicle_version")
 # update_state's locks, in the global order (vehicle, conversation, call); then a conditional update.
 LOCK_VEHICLE = ("SELECT v.archived_at, v.version FROM carvis.vehicles AS v "
@@ -161,6 +164,40 @@ LOCK_CONVERSATION = ("SELECT c.ended_at FROM carvis.conversations AS c WHERE c.i
 LOCK_CALL = ("SELECT k.status FROM carvis.calls AS k WHERE k.id = :call AND k.conversation_id = :conversation "
              "FOR SHARE")
 STATE_LOCKS = (LOCK_VEHICLE, LOCK_CONVERSATION, LOCK_CALL)
+# Asked after the locks are held, so the time spent waiting for them counts.
+CALL_IS_CURRENT = f"SELECT 1 FROM carvis.calls AS k WHERE k.id = :call AND {CURRENT_CALL}"
+
+# --- binding a call to its Vapi call (M2 B5c; used by api_v1.calls) ---------------------------------------
+
+START_CALL = ("INSERT INTO carvis.calls (conversation_id, bind_nonce_hash) VALUES (:conversation, :nonce_hash) "
+              "RETURNING id, generation, bind_expires_at")
+# The caller's own call in every status: what is over or has changed is data here, never a filter.
+BIND_READ = ("SELECT k.generation, k.status, k.vapi_call_id, k.bind_nonce_hash, k.workspace_id, k.conversation_id, "
+             "s.vehicle_id, k.bind_expires_at > clock_timestamp() AS nonce_alive, "
+             "k.bound_at <= clock_timestamp() - interval '1 hour' AS too_old, c.ended_at IS NOT NULL AS conversation_over, "
+             "v.archived_at IS NOT NULL AS archived, v.version <> s.vehicle_version AS edited FROM carvis.calls AS k "
+             "JOIN carvis.conversations AS c ON c.id = k.conversation_id AND c.workspace_id = k.workspace_id "
+             "JOIN carvis.vehicle_snapshots AS s ON s.id = c.vehicle_snapshot_id AND s.workspace_id = c.workspace_id "
+             "JOIN carvis.vehicles AS v ON v.id = s.vehicle_id AND v.workspace_id = s.workspace_id "
+             "WHERE k.id = :call AND c.user_id = :u AND k.workspace_id = ANY(:ws)")
+_OWN_OPEN_CONVERSATION = (
+    "FROM carvis.conversations AS c "
+    "JOIN carvis.vehicle_snapshots AS s ON s.id = c.vehicle_snapshot_id AND s.workspace_id = c.workspace_id "
+    "JOIN carvis.vehicles AS v ON v.id = s.vehicle_id AND v.workspace_id = s.workspace_id "
+    "WHERE k.id = :call AND k.workspace_id = ANY(:ws) AND c.id = k.conversation_id AND c.workspace_id = k.workspace_id "
+    "AND c.user_id = :u AND c.ended_at IS NULL AND v.archived_at IS NULL AND v.version = s.vehicle_version ")
+# After LOCK_VEHICLE and LOCK_CONVERSATION. The database sets bound_at.
+BIND_CALL = ("UPDATE carvis.calls AS k SET status = 'bound', vapi_call_id = :vapi_call_id, bind_nonce_hash = NULL "
+             f"{_OWN_OPEN_CONVERSATION}AND k.status = 'created' AND k.vapi_call_id IS NULL "
+             "AND k.bind_nonce_hash = :nonce_hash AND k.bind_expires_at > clock_timestamp() RETURNING k.id")
+# Only right after Vapi said that this call is live. The database sets live_until: a minute, never past the hour.
+CONFIRM_CALL = ("UPDATE carvis.calls AS k SET status = 'active' "
+                f"{_OWN_OPEN_CONVERSATION}AND k.status IN ('bound', 'active') AND k.vapi_call_id = :vapi_call_id "
+                "AND k.bound_at > clock_timestamp() - interval '1 hour' RETURNING k.id")
+VAPI_CALL_TAKEN = "calls_vapi_call_id_key"
+# The actor, the time and the proof that the call is the caller's are the database's (0013).
+INSERT_BIND_CONFLICT = ("INSERT INTO carvis.audit_events (workspace_id, action, target_id, request_id) "
+                        "VALUES (:wsid, 'call_bind_conflict', :call, :request_id)")
 
 
 def update_conversation(fields: tuple[str, ...]) -> str:
@@ -657,9 +694,10 @@ class DurableConversationStore:
                 "conversation": capture.conversation_id, "u": user.user_id, "ws": workspaces})).first()
             call = (await session.execute(text(LOCK_CALL), {
                 "call": capture.call_id, "conversation": capture.conversation_id})).first()
+            live = (await session.execute(text(CALL_IS_CURRENT), {"call": capture.call_id})).first()
             current = (vehicle is not None and vehicle[0] is None and vehicle[1] == capture.vehicle_version
                        and conversation is not None and conversation[0] is None
-                       and call is not None and call[0] in ("created", "bound", "active"))
+                       and call is not None and live is not None)
             if current:
                 result, error = await self._write(session, update_conversation(tuple(params)), {
                     "conversation": capture.conversation_id, "call": capture.call_id, "u": user.user_id,

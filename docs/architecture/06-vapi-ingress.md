@@ -47,12 +47,23 @@ requirements; what is not validated stays disabled and inaccessible outside the 
    - **F2 — provider-confirmed linkage:** the server fetches the call from Vapi with its private key
      (3 s timeout) and requires, in **Vapi's own record**, our environment's assistant ID, a call that
      has not ended and is recent, and the one-time `bind_nonce` (256-bit, stored hashed, single use,
-     60 s TTL) minted for this row. The nonce is checked against Vapi's response, never against the
+     60 s TTL) minted for this row. B5c also requires that the record's overrides hold only our two
+     variables and that it has no field outside a fixed list, so a client cannot have changed the prompt, a
+     tool or the server. The nonce is checked against Vapi's response, never against the
      webhook payload or LLM output. An attacker submitting another user's `vapi_call_id` fails because
      that call carries the other row's nonce and is normally already bound.
    - **F3 — unbound and unique:** an atomic `UPDATE … WHERE status='created' AND vapi_call_id IS NULL`
      with a UNIQUE constraint; conflict returns 409 and writes an audit event; the nonce is consumed in
      the same transaction.
+
+   **After F3 Vapi is asked a second time** (B5c), because the call may have ended before the row was
+   written, with nobody to tell. Only this answer makes the call `active`. It counts for 60 s
+   (`live_until`, set by the database) and is renewed by later checks (B5d), never past one hour after the
+   bind. So a call whose end Vapi did not report stays usable for at most 60 s (ADR-0005).
+
+   **Nothing of this runs yet.** No setting turns it on before the live validation (B5e): starting and
+   binding a call answer 503, and only tests give the code a provider, an in-memory one.
+
    Preferred stronger variant if G-V5 passes: the **server creates the Vapi call** and learns
    `vapi_call_id` first-hand, so no client assertion exists.
 3. **Fail closed.** Vapi unreachable, metadata not retrievable (for example Zero Data Retention), or
