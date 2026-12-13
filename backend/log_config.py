@@ -116,7 +116,7 @@ FIELD_POLICY: dict[str, Rule] = {
     # Measurements, flags and counts.
     **dict.fromkeys(("bytes", "confidence", "elapsed_ms", "generation", "has_opening_question", "has_query",
                      "has_vehicle", "makes", "min_score", "models", "page", "payload_keys", "query_chars",
-                     "score", "tool_calls", "triples", "years"), MEASURE),
+                     "rows", "score", "tool_calls", "triples", "years"), MEASURE),
     # Server-generated identifiers and names, by exact shape.
     "session": _matching(_SESSION_PREFIX),
     "request_id": _matching(_REQUEST_ID),

@@ -37,6 +37,9 @@ MARKER_0010 = "carvis:managed-by-migration:0010"
 # M2 B5b (revision 0012_conversation_start): owns only resolve_call(), the webhook's one read before a tenant exists.
 RESOLVER_ROLE = "carvis_resolver"
 MARKER_0012 = "carvis:managed-by-migration:0012"
+# M2 B8a (revision 0013_retention): owns only purge_expired(), which clears turn text at 88 days (D-4).
+MAINTENANCE_ROLE = "carvis_maintenance"
+MARKER_0013 = "carvis:managed-by-migration:0013"
 # Issuer and host roles that may exist on a hosted PostgreSQL (Supabase); they must hold nothing on
 # CARVIS objects (ADR-0002). Revoked only where they exist.
 ISSUER_ROLES = ("anon", "authenticated", "service_role")

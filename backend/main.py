@@ -1158,9 +1158,18 @@ async def lifespan(app: FastAPI):
     app.state.readiness = ReadinessProbe.from_settings(settings, expected_head())
     # /v1 (M2 B2c): request engine, session factory, verifier and login gate; nothing connects at boot.
     app.state.v1 = build_v1_runtime(settings)
+    # The retention purge (M2 B8a): one pass now and one every hour. It never delays or stops the start.
+    retention = None
+    if settings.database_ready_to_probe:
+        from db.retention import Retention
+
+        retention = Retention(settings.database_url)
+        retention.start()
     try:
         yield
     finally:
+        if retention is not None:
+            await retention.close()
         await app.state.v1.close()
         app.state.v1 = None
         await app.state.readiness.close()
