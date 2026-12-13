@@ -329,7 +329,8 @@ Autonomous iteration is bounded; the budget never waives a mandatory review or a
 - **Round.** One round is every required reviewer class reviewing one pinned candidate. A renewed
   review is a round. The T3/T4 design review is one round, by both reviewer classes, before
   implementation; it is outside the implementation budget, but the time budget and stopping
-  conditions apply to it, and needing a second design round is a stop.
+  conditions apply to it, and needing a second design round is a stop, except under "Standing continuation
+  for M2 and M3" below.
 - **Renewal.** The tier's renewal requirement is unchanged: delta for T1 and T2, always full for T3
   and T4. Focused verification of a correction (rerunning the affected tests, a reviewer's targeted
   check of the corrected paths) may precede a required renewal but never replaces it. A full renewal
@@ -397,6 +398,29 @@ Autonomous iteration is bounded; the budget never waives a mandatory review or a
   draft PR may record open blocking findings, marked not merge-ready, but only after the packet,
   every required review and every mandatory check have run on that candidate and every gate for
   opening a draft PR is met. It never substitutes for a review, packet or check that did not run.
+
+### Standing continuation for M2 and M3
+
+On 2026-12-12 the owner authorized M2 and M3 packages to continue without a separate approval for each
+further round. This changes who must be asked, never what must be proven.
+
+- **What no longer waits for the owner:** a further design or implementation review round, and the
+  correction before it, when the only reason to stop is the round count, the time budget or a
+  recurring defect category.
+- **What replaces the stop.** Before each such round the checkpoint records the merged blocking
+  findings, the class analysis and the correction. When a defect category recurs, or a third round
+  still finds blocking defects, the record also answers in writing whether the approach itself is
+  wrong: which simpler or different design would remove the whole category, and why it is or is not
+  adopted. Patching the instance again without that answer is not allowed.
+- **What is unchanged:** every reviewer class, full renewal for T3 and T4, the severity rubric, the
+  mutation checks and all mandatory gates. A package is complete only when every required reviewer
+  approves the same pinned candidate.
+- **What still stops for the owner:** reviewers who disagree on what a rule requires; a correction that
+  would change a safety or review mechanism; a scope expansion; an unexpected permission escalation;
+  and every decision reserved to the owner. Those include merging, explicit acceptance of the D-13
+  evidence protocol before any dependent implementation (approving or merging a pull request is not that
+  acceptance), live provider calls and changes (D-9), purchases, and changes to live databases.
+- The authorization ends when M3 is complete or the owner withdraws it. Other work keeps the rules above.
 
 ### Handoff and workflow record
 
