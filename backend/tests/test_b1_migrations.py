@@ -32,7 +32,7 @@ PASSWORD = "b1-scratch-Pw-7731"
 # These tests cover the B1 revisions; they migrate to the B1 head explicitly so later revisions
 # (tested in test_b2a_*.py) do not change what they assert.
 B1_HEAD = "0002_roles"
-SHIPPED_HEAD = "0010_transcript_isolation"
+SHIPPED_HEAD = "0011_knowledge"
 
 
 # --- History (no database) ----------------------------------------------------------------------
@@ -132,8 +132,7 @@ def _drop_cluster_objects(admin: str) -> None:
             _sql(admin, f"DROP ROLE {role}")
 
 
-@pytest.fixture
-def scratch(admin_url):
+def scratch_database(admin_url):
     """A fresh database; all CARVIS roles and test logins are removed before and after."""
     name = f"carvis_b1_{uuid.uuid4().hex[:10]}"
     databases = [name]
@@ -159,6 +158,11 @@ def scratch(admin_url):
     for database in databases:
         _sql(admin_url, f"DROP DATABASE IF EXISTS {database} WITH (FORCE)")
     _drop_cluster_objects(admin_url)
+
+
+@pytest.fixture
+def scratch(admin_url):
+    yield from scratch_database(admin_url)
 
 
 def alembic(url: str, *args: str) -> subprocess.CompletedProcess:

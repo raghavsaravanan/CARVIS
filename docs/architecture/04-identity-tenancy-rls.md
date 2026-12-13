@@ -24,8 +24,10 @@ JWKS path, claims), which B2 tests only against a fake JWKS.
    whether the object exists elsewhere.
 4. Roles (owner, admin, member) live in the application; V1 is effectively owner-only personal
    workspaces plus operator-provisioned shop association.
-5. Brain scope is server-derived: `brain_scopes = ["global"] + the caller's workspaces with an active
-   shop-licensed corpus`. Clients cannot influence it.
+5. Evidence scope is server-derived, per conversation, never from every workspace the caller belongs to:
+   `carvis.brain_scope_ids(workspace)` returns the global scope plus the scope of the conversation's workspace; for a
+   synthetic (Stage S) workspace only its own scope; and nothing for a workspace the caller is not in (B7a-1, D-20).
+   Clients cannot influence it. `evidence_references_admit` refuses a citation outside those scopes.
 
 ## Row-level security (second layer)
 

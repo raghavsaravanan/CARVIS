@@ -613,6 +613,7 @@ def test_write_error_maps_only_vehicle_checks_to_invalid_attributes():
 
     assert _write_error(error("23514", "vehicles_year_range")).reason == "invalid_attributes"
     assert _write_error(error("23514", "vehicles_identity_immutable")).reason == "invalid_attributes"
+    assert _write_error(error("23514", "vehicles_synthetic_identity")).reason == "invalid_attributes"  # M2 B7a-1
     for name in ("conversations_ended_has_no_state", "calls_ended_state", "conversations_test_no_end", None):
         assert _write_error(error("23514", name)) is None, name
     assert _write_error(error("55000", "vehicles_read_committed")) is None

@@ -55,10 +55,15 @@ it the only violation is a role that a later revision creates:
   its grants are required. So a restored old set is a violation, even when it is complete. Both sets are exact, with
   every policy on the tables concerned, because permissive policies are OR-ed. Without a recorded revision the old set
   applies only while no conversation table exists;
+- while ``carvis.brain_scopes`` exists (M2 B7a-1, revision 0011 on), every :data:`BRAIN_TABLES` table exists with forced
+  RLS (by name: most have no ``workspace_id``), exact privileges, policies and triggers; ``brain_scope_ids`` has its exact
+  ACL; :data:`BRAIN_FUNCTIONS` are unchanged; :data:`BRAIN_CONSTRAINTS` (what keeps every real source out, and the two
+  partitions apart) are there, validated and unchanged; and ``vehicles`` and ``workspaces`` carry their :data:`SYNTHETIC_TRIGGERS`. Without ``brain_scopes`` any of
+  these tables, constraints and triggers is unexpected;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, so a later migration that rewrites the list fails instead of breaking keyed feedback.
 
-The policy, operation and trigger rules compare ``pg_get_expr``, ``pg_get_constraintdef`` and ``pg_get_triggerdef``
+The policy, constraint, operation and trigger rules compare ``pg_get_expr``, ``pg_get_constraintdef`` and ``pg_get_triggerdef``
 text, whose schema qualification follows ``search_path``. They are read with only ``pg_catalog`` on the path, so a
 same-named function or operator in another schema can never be rendered like the built-in one; the caller's
 ``search_path`` is restored afterwards.
@@ -86,6 +91,9 @@ IDENTITY_TABLES = ("users", "workspaces", "memberships")
 # Tenant tables with exact privileges (M2 B3a). Every table with workspace_id needs forced RLS regardless.
 TENANT_TABLES = ("vehicles", "vehicle_snapshots", "idempotency_keys", "conversations", "calls", "turns",
                  "webhook_events", "evidence_references", "feedback")
+# The knowledge tables (M2 B7a-1). They exist together or not at all.
+BRAIN_TABLES = ("brain_scopes", "source_documents", "source_rights", "document_revisions", "source_fragments",
+                "vocabulary", "evidence_records", "evidence_dependencies")
 # These roles are NOLOGIN, unprivileged and own nothing, except that a definer owner owns its routines.
 CHECKED_ROLES = (APP_ROLE, WORKER_ROLE, BOOTSTRAP_ROLE, PROVISIONER_ROLE)
 # 0003_runtime_roles completes the roles and closes the metadata schema: the privilege model starts there.
@@ -107,6 +115,10 @@ EXACT_ROUTINE_ACLS = {
 # From 0005_garage (carvis.vehicles present), carvis_app inserts rows whose id defaults to uuid_v7() (doc 04).
 GARAGE_ROUTINE_ACLS = {
     f"{SCHEMA}.uuid_v7()": EXACT_ROUTINE_ACLS[f"{SCHEMA}.uuid_v7()"] | {f"{APP_ROLE}=X/{OWNER_ROLE}"},
+}
+# From 0011_knowledge (carvis.brain_scopes present).
+BRAIN_ROUTINE_ACLS = {
+    f"{SCHEMA}.brain_scope_ids(pg_catalog.uuid)": {f"{OWNER_ROLE}=X/{OWNER_ROLE}", f"{APP_ROLE}=X/{OWNER_ROLE}"},
 }
 # (table, trigger function, tgtype) that must exist and be enabled while the table exists. tgtype bits
 # (PostgreSQL trigger.h): ROW 1, BEFORE 2, INSERT 4, DELETE 8, UPDATE 16, TRUNCATE 32.
@@ -139,7 +151,20 @@ OTHER_ALLOWED_TRIGGERS = {("vehicles", "vehicles_guard")}
 HISTORY_TRIGGERS = (
     ("evidence_references", "evidence_references_admit", "evidence_references_admit", 1 | 2 | 4, (), None),
     ("feedback", "feedback_admit", "feedback_admit", 1 | 2 | 4, (), None),
+    # M2 B7a-1: no Brain row is ever changed, and its checks run at INSERT.
+    *((table, f"{table}_immutable", "brain_immutable", 1 | 2 | 8 | 16, (), None) for table in BRAIN_TABLES),
+    *((table, f"{table}_no_truncate", "brain_immutable", 2 | 32, (), None) for table in BRAIN_TABLES),
+    *((table, f"{table}_admit", f"{table}_admit", 1 | 2 | 4, (), None)
+      for table in ("source_rights", "source_fragments", "evidence_records", "evidence_dependencies")),
+    ("evidence_records", "evidence_records_link", "evidence_records_link", 1 | 4, (), None),
 )
+# M2 B7a-1 (D-20), the same row shape: on tables that are older than carvis.brain_scopes, required exactly while it
+# exists and unexpected without it.
+SYNTHETIC_TRIGGERS = (
+    ("vehicles", "vehicles_synthetic_identity", "vehicles_synthetic_identity", 1 | 2 | 4 | 16, (), None),
+    ("workspaces", "workspaces_synthetic_immutable", "workspaces_synthetic_immutable", 1 | 2 | 16, (), None),
+)
+WORKSPACE_TRIGGERS = {"workspaces_owner_immutable"}  # M2 B2b-1
 _VEHICLE_ATTRIBUTES = ("trim", "engine", "transmission", "drivetrain", "wheel_size", "market", "production_date",
                        "production_plant")
 # (role, table) -> set of (privilege, column or "" for table level). Roles not listed for a table
@@ -197,6 +222,11 @@ EXACT_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     # M2 B6b. carvis_app supplies the turn and the category, and may delete (its policy: only the user's own reports).
     (APP_ROLE, "feedback"): {("SELECT", ""), ("DELETE", "")} | {("INSERT", c) for c in ("turn_id", "kind")},
     (WORKER_ROLE, "feedback"): {("SELECT", "")},
+    # M2 B7a-1. Read only, for carvis_app only. No ``reference`` of a source's rights: it can name a contract or a person.
+    **{(APP_ROLE, table): {("SELECT", "")} for table in BRAIN_TABLES if table != "source_rights"},
+    (APP_ROLE, "source_rights"): {("SELECT", c) for c in (
+        "document_id", "ordinal", "basis", "allow_store", "allow_cloud_parse", "allow_external_model", "allow_excerpt",
+        "created_at")},
     # M2 B5a. The archive cascade: no text column.
     (CASCADE_ROLE, "vehicles"): {("SELECT", c) for c in ("id", "workspace_id", "archived_at", "archived_xact")},
     (CASCADE_ROLE, "vehicle_snapshots"): {("SELECT", c) for c in ("id", "workspace_id", "vehicle_id")},
@@ -218,6 +248,14 @@ CONDITIONAL_TABLE_PRIVILEGES = {(APP_ROLE, "idempotency_keys"): ("feedback", {("
 _TENANT_EXPR = "(workspace_id = ANY ((NULLIF(current_setting('app.workspace_ids'::text, true), ''::text))::uuid[]))"
 _USER_EXPR = "(user_id = (NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)"
 _OWN_EXPR = f"({_TENANT_EXPR} AND {_USER_EXPR})"
+_VERIFIED_EXPR = "(NULLIF(current_setting('app.user_id'::text, true), ''::text) IS NOT NULL)"
+
+
+def _parent_visible(table: str, parent: str, link: str) -> str:
+    """A Brain row's parent is visible, as PostgreSQL 16 renders it."""
+    return f"(EXISTS ( SELECT 1\n   FROM {SCHEMA}.{parent} p\n  WHERE (p.id = {table}.{link})))"
+
+
 # (table, policy) -> (command, permissive, roles, USING, WITH CHECK); checked while the table exists.
 EXACT_POLICIES = {
     ("idempotency_keys", "idempotency_keys_own_read"): ("SELECT", True, (APP_ROLE,), _OWN_EXPR, None),
@@ -237,6 +275,60 @@ EXACT_POLICIES = {
          f"({_TENANT_EXPR} AND (EXISTS ( SELECT 1\n   FROM {SCHEMA}.turns t\n  WHERE ((t.id = "
          "evidence_references.turn_id) AND (t.workspace_id = evidence_references.workspace_id)))))", None),
     ("evidence_references", "evidence_references_tenant_insert"): ("INSERT", True, (APP_ROLE,), None, _TENANT_EXPR),
+    # M2 B7a-1: a global scope or one of the workspaces of the context, for a verified user; a child with its parent.
+    ("brain_scopes", "brain_scopes_read"):
+        ("SELECT", True, (APP_ROLE,), f"({_VERIFIED_EXPR} AND ((kind = 'global'::text) OR {_TENANT_EXPR}))", None),
+    ("vocabulary", "vocabulary_read"): ("SELECT", True, (APP_ROLE,), _VERIFIED_EXPR, None),
+    **{(table, f"{table}_read"): ("SELECT", True, (APP_ROLE,), _parent_visible(table, parent, link), None)
+       for table, parent, link in (
+           ("source_documents", "brain_scopes", "scope_id"), ("source_rights", "source_documents", "document_id"),
+           ("document_revisions", "source_documents", "document_id"),
+           ("source_fragments", "document_revisions", "revision_id"),
+           ("evidence_records", "brain_scopes", "scope_id"), ("evidence_dependencies", "evidence_records", "record_id"))},
+}
+# M2 B7a-1: (table, constraint) -> ``pg_get_constraintdef``, which also says NOT VALID. ``source_documents_synthetic_only``
+# refuses every real source only because the marker it tests is the scope's, and the scope's is its workspace's: three
+# constraints together.
+_SCOPE_KEY = f"FOREIGN KEY (scope_id, synthetic) REFERENCES {SCHEMA}.brain_scopes(id, synthetic) ON DELETE RESTRICT"
+BRAIN_CONSTRAINTS = {
+    ("workspaces", "workspaces_synthetic_shop"): "CHECK (((NOT synthetic) OR (kind = 'shop'::text)))",
+    ("source_documents", "source_documents_synthetic_only"): "CHECK (synthetic)",
+    ("source_documents", "source_documents_scope_fk"): _SCOPE_KEY,
+    ("brain_scopes", "brain_scopes_workspace_fk"):
+        f"FOREIGN KEY (workspace_id, synthetic) REFERENCES {SCHEMA}.workspaces(id, synthetic) ON DELETE RESTRICT",
+    ("brain_scopes", "brain_scopes_shape"):
+        "CHECK (\nCASE kind\n    WHEN 'global'::text THEN ((workspace_id IS NULL) AND (NOT synthetic) AND "
+        "(id = '00000000-0000-7000-8000-000000000001'::uuid))\n    ELSE (workspace_id IS NOT NULL)\nEND)",
+    ("evidence_records", "evidence_records_scope_fk"): _SCOPE_KEY,
+    ("evidence_records", "evidence_records_synthetic_make"): "CHECK ((synthetic = (make = 'simmotors'::text)))",
+    ("evidence_references", "evidence_references_evidence_fk"):
+        f"FOREIGN KEY (evidence_id, digest) REFERENCES {SCHEMA}.evidence_records(id, digest) ON DELETE RESTRICT",
+}
+# The functions of 0011: SHA-256 of language, definer flag, volatility, settings and body. They decide who sees which
+# knowledge and what may be cited, so a changed or a missing one is a violation.
+BRAIN_FUNCTIONS = {
+    "carvis.brain_immutable()":
+        "f4b03eea39050b587c0d3ef74a3c1fb6a776d85574e1c833a92020b7afbecc23",
+    "carvis.brain_scope_ids(pg_catalog.uuid)":
+        "58c895414a1618bfdcca4a44bd7f335758c5bc3f757999fd2c170c9e35f29e49",
+    "carvis.brain_text_allowed(pg_catalog.uuid)":
+        "71f771dec56379eb619037c90b9d467a908f813b8561c1ce71ede6c535d50178",
+    "carvis.evidence_dependencies_admit()":
+        "77d20fb554e63537b2ed534282b0f79ea788302644a864379f9a3ebe3bd5f7f4",
+    "carvis.evidence_records_admit()":
+        "b3469499b2a1edfc694b07f487c716c1c40653c1077c58a783e779cd2ee12ff0",
+    "carvis.evidence_records_link()":
+        "eb03d5a1e14c46cf389b07c91d811726ed1dee985b970c6739d0341f92441d01",
+    "carvis.evidence_references_admit()":
+        "69d7cd584f9c4ffb1cf276407fd5f6ff6d5a1695c842c0717810e838493c1599",
+    "carvis.source_fragments_admit()":
+        "c4dc0261c7e2201bda462f6f63be8c7e4982feffe3e4c1880db5922b5a0c9076",
+    "carvis.source_rights_admit()":
+        "cd1e5d5ef1b9ba0214df6cef56136c183221ebe59353b8fc503c7cd834a1d62f",
+    "carvis.vehicles_synthetic_identity()":
+        "bbc3637d3b4fb6f54cc005b3b0b5a08688dd084ea582916edfbef6844411995f",
+    "carvis.workspaces_synthetic_immutable()":
+        "37a7bdc685c346d42eae29d93c6cd9e8a31766ed53b9eb682c768d524cacb98e",
 }
 # Policies of EXACT_POLICIES that also need another table to exist.
 CONDITIONAL_POLICIES = {("idempotency_keys", "idempotency_keys_own_feedback_delete"): "feedback"}
@@ -399,7 +491,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
               AND (c.relname = ANY(:identity) OR EXISTS (
                    SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid
                    AND a.attname = 'workspace_id' AND NOT a.attisdropped))""",
-                                       schema=SCHEMA, identity=list(IDENTITY_TABLES)):
+                                       schema=SCHEMA, identity=[*IDENTITY_TABLES, *BRAIN_TABLES]):
         if not (enabled and forced):
             found.append(f"rls_not_forced:{name}")
 
@@ -544,7 +636,9 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     garage_present = bool(_rows(connection, """
             SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = :schema AND c.relname = 'vehicles' AND c.relkind = 'r'""", schema=SCHEMA))
-    routine_acls = {**EXACT_ROUTINE_ACLS, **(GARAGE_ROUTINE_ACLS if garage_present else {})}
+    brain = _tables(connection, BRAIN_TABLES)
+    routine_acls = {**EXACT_ROUTINE_ACLS, **(GARAGE_ROUTINE_ACLS if garage_present else {}),
+                    **(BRAIN_ROUTINE_ACLS if "brain_scopes" in brain else {})}
     for signature, expected in routine_acls.items():
         # Matched through the catalog (to_regprocedure needs USAGE on the schema).
         rows = _rows(connection, "SELECT ARRAY(SELECT pg_catalog.unnest(p.proacl)::text ORDER BY 1) "
@@ -589,11 +683,12 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     # Conversation triggers (M2 B4): exact, and the only non-internal triggers on their tables, while the
     # conversation tables exist (revision 0007 on).
     found.extend(_conversation_trigger_violations(connection))
+    found.extend(_brain_violations(connection, brain))
     # History triggers (M2 B6a): exact and exclusive on each of their tables, while that table exists.
     found.extend(_history_trigger_violations(connection))
 
     # Exact privileges on the identity and tenant tables.
-    present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES])
+    present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES]) | brain
     found.extend(_policy_violations(connection, present, {**EXACT_POLICIES,
                                                           **(N8_POLICIES if isolated else BEFORE_N8_POLICIES)}))
     if isolated:
@@ -697,8 +792,50 @@ def _conversation_trigger_violations(connection: Connection) -> list[str]:
         if (a_schema, a_function, a_tgtype, a_when, a_columns) != (schema, function, tgtype, when, columns) \
                 or a_enabled not in ("O", "A"):
             found.append(f"conversation_trigger:{key[0]}:{key[1]}")
-    for key in sorted(set(present) - set(expected) - OTHER_ALLOWED_TRIGGERS):
+    # The synthetic triggers have their own rule (_brain_violations), which also runs without conversation tables.
+    for key in sorted(set(present) - set(expected) - OTHER_ALLOWED_TRIGGERS - {t[:2] for t in SYNTHETIC_TRIGGERS}):
         found.append(f"unexpected_trigger:{key[0]}:{key[1]}")
+    return found
+
+
+def _brain_violations(connection: Connection, brain: set[str]) -> list[str]:
+    """What M2 B7a-1 added outside the per-table rules: the set of tables, the constraints that keep real sources out
+    and the partitions apart, and the triggers on two older tables."""
+    shipped = "brain_scopes" in brain
+    found = [f"brain_table_missing:{table}" for table in set(BRAIN_TABLES) - brain] if shipped else [
+        f"brain_table_unexpected:{table}" for table in brain]
+    triggers = _trigger_rows(connection, ["vehicles", "workspaces"])
+    expected = {(table, name): (SCHEMA, function, tgtype, when, columns)
+                for table, name, function, tgtype, columns, when in SYNTHETIC_TRIGGERS}
+    for key, want in expected.items():
+        if key not in triggers:
+            if shipped:
+                found.append(f"synthetic_trigger_missing:{key[0]}:{key[1]}")
+            continue
+        schema, function, tgtype, enabled, when, columns = triggers[key]
+        if not shipped:
+            found.append(f"unexpected_trigger:{key[0]}:{key[1]}")
+        elif (schema, function, tgtype, when, columns) != want or enabled not in ("O", "A"):
+            found.append(f"synthetic_trigger:{key[0]}:{key[1]}")
+    found += [f"unexpected_trigger:{table}:{name}" for table, name in set(triggers) - set(expected)
+              if table == "workspaces" and name not in WORKSPACE_TRIGGERS]
+    with _catalog_search_path(connection):
+        definitions = {(row[0], row[1]): row[2] for row in _rows(connection, """
+            SELECT c.relname, k.conname, pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k
+            JOIN pg_catalog.pg_class c ON c.oid = k.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema AND k.conname = ANY(:names)""",
+                                                                  schema=SCHEMA, names=[n for _, n in BRAIN_CONSTRAINTS])}
+    found += [f"brain_constraint:{table}:{name}" for (table, name), definition in BRAIN_CONSTRAINTS.items()
+              if definitions.get((table, name)) != (definition if shipped else None)]
+    if shipped:
+        functions = {row[0]: row[1] for row in _rows(connection, f"""
+            SELECT {SIGNATURE}, pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat_ws('|',
+                   l.lanname, p.prosecdef, p.provolatile, pg_catalog.array_to_string(p.proconfig, ','), p.prosrc), 'UTF8')),
+                   'hex')
+            FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+            JOIN pg_catalog.pg_language l ON l.oid = p.prolang WHERE n.nspname = :schema""", schema=SCHEMA)}
+        found += [f"brain_function:{signature}" for signature, body in BRAIN_FUNCTIONS.items()
+                  if functions.get(signature) != body]
     return found
 
 

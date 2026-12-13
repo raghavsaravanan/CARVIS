@@ -4,7 +4,7 @@
 Commands (standard library only, so the plan and hygiene jobs need no dependency install):
 
     ci-plan.py categories --event <name> [--base <sha> --head <sha>]   # prints KEY=value lines for $GITHUB_OUTPUT
-    ci-plan.py shard <unit|db-1|...|db-8>                              # prints the pytest paths/args, one per line
+    ci-plan.py shard <unit|db-1|...|db-9>                              # prints the pytest paths/args, one per line
     ci-plan.py partition                                               # every collected test in exactly one shard
     ci-plan.py junit <file>                                            # zero tests, a skip or an error fails
 
@@ -31,6 +31,7 @@ TESTS = "backend/tests"
 # test_b6_migration from db-1 to db-6: db-1 ~170 s, db-2 ~209 s, db-6 ~213 s, db-7 ~205 s. db-5 is one file, so only
 # splitting that file can shorten it. M2 B5a adds db-8 with its three files (~210 s), runs
 # the two files of db-6 at two heads (~270 s) and moves test_b6_migration to db-3 (~240 s).
+# M2 B7a-1 adds db-9 with its two database files (~140 s).
 # A new real-PostgreSQL test file must
 # be added to a shard; left out, it runs in unit, which has no PostgreSQL and requires it, so it fails instead of
 # skipping. Add a shard when any shard exceeds about 8 minutes in CI (each job's timeout is 15 minutes).
@@ -43,6 +44,7 @@ DB_SHARDS = {
     "db-6": ["test_b4_concurrency.py", "test_b4_store.py"],
     "db-7": ["test_b6b_migration.py", "test_b6b_feedback.py", "test_b6_history.py"],
     "db-8": ["test_b5a_migration.py", "test_b5a_isolation.py", "test_b5a_ownership.py"],
+    "db-9": ["test_b7a_knowledge_migration.py", "test_b7a_knowledge.py"],
 }
 SHARDS = ("unit", *DB_SHARDS)
 CATEGORIES = ("full", "backend", "ios", "spacetimedb", "deps", "lockfile")
