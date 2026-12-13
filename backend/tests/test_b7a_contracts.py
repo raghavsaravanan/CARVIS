@@ -135,6 +135,30 @@ def row(header, excerpt, column, raw, value, unit, **fits) -> str:
     ("Part | N·m", "Nut | 142", "N·m", "42", None, None),
     ("Part | Max. N·m", "Nut | 42", "Max. N·m", "42", None, None),
     ("Part | N·m | Note", "Nut | 42 | then loosen", "N·m", "42", None, None),
+    # The second review: a unit that the grammar does not know, or only half knows, beside one that it knows.
+    ("Part | Thickness, in. (mm)", "Pad | 0.08 (2.0)", "Thickness, in. (mm)", "0.08 (2.0)", None, None),
+    ("Part | Thickness, in. (mm)", "Pad | 0.08", "Thickness, in. (mm)", "0.08", None, None),
+    ("Part | N-m (ft-lb)", "Nut | 108 (80)", "N-m (ft-lb)", "108 (80)", None, None),
+    ("Part | N-m (ft-lb)", "Nut | 108", "N-m (ft-lb)", "108", None, None),
+    ("Part | Torque lbf·ft (N·m)", "Nut | 80", "Torque lbf·ft (N·m)", "80", None, None),
+    ("Part | Torque kgf (N·m)", "Nut | 400", "Torque kgf (N·m)", "400", None, None),
+    ("Part | Thickness mils (mm)", "Pad | 80", "Thickness mils (mm)", "80", None, None),
+    ("Part | Torque pounds (N·m)", "Nut | 400", "Torque pounds (N·m)", "400", None, None),
+    ("Part | Torque | Unit", "Nut | 400 | kgf·cm (N·m)", "Torque", "400", None, None),
+    ("Part | Rate (N/mm)", "Spring | 25", "Rate (N/mm)", "25", None, None),
+    ("Part | Torque | Unit", "Nut | 42 (ft-lb) | N·m", "Torque", "42 (ft-lb)", None, None),
+    ("Part | Torque (N·m)", "Nut | 42 (ft-lb)", "Torque (N·m)", "42 (ft-lb)", None, None),
+    ("Part | Torque (N·m)", "Nut | 42 (CVT)", "Torque (N·m)", "42 (CVT)", None, None),
+    ("Part | Metric | Unit | Imperial | Imperial unit", "Nut | 42 | N·m | 31 | ft-lb", "Imperial", "31", None, None),
+    ("||N·m|ft-lb|", "|Nut|42||", "ft-lb", "42", None, None),
+    ("||N·m|ft-lb|", "|Nut|42||", "N·m", "42", "42", "N·m"),
+    ("Part | Wheel nut torque, N·m", "Nut | 42", "Wheel nut torque, N·m", "42", "42", "N·m"),
+    ("Part | Minimum torque (N·m)", "Nut | 42", "Minimum torque (N·m)", "42", None, None),
+    ("Part | Torque", "Nut | 42 N·m (dry)", "Torque", "42 N·m (dry)", None, None),
+    ("Part | Torque (N·m) | Unit", "Nut | 42 | kgf·cm", "Torque (N·m)", "42", None, None),
+    ("Part | Torque [ft-lb]", "Nut | 42", "Torque [ft-lb]", "42", "42", "ft-lb"),
+    ("Part | Torque (M12 bolt)", "Nut | 42 N·m (31 ft-lb)", "Torque (M12 bolt)", "42 N·m (31 ft-lb)", "42", "N·m"),
+    ("Part | Torque | Unit", "Nut | 42 N·m | -", "Torque", "42 N·m", "42", "N·m"),
 ])
 def test_a_value_is_the_whole_cell_of_its_column(header, excerpt, column, raw, value, unit):
     """With exactly one unit, its own column's. ``None`` marks a row that is refused whatever it claims."""
@@ -157,7 +181,10 @@ def _refuses(content: str) -> bool:
     ("Gap 10-12 mm", "12 mm"), ("Gap 10 to 12 mm", "12 mm"), ("Gap 10 -\n12 mm", "12 mm"), ("Gap max. 12 mm", "12 mm"),
     ("Gap not more\nthan 12 mm", "12 mm"), ("Gap up to 12 mm", "12 mm"), ("Gap ±12 mm", "12 mm"), ("Gap minus 12 mm", "12 mm"),
     ("Nut 20 N·m + 90 degrees", "20 N·m"), ("Nut 20 N·m, then a turn", "20 N·m"), ("Nut 42 N·m (31 ft-lb)", "42 N·m"),
-    ("Gap 12 mm - 14 mm", "12 mm"), ("Gap 12 mm/side", "12 mm"), ("Gap 12 mm", "12"),
+    ("Gap 12 mm - 14 mm", "12 mm"), ("Gap 12 mm/side", "12 mm"), ("Gap 12 mm", "12"), ("Gap 0. 25 mm", "25 mm"),
+    *((f"Gap 12 mm or {word}", "12 mm") for word in ("less", "more", "greater", "higher", "lower")),
+    ("Gap X12 mm", "12 mm"), ("Gap 12 mm (CVT)", "12 mm (CVT)"),
+    *((f"Gap {sign}12 mm", "12 mm") for sign in "+-\u2010\u2011\u2012\u2013\u2014\u2015\u2212\ufe63\uff0d"),
 ])
 def test_a_value_outside_a_table_stands_alone(excerpt, raw):
     """Part of a number, range, limit, sign, sequence or conversion is not the value that the source states."""
@@ -167,7 +194,19 @@ def test_a_value_outside_a_table_stands_alone(excerpt, raw):
         refused(text(value))
 
 
+@pytest.mark.parametrize("excerpt", ["Opens at 82 degrees C", "Opens at 82 degrees F.", "Opens at 82 degrees Celsius"])
+def test_a_temperature_is_not_an_angle(excerpt):
+    value = document("specification", raw_value="82 degrees", quantity={"form": "value", "value": "82", "unit": "degree"})
+    value["source"]["excerpt"] = excerpt
+    refused(text(value))
+    value["source"]["excerpt"] = "Turn 82 degrees"
+    parse(text(value))
+    refused(row("Item | Opens at (°F)", "Thermostat | 180", "Opens at (°F)", "180", "180", "degree"))
+    parse(row("Item | Angle (°)", "Bolt | 90", "Angle (°)", "90", "90", "degree"))
+
+
 def test_a_limit_in_the_name_of_the_table_is_refused():
+    refused(changed("specification", "source.section", "Minimum thickness"))
     refused(changed("specification", "source.table", "Maximum torque"))
     parse(changed("specification", "source.table", "Wheel torque"))
 
@@ -177,16 +216,30 @@ def test_a_column_needs_a_header():
 
 
 @pytest.mark.parametrize("header,cell,column,name", [
-    ("Transmission", "CVT", "N·m", "transmission"), ("Engine code", "K20", "N·m", "engine"), ("Trim", "Sport", "N·m", "trim"),
-    ("Market", "US", "N·m", "market"), ("Wheel size", "17", "N·m", "wheel_size"), ("Part", "Nut", "6MT N·m", "transmission")])
+    ("Transmission", "CVT", "N·m", "transmission"), ("Transmission type", "Manual", "N·m", "transmission"),
+    ("Engine code", "K20", "N·m", "engine"), ("Engine", "2.0L", "N·m", "engine"), ("Trim", "Sport", "N·m", "trim"),
+    ("Market", "US", "N·m", "market"), ("wheel_size", "17", "N·m", "wheel_size"), ("Drivetrain", "All", "N·m", "drivetrain"),
+    ("Production plant", "Ohio", "N·m", "production_plant"), ("Production date", "May", "N·m", "production_date"),
+    ("Part", "Nut", "6MT, N·m", "transmission"), ("Part", "Nut", "AWD (N·m)", "drivetrain"),
+    ("Part", "Drain plug (CVT)", "N·m", "transmission"), ("Part", "Drain plug M/T", "N·m", "transmission")])
 def test_a_variant_in_the_row_is_set_or_unresolved(header, cell, column, name):
     source = (f"{header} | {column}", f"{cell} | 42", column, "42", "42", "N·m")
     refused(row(*source))
-    parse(row(*source, **{name: "some"}))
+    parse(row(*source, **({"production_from": "2020-05-01"} if name == "production_date" else {name: "some"})))
     value = json.loads(row(*source))
     value["unresolved"] = [name]
     parse(text(value))
-    parse(row(f"{header} | N·m", "- | 42", *source[2:]) if column == "N·m" else row(*source, transmission="some"))
+    if column == "N·m" and header != "Part":
+        parse(row(source[0], "- | 42", *source[2:]))
+
+
+def test_the_axle_of_the_column_is_the_records():
+    source = ("Part | Front (mm) | Rear (mm)", "Pad | 12 | 10", "Rear (mm)", "10", "10", "mm")
+    for axle, accepted in ((None, False), ("front", False), ("rear", True)):
+        value = json.loads(row(*source))
+        if axle:
+            value["subject"]["axle"] = axle
+        assert _refuses(text(value)) is not accepted
 
 
 def test_a_procedure_key_is_at_most_100_characters():

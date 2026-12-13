@@ -5,12 +5,15 @@ bytes. PostgreSQL checks structure, vocabulary keys and links; this module check
 serving both go through :func:`parse` again, so a row that was inserted around it can never be served.
 
 - Numbers are decimal strings at source precision, and the quantity must read back from ``raw_value``. Nothing is converted
-  or rounded. In a table row ``raw_value`` is the whole cell of the named ``value_column``, and a unit that the cell lacks
-  comes from that column's header or from the row's ``Unit`` column, if those name exactly one. Elsewhere it stands alone:
-  its sentence holds no other number or sign. So a wrong column, half a range or another column's unit is refused, and so
-  is a good value that this code cannot place. Until B7b extends the parser, a word of :data:`LIMIT` near the value is
-  refused too. That is a fixed list, not proof: the reviewer compares the record with the page.
-- A row that names a variant (a transmission, trim, market or wheel size column) must have that attribute set or unresolved.
+  or rounded. A value, its unit and its place are accepted only in known forms, and everything else is refused, good values
+  that this code cannot place included:
+  - the value: a number or a range, with its unit and at most that value's conversion behind it, or with nothing at all;
+  - in a table row it is the whole cell of the named ``value_column``. A bare number takes its unit from that column's
+    header ("Torque (N·m)", see :func:`header_unit`) or from a unit column. All that name one must name the same;
+  - elsewhere it has its own unit and stands alone: its sentence holds no other number and no sign beside it.
+- What a source says *in words* is found with fixed lists: limits and further stages (:data:`LIMIT`, refused until B7b extends
+  the parser), variants of the vehicle (:data:`VARIANT_LABELS`, :data:`VARIANT_WORDS`, which must be set or unresolved) and
+  the axle of the value's column. They are a net, not proof: the reviewer compares the record with the page.
 - A quantity in prose (the title, text, warnings and conditions of a procedure, a step or a warning, and every ``when``) is
   a placeholder ``{value:N}`` for the Nth entry of ``requires``. :func:`prose_problem` is a fixed list, not proof that a
   text states no quantity: the reviewer confirms that. A specification's own conditions, warnings and notes are the
@@ -30,7 +33,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from spec_schema import UNIT_PATTERNS, VARIANTS, parse_quantity
+from spec_schema import UNIT_PATTERNS, parse_quantity
 
 MAX_BYTES = 32768
 MAX_REQUIRES = 64
@@ -51,7 +54,7 @@ UNIT_WORDS = frozenset("""nm newton newtons ftlb ftlbs lbft inlb inlbs feet inch
     millimetre millimetres centimeter centimeters centimetre centimetres meter meters metre metres mm cm psi kpa liter liters
     litre litres ml quart quarts qt pint pints gallon gallons ounce ounces oz gram grams kg degree degrees celsius fahrenheit
     seconds minute minutes hour hours mile miles kilometer kilometers kilometre kilometres km percent turns rotations
-    revolutions clicks""".split())
+    revolutions clicks mils thou psig psia lbin kgfm kgfcm kgcm kilogram kilograms kilopascal kilopascals""".split())
 UNIT_SYMBOLS = re.compile(r"n\s*[·⋅.*-]\s*m\b|\b(?:ft|in|lbf?)\s*[·⋅.*-]?\s*(?:lbs?|lbf|ft|in)\b|[°%′″]")
 COUNTED = re.compile(r"\b(?:an?|full|complete|partial|part|another|extra|further|additional|more|last|final)\s+"
                      r"(?:turn|rotation|revolution|click)\b")
@@ -250,26 +253,62 @@ BODIES: dict[str, type[_Model]] = {"specification": SpecificationBody, "procedur
                                    "procedure_step": StepBody, "warning": WarningBody}
 
 
-# --- A specification's value in its source -----------------------------------------------------------------------------
+# --- A specification's value in its source ----------------------------------------------------------------------------
 
 # Words of a limit, a sign or a further stage.
-LIMIT = re.compile(r"\b(?:max|min|maximum|minimum|limits?|least|most|up\s+to|exceed\w*|than|below|above|under|over|within|"
-                   r"between|approx\w*|about|minus|negative|then|plus|followed|further|additional|another)\b|[±<>≤≥~≈]", re.I)
-SENTENCE_END = re.compile(r";|[.!?]\s")
-VARIANT_FIELDS = {name: "engine" if name == "engine_code" else name for name in VARIANTS}
+LIMIT = re.compile(r"\b(?:max|min|maximum|minimum|limits?|least|most|up\s+to|exceed\w*|than|or\s+(?:less|more|greater|higher|"
+                   r"lower)|below|above|under|over|within|between|approx\w*|about|minus|negative|then|plus|followed|further|"
+                   r"additional|another)\b|[±<>≤≥~≈]", re.I)
+SECTION_LIMIT = re.compile(r"\b(?:max|min|maximum|minimum|limits?)\b", re.I)
+SENTENCE_END = re.compile(r";|(?<!\d)[.!?]\s")  # not "0. 25"
+SIGN = r"+\-‐-―−﹘﹣－"  # inside a character class: plus, and every hyphen, dash and minus
+PLAIN = re.compile(r"[+-]?\d+(?:\.\d+)?(?:\s*[–—-]\s*[+-]?\d+(?:\.\d+)?)?")
+CONVERSION = re.compile(r"\([\s\d.+–—-]*\d\s*(?:[A-Za-z]+\.?(?:\s*[·⋅. -]\s*[A-Za-z]+\.?)?)"
+                        r"(?:\s*[+-]\s*\d+(?:\.\d+)?\s*[A-Za-z]+\.?)?\)")
+HEADER_WORDS = frozenset("nut oil gap of the and for to at on".split())  # shorter than the units they could be taken for
+
+VARIANT_LABELS = {"engine": "engine", "transmission": "transmission", "gearbox": "transmission", "drivetrain": "drivetrain",
+                  "drive": "drivetrain", "trim": "trim", "grade": "trim", "market": "market", "region": "market",
+                  "destination": "market", "wheel size": "wheel_size", "production date": "production_date",
+                  "production plant": "production_plant", "plant": "production_plant"}
+LABEL_ENDINGS = re.compile(r"\s+(?:type|code|model|level)$")
+VARIANT_WORDS = {**dict.fromkeys(("5mt", "6mt", "m/t", "a/t", "cvt", "dct"), "transmission"),
+                 **dict.fromkeys(("2wd", "4wd", "awd", "fwd", "rwd"), "drivetrain")}
 NOT_GIVEN = ("", "-", "–", "—", "n/a")
 
 
 def _cells(row: str) -> list[str]:
-    return [cell.strip() for cell in row.strip().strip("|").split("|")]
+    row = row.strip()
+    return [cell.strip() for cell in row.removeprefix("|").removesuffix("|").split("|")]
 
 
 def _label(header: str) -> str:
-    return header.lower().replace(" ", "_")
+    return " ".join(re.split(r"[\s_]+", header.lower().strip()))
 
 
-def _units(text: str) -> set[str]:
-    return {unit for unit, pattern in UNIT_PATTERNS.items() if re.search(pattern, text, re.I)}
+def _words(text: str) -> set[str]:
+    return set(re.findall(r"[^\W_]+(?:/[^\W_]+)?", text.lower()))
+
+
+def _unit(text: str) -> str | None:
+    """The unit that ``text`` is, and nothing else."""
+    return next((unit for unit, pattern in UNIT_PATTERNS.items() if re.fullmatch(pattern, text.strip(), re.I)), None)
+
+
+def header_unit(header: str) -> str | None:
+    """The unit at the end of a column's header: "N·m", "Torque, N·m", "Torque (N·m)". None: it consists of words alone.
+
+    Raise for anything else: every word before the unit must be an ordinary one (at least four letters and no unit, or in a
+    short list), because a short or odd one may be a unit that this code does not know ("Thickness, in. (mm)")."""
+    unit, rest = _unit(header), ""
+    if unit is None:
+        match = re.fullmatch(r"(.*?)[\s,]*[(\[]([^()\[\]]+)[)\]]", header.strip()) or \
+            re.fullmatch(r"(.*?),\s*([^,]+)", header.strip())
+        unit, rest = (_unit(match[2]), match[1]) if match and _unit(match[2]) else (None, header)
+    for word in rest.lower().replace(",", " ").split():
+        if not (word in HEADER_WORDS or word in VARIANT_WORDS or (re.fullmatch(r"[a-z]{4,}", word) and word not in UNIT_WORDS)):
+            raise ValueError("a header that may name another unit")
+    return unit
 
 
 def source_row(source: Source) -> dict[str, str]:
@@ -281,27 +320,42 @@ def source_row(source: Source) -> dict[str, str]:
 
 
 def outside_unit(source: Source, raw: str) -> str | None:
-    """Raise unless ``raw`` stands whole in the source. Return the one unit that the table gives it, or None."""
-    if any(LIMIT.search(text or "") for text in (raw, source.excerpt, source.table, source.value_column)):
+    """Raise unless ``raw`` stands whole in the source, in a known form. Return the unit that the table gives a bare number."""
+    if any(LIMIT.search(text or "") for text in (raw, source.excerpt, source.table, source.value_column)) \
+            or SECTION_LIMIT.search(source.section):
         raise ValueError("a limit or a sequence")
+    bare = PLAIN.fullmatch(raw) is not None
+    own = None if bare else parse_quantity(raw).get("unit")
+    if not bare and (own is None or ("(" in raw and not CONVERSION.fullmatch(raw[raw.index("("):]))):
+        raise ValueError("the value has no known form")
     if source.header is None:
         for sentence in SENTENCE_END.split(source.excerpt):
             before, found, after = sentence.partition(raw)
-            if found and not re.search(r"\d", before + after) and not re.search(r"(?:[\w.,/]|[+−–—-]\s*)$", before) \
-                    and not re.match(r"[\w/]|\s*[+−–—(-]", after):
+            if found and not re.search(r"\d", before + after) \
+                    and not re.search(rf"(?:[\w.,/]|[{SIGN}]\s*)$", before) \
+                    and not re.match(rf"[\w/]|\s*[{SIGN}(]|\s+(?:[CF]|Celsius|Fahrenheit)\b", after):
                 return None
         raise ValueError("the value does not stand alone in the excerpt")
     row = source_row(source)
     if source.value_column is None or row.get(source.value_column) != raw:
         raise ValueError("the value is not the cell of its column")
-    if any(re.search(rf"\d[\s-]*(?:{pattern})", source.value_column, re.I) for pattern in UNIT_PATTERNS.values()):
-        raise ValueError("a size in the column's header")  # "Torque, 12 mm bolt" gives no unit of the value
-    columns = [cell for header, cell in row.items() if _label(header) in ("unit", "units")]
-    units = _units("\n".join([source.value_column, *columns]))
-    own = _units(parse_quantity(raw).get("unit", ""))
-    if len(units) > 1 or (units and own and units != own):
-        raise ValueError("the table gives more than one unit")
-    return next(iter(units), None)
+    units = {_unit(cell) for header, cell in row.items() if {"unit", "units"} & _words(header) and cell not in NOT_GIVEN}
+    if bare:
+        units |= {header_unit(source.value_column)} - {None}
+    else:  # the cell speaks for itself, if nothing beside it says otherwise
+        units |= {own, *(u for u, pattern in UNIT_PATTERNS.items() if re.search(pattern, source.value_column, re.I))}
+    if len(units) != 1:  # an unknown unit counts as one
+        raise ValueError("the table does not give exactly one unit")
+    return units.pop()
+
+
+def variants(source: Source) -> set[str]:
+    """The attributes of a vehicle that the cited row or sentence names."""
+    found = {VARIANT_WORDS[word] for word in _words(f"{source.value_column or ''} {source.excerpt}") & set(VARIANT_WORDS)}
+    if source.header is not None:
+        found |= {VARIANT_LABELS[label] for header, cell in source_row(source).items() if cell.lower() not in NOT_GIVEN
+                  and (label := LABEL_ENDINGS.sub("", _label(header))) in VARIANT_LABELS}
+    return found
 
 
 def read_quantity(raw: str, unit: str | None = None) -> Quantity | None:
@@ -372,14 +426,13 @@ class Evidence(_Model):
     def _check_quantity(self, body: SpecificationBody) -> None:
         if read_quantity(body.raw_value, outside_unit(self.source, body.raw_value)) != body.quantity:
             raise ValueError("the quantity does not read back from the value in the source")
-        if self.source.header is None:
-            return
-        named = {field for header, cell in source_row(self.source).items()
-                 if (field := VARIANT_FIELDS.get(_label(header))) and cell.lower() not in NOT_GIVEN}
-        if re.search(r"\b(?:6mt|cvt)\b", self.source.value_column.lower()):
-            named.add("transmission")
-        if any(getattr(self.applicability, name) is None and name not in self.unresolved for name in named):
-            raise ValueError("the row names a variant that the record leaves out")
+        a = self.applicability
+        given = {"production_date": a.production_from or a.production_to}
+        if any(not given.get(name, getattr(a, name, None)) and name not in self.unresolved for name in variants(self.source)):
+            raise ValueError("the source names a variant that the record leaves out")
+        axles = _words(self.source.value_column or "") & {"front", "rear"}
+        if axles and axles != {self.subject.axle}:
+            raise ValueError("the column is another axle's")
 
     def _check_placeholders(self, body: ProcedureBody | StepBody | WarningBody) -> None:
         texts = [getattr(body, "title", ""), getattr(body, "text", ""), *getattr(body, "warnings", ()),
