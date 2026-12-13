@@ -60,8 +60,11 @@ it the only violation is a role that a later revision creates:
   ACL; :data:`BRAIN_FUNCTIONS` are unchanged; :data:`BRAIN_CONSTRAINTS` (what keeps every real source out, and the two
   partitions apart) are there, validated and unchanged; and ``vehicles`` and ``workspaces`` carry their :data:`SYNTHETIC_TRIGGERS`. Without ``brain_scopes`` any of
   these tables, constraints and triggers is unexpected;
+- while ``carvis_resolver`` or a ``carvis.resolve_call`` exists (M2 B5b, revision 0012 on), both do: the role with exactly
+  its column grants and its two policies, the function as its one definer routine, executable only by ``carvis_app``;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
-  allows ``create_feedback``, so a later migration that rewrites the list fails instead of breaking keyed feedback.
+  allows ``create_feedback``, and with the resolver also ``create_conversation``, so a later migration that rewrites the
+  list fails instead of breaking keyed requests.
 
 The policy, constraint, operation and trigger rules compare ``pg_get_expr``, ``pg_get_constraintdef`` and ``pg_get_triggerdef``
 text, whose schema qualification follows ``search_path``. They are read with only ``pg_catalog`` on the path, so a
@@ -79,8 +82,8 @@ from typing import Iterator
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, CASCADE_ROLE, ISSUER_ROLES, METADATA_SCHEMA, OWNER_ROLE, PROVISIONER_ROLE, SCHEMA,
-                      VERSION_TABLE, WORKER_ROLE)
+from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, CASCADE_ROLE, ISSUER_ROLES, METADATA_SCHEMA, OWNER_ROLE, PROVISIONER_ROLE,
+                      RESOLVER_ROLE, SCHEMA, VERSION_TABLE, WORKER_ROLE)
 
 # The revisions before 0010_transcript_isolation, exactly (M2 B5a): the only ones at which a workspace's members may
 # read each other's conversations. A revision that is inserted before 0010 joins this list; a later one never does.
@@ -107,6 +110,11 @@ DEFINER_ALLOW_LIST = {
 # From 0010 (M2 B5a): the archive cascade. Nobody but its owner may execute it.
 N8_DEFINER_ALLOW_LIST = {
     CASCADE_ROLE: {f"{SCHEMA}.vehicles_end_conversations()": {f"{CASCADE_ROLE}=X/{CASCADE_ROLE}"}},
+}
+# From 0012 (M2 B5b), while ``resolve_call`` or its role exists: the webhook's one read before a tenant context.
+RESOLVE_CALL = f"{SCHEMA}.resolve_call(pg_catalog.text)"
+RESOLVER_DEFINER_ALLOW_LIST = {
+    RESOLVER_ROLE: {RESOLVE_CALL: {f"{RESOLVER_ROLE}=X/{RESOLVER_ROLE}", f"{APP_ROLE}=X/{RESOLVER_ROLE}"}},
 }
 # Invoker routines whose ACL is fixed exactly (other invoker routines only need no PUBLIC/issuer entry).
 EXACT_ROUTINE_ACLS = {
@@ -240,6 +248,12 @@ EXACT_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
 BEFORE_N8_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     **{(WORKER_ROLE, table): {("SELECT", "")} for table in ("conversations", "turns", "webhook_events")},
     **{(CASCADE_ROLE, table): set() for table in ("vehicles", "vehicle_snapshots", "conversations", "calls")},
+}
+# While the resolver exists (M2 B5b): the columns ``resolve_call`` returns, joins and compares.
+RESOLVER_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    (RESOLVER_ROLE, "calls"): {("SELECT", c) for c in (
+        "id", "workspace_id", "conversation_id", "generation", "vapi_call_id")},
+    (RESOLVER_ROLE, "conversations"): {("SELECT", c) for c in ("id", "workspace_id", "user_id")},
 }
 # (role, table) -> (other table, privileges): held exactly while the other table exists, on top of the above.
 # M2 B6b: deleting a report also deletes its Idempotency-Key row.
@@ -384,6 +398,13 @@ N8_POLICIES = {
     ("calls", "calls_cascade_read"): ("SELECT", True, (CASCADE_ROLE,), _CONVERSATION_VISIBLE, None),
     ("calls", "calls_cascade_end"): ("UPDATE", True, (CASCADE_ROLE,), _CONVERSATION_VISIBLE, None),
 }
+# M2 B5b: bound calls that are open, and open conversations, for the resolver alone.
+RESOLVER_POLICIES = {
+    ("calls", "calls_resolver_read"):
+        ("SELECT", True, (RESOLVER_ROLE,),
+         "((status = ANY (ARRAY['bound'::text, 'active'::text])) AND (vapi_call_id IS NOT NULL))", None),
+    ("conversations", "conversations_resolver_read"): ("SELECT", True, (RESOLVER_ROLE,), "(ended_at IS NULL)", None),
+}
 _POLICY_COMMANDS = {"*": "ALL", "r": "SELECT", "a": "INSERT", "w": "UPDATE", "d": "DELETE"}
 OPERATION_CHECK = "idempotency_keys_operation"
 _OPERATION_VALUE = re.compile(r"'([a-z0-9_]+)'::text")
@@ -472,14 +493,18 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     if revisions and revisions <= set(BEFORE_MODEL):  # no model to check yet, only that nothing of it is there
         return [f"unexpected_role:{row[0]}" for row in _rows(
             connection, "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(:r) ORDER BY 1",
-            r=[BOOTSTRAP_ROLE, PROVISIONER_ROLE, CASCADE_ROLE])]
-    checked_roles = (*CHECKED_ROLES, CASCADE_ROLE) if isolated else CHECKED_ROLES
-    definer_owners = {**DEFINER_ALLOW_LIST, **(N8_DEFINER_ALLOW_LIST if isolated else {})}
+            r=[BOOTSTRAP_ROLE, PROVISIONER_ROLE, CASCADE_ROLE, RESOLVER_ROLE])]
+    resolver = isolated and _resolver_present(connection)
+    checked_roles = (*CHECKED_ROLES, *((CASCADE_ROLE,) if isolated else ()), *((RESOLVER_ROLE,) if resolver else ()))
+    definer_owners = {**DEFINER_ALLOW_LIST, **(N8_DEFINER_ALLOW_LIST if isolated else {}),
+                      **(RESOLVER_DEFINER_ALLOW_LIST if resolver else {})}
     definers = {signature: (owner, acl) for owner, routines in definer_owners.items()
                 for signature, acl in routines.items()}
     found: list[str] = []
-    if not isolated and _rows(connection, "SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = :r", r=CASCADE_ROLE):
-        found.append(f"unexpected_role:{CASCADE_ROLE}")
+    if not isolated:
+        found.extend(f"unexpected_role:{row[0]}" for row in _rows(
+            connection, "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(:r)",
+            r=[CASCADE_ROLE, RESOLVER_ROLE]))
     schemas = [SCHEMA, METADATA_SCHEMA]
     issuers = list(ISSUER_ROLES)
 
@@ -690,12 +715,15 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     # Exact privileges on the identity and tenant tables.
     present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES]) | brain
     found.extend(_policy_violations(connection, present, {**EXACT_POLICIES,
-                                                          **(N8_POLICIES if isolated else BEFORE_N8_POLICIES)}))
-    if isolated:
-        found.extend(_cascade_role_violations(connection))
-    privileges = EXACT_TABLE_PRIVILEGES if isolated else {**EXACT_TABLE_PRIVILEGES, **BEFORE_N8_TABLE_PRIVILEGES}
-    if "feedback" in present and "create_feedback" not in (
-            operation_check_values(operation_check_definition(connection)) or []):
+                                                          **(N8_POLICIES if isolated else BEFORE_N8_POLICIES),
+                                                          **(RESOLVER_POLICIES if resolver else {})}))
+    privileges = {**EXACT_TABLE_PRIVILEGES, **({} if isolated else BEFORE_N8_TABLE_PRIVILEGES),
+                  **(RESOLVER_TABLE_PRIVILEGES if resolver else {})}
+    for role in ((CASCADE_ROLE,) if isolated else ()) + ((RESOLVER_ROLE,) if resolver else ()):
+        found.extend(_definer_role_violations(connection, role, {table for r, table in privileges if r == role}))
+    required = ({"create_feedback"} if "feedback" in present else set()) | (
+        {"create_conversation"} if resolver else set())
+    if not required <= set(operation_check_values(operation_check_definition(connection)) or []):
         found.append(f"operation_check:{OPERATION_CHECK}")
     for table in sorted(present):
         held: dict[str, set[tuple[str, str]]] = {}
@@ -724,16 +752,22 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     return sorted(set(found))
 
 
-def _cascade_role_violations(connection: Connection) -> list[str]:
-    """``carvis_cascade`` outside the tables it is for (M2 B5a): USAGE on ``carvis`` and nothing else on either schema,
-    and no privilege on or policy for any relation that :data:`EXACT_TABLE_PRIVILEGES` does not give it."""
-    allowed = {table for role, table in EXACT_TABLE_PRIVILEGES if role == CASCADE_ROLE}
+def _resolver_present(connection: Connection) -> bool:
+    """Whether ``carvis_resolver`` or a ``carvis.resolve_call`` of any signature exists; then everything of it must."""
+    return bool(_rows(connection, "SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = :r", r=RESOLVER_ROLE) or _rows(
+        connection, "SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
+                    "WHERE n.nspname = :schema AND p.proname = 'resolve_call'", schema=SCHEMA))
+
+
+def _definer_role_violations(connection: Connection, role: str, allowed: set[str]) -> list[str]:
+    """A definer owner outside the tables it is for (``carvis_cascade``, M2 B5a; ``carvis_resolver``, B5b): USAGE on
+    ``carvis`` and nothing else on either schema, and no privilege on or policy for any relation but ``allowed``."""
     where = "WHERE n.nspname = ANY(:schemas) AND r.rolname = :role"
-    parameters = {"schemas": [SCHEMA, METADATA_SCHEMA], "role": CASCADE_ROLE}
+    parameters = {"schemas": [SCHEMA, METADATA_SCHEMA], "role": role}
     held = {tuple(row) for row in _rows(connection, "SELECT n.nspname, a.privilege_type FROM pg_catalog.pg_namespace n, "
                                         "pg_catalog.aclexplode(n.nspacl) a, pg_catalog.pg_roles r "
                                         f"{where} AND r.oid = a.grantee", **parameters)}
-    found = [] if held == {(SCHEMA, "USAGE")} else [f"schema_privileges:{CASCADE_ROLE}"]
+    found = [] if held == {(SCHEMA, "USAGE")} else [f"schema_privileges:{role}"]
     for schema, table in _rows(connection, f"""
             SELECT n.nspname, c.relname FROM pg_catalog.pg_class c
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace, pg_catalog.pg_roles r
@@ -744,7 +778,7 @@ def _cascade_role_violations(connection: Connection) -> list[str]:
                 OR EXISTS (SELECT 1 FROM pg_catalog.pg_policy p
                            WHERE p.polrelid = c.oid AND r.oid = ANY(p.polroles)))""", **parameters):
         if schema != SCHEMA or table not in allowed:
-            found.append(f"unexpected_access:{CASCADE_ROLE}:{schema}.{table}")
+            found.append(f"unexpected_access:{role}:{schema}.{table}")
     return found
 
 

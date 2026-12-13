@@ -34,6 +34,9 @@ MARKER_0003 = "carvis:managed-by-migration:0003"
 # M2 B5a (revision 0010_transcript_isolation): owns only vehicles_end_conversations(), the archive cascade.
 CASCADE_ROLE = "carvis_cascade"
 MARKER_0010 = "carvis:managed-by-migration:0010"
+# M2 B5b (revision 0012_conversation_start): owns only resolve_call(), the webhook's one read before a tenant exists.
+RESOLVER_ROLE = "carvis_resolver"
+MARKER_0012 = "carvis:managed-by-migration:0012"
 # Issuer and host roles that may exist on a hosted PostgreSQL (Supabase); they must hold nothing on
 # CARVIS objects (ADR-0002). Revoked only where they exist.
 ISSUER_ROLES = ("anon", "authenticated", "service_role")

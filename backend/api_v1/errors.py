@@ -83,8 +83,13 @@ DECODER_UNAVAILABLE = ErrorCode("decoder_unavailable", 503, True,
 DECODER_NOT_CONFIGURED = ErrorCode("decoder_unavailable", 503, False,
                                    "VIN decoding is not available. Enter the vehicle manually.")
 FEEDBACK_EXISTS = ErrorCode("feedback_exists", 409, False, "Feedback already exists for this answer.")  # M2 B6b
+# M2 B5b
+SNAPSHOT_STALE = ErrorCode("snapshot_stale", 409, False, "The vehicle has changed. Confirm it again.")
+CONVERSATION_CONFLICT = ErrorCode("conversation_conflict", 409, False,
+                                  "Another conversation is still open and could not be ended.")
 DOMAIN_CODES = (VIN_INVALID, VEHICLE_VIN_EXISTS, VEHICLE_ARCHIVED_VIN, VEHICLE_ARCHIVED, VEHICLE_NOT_ARCHIVED,
-                VEHICLE_VERSION_CONFLICT, IDEMPOTENCY_KEY_REUSED, DECODER_UNAVAILABLE, FEEDBACK_EXISTS)
+                VEHICLE_VERSION_CONFLICT, IDEMPOTENCY_KEY_REUSED, DECODER_UNAVAILABLE, FEEDBACK_EXISTS,
+                SNAPSHOT_STALE, CONVERSATION_CONFLICT)
 _BY_STATUS = {code.status: code for code in CODES}
 
 # Reason codes are for logs only, never for the response body.
@@ -98,7 +103,9 @@ REASONS = ("v1_not_started", "auth_unconfigured", "database_unconfigured", "miss
            # M2 B6a
            "conversation_not_found", "turn_not_found",
            # M2 B6b
-           "feedback_exists")
+           "feedback_exists",
+           # M2 B5b
+           "snapshot_not_found", "snapshot_stale", "conversation_conflict", "conversation_rate_limited")
 register_values("reason", REASONS)
 
 
