@@ -429,10 +429,8 @@ rows the owner has already authorized and starts none.
   only after both reviewer classes approve it, with a plain-language explanation of its core
   invariants, concurrency model, locking strategy, recovery behavior, failure scenarios,
   alternatives and trade-offs.
-- **Parallel rows.** While D-13 waits, B7a-1, B5 and other independent eligible rows may proceed beside
-  each other, as an exception to the one-active-assignment rule under "Concurrency, serial M2, and
-  recovery". The limit of two implementation packages in flight stays. If both add a migration, the
-  second to reach `main` merges `origin/main`, renumbers its migration and is fully reviewed again.
+- **While D-13 waits,** B7a-1, B5 and other eligible rows that do not depend on it continue, under
+  "Concurrency, serial M2, and recovery" unchanged.
 - The authorization ends when M3 is complete or the owner withdraws it. Other work keeps the rules above.
 
 ### Handoff and workflow record
@@ -485,8 +483,7 @@ procedural controls until the owner changes them.
 
 - At most two implementation packages are in flight, each in its own worktree. Count them from
   `orca worktree ps` and the open PRs, not from memory.
-- Roadmap rows stay serial until the V1 architecture freeze, except as "Standing continuation for M2 and
-  M3" allows. The coordinator holds at most one
+- Roadmap rows stay serial until the V1 architecture freeze. The coordinator holds at most one
   active M2 assignment; that rule is authoritative because the preflight only sees open PRs. The
   implementer reruns the open-PR query before pushing and stops if another row's PR appeared.
 - The second package must not be a roadmap row, must own disjoint files, and must not change a
