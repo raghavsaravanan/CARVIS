@@ -154,9 +154,9 @@ def test_the_downgrade_refuses_while_anything_must_be_kept(scratch, head, call):
 
 # --- catalog (T-CAT-3) ------------------------------------------------------------------------------------------------
 
-def test_the_maintenance_role_before_the_privilege_model_is_reported(scratch, migrator):
-    """T-CAT-1: 0001 and 0002 know no such role, so a later database does not pass as one of them."""
-    for revision in BEFORE_MODEL:
+def test_the_maintenance_role_before_its_time_is_reported(scratch, migrator):
+    """T-CAT-1: 0001, 0002 and 0009 know no such role, so a later database does not pass as one of them."""
+    for revision in (*BEFORE_MODEL, "0009_feedback"):
         ok(run_alembic(migrator, "upgrade", revision))
         drifts(scratch, [([], []), ([f"CREATE ROLE {MAINTENANCE_ROLE} NOLOGIN"], [f"unexpected_role:{MAINTENANCE_ROLE}"])])
 
@@ -228,6 +228,16 @@ def test_a_conflict_names_only_the_callers_own_call(scratch, head, login, people
     with pytest.raises(psycopg.Error) as error:
         conflict(scratch, people, "a", people["ws"], calls[people["a"]], ", request_id", ", 'not an id'")
     assert refused(error) == ("23514", "audit_events_request_id")
+    # The trigger proves the user itself, without the policies of 0010 (which do not bind a superuser).
+    for who, accepted in (("c", False), ("a", True)):
+        statements = ("BEGIN", f"SET LOCAL app.user_id = '{people[who]}'", "INSERT INTO carvis.audit_events (workspace_id, action, "
+                      f"target_id) VALUES ('{people['ws']}', 'call_bind_conflict', '{calls[people['a']]}')", "COMMIT")
+        if accepted:
+            _sql(scratch.db_admin, *statements)
+            continue
+        with pytest.raises(psycopg.Error) as error:
+            _sql(scratch.db_admin, *statements)
+        assert refused(error) == ("23514", "audit_events_own_call")
     for columns, values in ((", actor_user_id", f", '{people['c']}'"), (", created_at", ", now()"), (", row_count", ", 1")):
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             conflict(scratch, people, "a", people["ws"], calls[people["a"]], columns, values)
@@ -421,6 +431,7 @@ def test_a_start_clears_a_backlog_and_every_hour_another_pass_runs(scratch, head
 
     asyncio.run(steps())
     assert outcomes(caplog) == ["complete", "complete", "failed", "complete"]
+    assert [r.carvis_fields.get("rows") for r in caplog.records if r.getMessage() == "retention_purge"] == [2500, 1, None, 1]
     failed = [r for r in caplog.records if r.levelno == logging.ERROR]
     assert len(failed) == 1 and "error" in failed[0].carvis_fields
     assert "secret" not in caplog.text and login not in caplog.text
@@ -460,14 +471,23 @@ def test_a_hanging_connection_ends_at_the_deadline():
         assert asyncio.run(steps()) < 2
 
 
-def test_a_statement_that_hangs_ends_at_the_deadline_and_clears_nothing(scratch, head, login, call):
+def test_a_statement_that_hangs_ends_at_the_deadline_and_clears_nothing(scratch, head, login, call, monkeypatch):
+    """The socket is closed when the batch ends, not whenever the driver or the garbage collector gets to it."""
     turn, = seed(scratch, call, 2200)
+    opened, open_connection = [], retention.open_connection
+
+    async def kept(*args, **kwargs):
+        opened.append(await open_connection(*args, **kwargs))
+        return opened[-1]
+
+    monkeypatch.setattr(retention, "open_connection", kept)
 
     async def steps():
         resolver = retention.SharedResolver(threads=1)
         started = time.monotonic()
         with pytest.raises(TimeoutError):
             await purge_batch(retention.libpq_conninfo(url_of(login)), resolver, 1.0)
+        assert [c.closed for c in opened] == [True]
         resolver.shutdown()
         return time.monotonic() - started
 
