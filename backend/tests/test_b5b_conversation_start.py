@@ -16,6 +16,7 @@ from sqlalchemy import text
 from api_v1.limits import MAX_USERS, PerMinute
 from db.context import (APPROVED_STATEMENTS, RESOLVE_CALL, SET_APP_ROLE, ResolvedCall, ResolverContext, _session_with,
                         resolve_call, resolved_user, tenant_session)
+from db.catalog import BEFORE_MODEL
 from db.roles import RESOLVER_ROLE
 from tests.test_b1_migrations import _sql, admin_url, scratch  # noqa: F401
 from tests.test_b2a_migrations import MIGRATOR, members_of, migrator, ok, run_alembic  # noqa: F401
@@ -147,6 +148,13 @@ def test_the_downgrade_refuses_while_a_key_exists(scratch, head, login, people):
     _sql(scratch.db_admin, "DELETE FROM carvis.idempotency_keys")
     ok(run_alembic(head, "downgrade", PREVIOUS))
     assert admin(scratch, "SELECT count(*) FROM carvis.conversations") == [(1,)]
+
+
+def test_the_resolver_before_its_time_is_reported(scratch, migrator):
+    """T-CAT-1: 0001, 0002 and 0009 know no resolver, so a later database does not pass as one of them."""
+    for revision in (*BEFORE_MODEL, "0009_feedback"):
+        ok(run_alembic(migrator, "upgrade", revision))
+        drifts(scratch, [([], []), (["CREATE ROLE carvis_resolver NOLOGIN"], ["unexpected_role:carvis_resolver"])])
 
 
 def test_every_drift_of_the_resolver_is_reported(scratch, head):
@@ -558,7 +566,7 @@ def test_per_minute_window_and_memory():
     limiter = PerMinute(2, clock=lambda: now[0])
     assert [limiter.admit("a") for _ in range(3)] == [True, True, False]
     now[0] = 59.9
-    assert not limiter.admit("a") and limiter.admit("b")
+    assert not limiter.admit("a") and not limiter.admit("a") and limiter.admit("b")
     now[0] = 60.0
     assert limiter.admit("a")
     for n in range(MAX_USERS):
