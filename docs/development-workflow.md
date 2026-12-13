@@ -329,7 +329,8 @@ Autonomous iteration is bounded; the budget never waives a mandatory review or a
 - **Round.** One round is every required reviewer class reviewing one pinned candidate. A renewed
   review is a round. The T3/T4 design review is one round, by both reviewer classes, before
   implementation; it is outside the implementation budget, but the time budget and stopping
-  conditions apply to it, and needing a second design round is a stop.
+  conditions apply to it, and needing a second design round is a stop, except under "Standing continuation
+  for M2 and M3" below.
 - **Renewal.** The tier's renewal requirement is unchanged: delta for T1 and T2, always full for T3
   and T4. Focused verification of a correction (rerunning the affected tests, a reviewer's targeted
   check of the corrected paths) may precede a required renewal but never replaces it. A full renewal
@@ -384,7 +385,8 @@ Autonomous iteration is bounded; the budget never waives a mandatory review or a
   carry a class analysis: the rule, the paths examined, the paths changed and the regression
   evidence. A path in the class that lies outside the task's scope is reported as an out-of-scope
   finding; if fixing the defect requires it, that is a scope expansion and a stop.
-- **Stopping conditions.** Stop autonomous iteration when:
+- **Stopping conditions.** Stop autonomous iteration when (for M2 and M3, as modified only by "Standing
+  continuation for M2 and M3" below):
   - all mandatory gates pass and no blocking finding remains: the task completes;
   - the review budget is exhausted, including when the last permitted round leaves a blocker;
   - the same defect category (the same requirement violated by the same mechanism) recurs in a
@@ -397,6 +399,39 @@ Autonomous iteration is bounded; the budget never waives a mandatory review or a
   draft PR may record open blocking findings, marked not merge-ready, but only after the packet,
   every required review and every mandatory check have run on that candidate and every gate for
   opening a draft PR is met. It never substitutes for a review, packet or check that did not run.
+
+### Standing continuation for M2 and M3
+
+On 2026-12-12 the owner authorized M2 and M3 work to continue without a separate approval for each
+further review round. This changes who must be asked, never what must be proven. It covers roadmap
+rows the owner has already authorized and starts none.
+
+- **The only waived stops:** the round count, the time budget and a recurring defect category, when
+  nothing else requires a stop. The coordinator then runs the further design or implementation round
+  and the correction before it.
+- **What replaces the stop.** Before each such round the checkpoint records the merged blocking
+  findings, the class analysis and the correction.
+- **Reconsider, do not patch.** When a defect category recurs, or a third round still finds blocking
+  defects, the next correction must remove the cause of the whole category: a different or simpler
+  design, or a different way of specifying or proving it. The record names that cause and the change
+  that removes it. Correcting only the reported instances is not allowed, and a written reason for
+  keeping the approach does not permit it. If no such change can be found, stop for the owner. A
+  changed design goes through design review before it is implemented.
+- **What is unchanged:** every reviewer class, full renewal for T3 and T4, the severity rubric, the
+  mutation checks and all mandatory gates. A package is complete only when every required reviewer
+  approves the same pinned candidate.
+- **What still stops for the owner:** every other stopping condition above, and every decision reserved
+  to the owner, including merging, live provider calls and changes (D-9), purchases, and changes to
+  live databases.
+- **D-13.** The "Protocol gate" in [`architecture/07-brain.md`](architecture/07-brain.md) applies in
+  full. Nothing that depends on the evidence protocol is implemented before the owner accepts it
+  explicitly; approving or merging a pull request is not that acceptance. The protocol is presented
+  only after both reviewer classes approve it, with a plain-language explanation of its core
+  invariants, concurrency model, locking strategy, recovery behavior, failure scenarios,
+  alternatives and trade-offs.
+- **While D-13 waits,** B7a-1, B5 and other eligible rows that do not depend on it continue, under
+  "Concurrency, serial M2, and recovery" unchanged.
+- The authorization ends when M3 is complete or the owner withdraws it. Other work keeps the rules above.
 
 ### Handoff and workflow record
 

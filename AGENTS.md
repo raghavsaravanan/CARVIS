@@ -71,7 +71,8 @@ model:
 - Risk tiers only add requirements; only the owner lowers a tier.
 - Autonomous review is budgeted by tier (`docs/development-workflow.md`, "Review budget, findings and stopping").
   Only blocking findings are corrected within a task. On an exhausted budget or any stopping
-  condition, stop and escalate to the owner. A budget never waives a mandatory gate.
+  condition, stop and escalate to the owner; for M2 and M3 packages, "Standing continuation for M2 and
+  M3" there says which stops the owner has waived. A budget never waives a mandatory gate.
 - Workers never dispatch other workers, create branches or worktrees the coordinator owns, answer
   another agent's permission prompts, or edit outside their assigned worktree.
 - A Git worktree, an agent's plan mode, and written instructions are not security boundaries; only

@@ -114,7 +114,8 @@ Before any code (`docs/development-workflow.md`, "Churn controls" and "Local run
 - **Design (T3 and T4).** Write the design note in the task's continuation checkpoint, outside the
   repository. If the row implements or depends on an external standard or provider behavior,
   include the specification coverage matrix. Then run the design review: one round by both reviewer
-  classes, consolidated into one design correction; a second design round is a stop.
+  classes, consolidated into one design correction; a second design round is a stop, except under
+  "Standing continuation for M2 and M3" in `docs/development-workflow.md`.
 - **Checkpoint.** Keep logs, packets, reviewer reports and mutation backups in that checkpoint, never
   only in a temporary or session scratch directory.
 
@@ -182,7 +183,8 @@ Reviews inspect a committed candidate, never a working tree.
      reviewer. Focused verification of the correction may precede a full renewal but never
      replaces it, and a new blocking finding in unchanged code counts like any other. Record nonblocking and out-of-scope findings as deferred open
    items. Stop and escalate to the owner on any stopping condition there, including when the
-   tier's review budget is used up.
+   tier's review budget is used up. "Standing continuation for M2 and M3" there lists the only
+   waived stops.
 
 ## 5. Revalidate, push, draft PR, CI
 
