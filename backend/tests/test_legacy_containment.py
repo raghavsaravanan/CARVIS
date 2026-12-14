@@ -9,9 +9,11 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
@@ -176,6 +178,18 @@ def test_the_webhook_checks_its_secret_first_and_then_is_off(http, lookup, monke
 
 
 # --- The shop is the server's --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("environment", OFF)
+def test_version_2_of_the_webhook_is_not_contained(http, lookup, monkeypatch, environment):
+    """It authenticates by itself and never falls back to the legacy handler."""
+    handle = AsyncMock(return_value=JSONResponse({"results": []}))
+    monkeypatch.setattr(main.vapi_ingress, "handle", handle)
+    monkeypatch.setattr(main.app.state, "v1", SimpleNamespace(vapi=object()), raising=False)
+    set_environment(monkeypatch, environment)
+    answer = http.post("/vapi-tool", json={})
+    assert (answer.status_code, answer.json(), handle.await_count) == (200, {"results": []}, 1)
+    lookup.assert_not_awaited()
 
 
 def tool_call(arguments, name="search_specification"):
