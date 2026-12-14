@@ -122,7 +122,7 @@ def _sql(url: str, *statements: str, fetch: bool = False):
 
 
 TEST_LOGINS = ("b1_migrator", "b1_plain", "b1_runtime", "b1_other", "b1_noowner", "b7_reviewer", "b7_publisher", "b7_both",
-               "b7_none")
+               "b7_none", "b7_loader")
 
 
 def _drop_cluster_objects(admin: str) -> None:

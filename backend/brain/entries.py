@@ -480,8 +480,9 @@ def _put_rights(connection: Any, document: UUID, rights: Rights) -> bool:
     return added
 
 
-def load(entry: Entry) -> Counter[bool]:
-    """How many rows were added (True) and were there already (False)."""
+def load(entry: Entry, keep: bool = True) -> Counter[bool]:
+    """How many rows were added (True) and were there already (False). Without ``keep`` the database checks them all and
+    keeps none."""
     check(entry)
     document, revision = entry.document.model_dump(), entry.revision.model_dump()
     with _loading(entry.document.id) as connection:
@@ -497,6 +498,8 @@ def load(entry: Entry) -> Counter[bool]:
                 _put(connection, "evidence_dependencies",
                      {"record_id": record.id, "ordinal": ordinal, "requires_id": required.evidence_id,
                       "role": required.role}, ("record_id", "ordinal"))
+        if not keep:
+            connection.rollback()
     return Counter(done)
 
 
