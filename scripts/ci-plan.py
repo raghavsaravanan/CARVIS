@@ -34,6 +34,7 @@ TESTS = "backend/tests"
 # M2 B7a-1 adds db-9 with its two database files (~140 s); M2 B5b adds its one file there (~110 s).
 # M2 B8a adds its one file to db-7 (~90 s); M2 B5d adds db-10 with its one file (~105 s) and that
 # of B5c (~100 s), with which db-1 took 13m57 in CI.
+# M2 B7b-1 adds test_b7b_loader_migration (~75 s) to db-8 and test_b7b_loader (~30 s) to db-9.
 # A new real-PostgreSQL test file must
 # be added to a shard; left out, it runs in unit, which has no PostgreSQL and requires it, so it fails instead of
 # skipping. Add a shard when any shard exceeds about 8 minutes in CI (each job's timeout is 15 minutes).
@@ -46,8 +47,10 @@ DB_SHARDS = {
     "db-6": ["test_b4_concurrency.py", "test_b4_store.py"],
     "db-7": ["test_b6b_migration.py", "test_b6b_feedback.py", "test_b6_history.py",
              "test_b8a_retention.py"],
-    "db-8": ["test_b5a_migration.py", "test_b5a_isolation.py", "test_b5a_ownership.py"],
-    "db-9": ["test_b7a_knowledge_migration.py", "test_b7a_knowledge.py", "test_b5b_conversation_start.py"],
+    "db-8": ["test_b5a_migration.py", "test_b5a_isolation.py", "test_b5a_ownership.py",
+             "test_b7b_loader_migration.py"],
+    "db-9": ["test_b7a_knowledge_migration.py", "test_b7a_knowledge.py", "test_b5b_conversation_start.py",
+             "test_b7b_loader.py"],
     "db-10": ["test_b5c_call_bind.py", "test_b5d_tool_webhook.py"],
 }
 SHARDS = ("unit", *DB_SHARDS)

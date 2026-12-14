@@ -181,7 +181,8 @@ validate layout, values, applicability, revisions, conflicts and completeness; a
 compares against the original; digest-bound review decision; the publisher publishes, both in an update window (13 §6);
 publish the coverage manifest; monitor gaps and supersede or withdraw.
 
-- Structured JSON or CSV maps directly through the validated schema. Digital PDFs use the existing
+- Structured JSON or CSV maps directly through the validated schema (JSON since B7b-1: a draft becomes an entry
+  file, which `python -m brain.entries` loads, synthetic sources only). Digital PDFs use the existing
   LlamaParse adapter; complex or scanned tables use review and exact source transcription. Diagrams
   keep their location and references, never an automatic mechanical interpretation.
 - No cloud parser and no external model receives a source, shop data or restricted content without

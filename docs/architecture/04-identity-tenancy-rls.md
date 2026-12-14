@@ -50,6 +50,7 @@ JWKS path, claims), which B2 tests only against a fake JWKS.
 | deployment login | Runtime connection | `LOGIN`, created at provisioning with a credential outside the repository; member of `carvis_app` and `carvis_bootstrap` **`WITH INHERIT FALSE, SET TRUE`** and of nothing else; not superuser, `CREATEROLE`, `CREATEDB`, `REPLICATION` or `BYPASSRLS`; owns nothing, no role settings or ACL entries. Granted by an owner-run command at provisioning, never on deploy |
 | `carvis_maintenance` | Owner of `purge_expired` (B8a); later cross-tenant jobs get their own named policies | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`; **not** `BYPASSRLS`. Sees only the ID and the age of turns older than 2112 hours, may only set their two texts to NULL, and may add one `retention_purge` audit event ("Retention purge") |
 | `carvis_resolver` | Owner of `resolve_call` (B5b) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Reads five columns of `calls` and three of `conversations`, only open calls bound within the last hour, and open conversations ("Webhook path and `resolve_call`") |
+| `carvis_loader` | An operator's `python -m brain.entries` (B7b-1) | `NOLOGIN`; owns nothing. Its member is an operator's login, `WITH INHERIT FALSE, SET TRUE`; never a server's, which the runtime-login check refuses. Reads every knowledge row and inserts into synthetic sources and workspaces only ("Loading evidence") |
 
 Because the login inherits nothing, it can read or change no CARVIS object until a transaction runs
 `SET LOCAL ROLE carvis_app` or `SET LOCAL ROLE carvis_bootstrap`. Readiness also switches to
@@ -279,6 +280,20 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
   changes or deletes an event as a runtime role, and forced row security shows `carvis_owner` none: reading them (B10's
   alert) needs its own role and policy.
 - The API process calls it ([09](09-deployment-operations.md), "Retention").
+
+### Loading evidence
+
+`carvis_loader` (B7b-1, migration `0015_knowledge_loader`) is the one role that writes knowledge rows.
+
+- `SELECT` on the eight knowledge tables, every row, so that its checks see everything. `INSERT`, only the columns of an
+  entry file, on all of them but `vocabulary`; each policy asks for a synthetic scope or a synthetic parent. So it can
+  add nothing to a real source, also after the source removal package has lifted `source_documents_synthetic_only`.
+- `SELECT` and `INSERT` on `workspaces`, only synthetic shops, and on `memberships`, only of synthetic workspaces.
+- No `UPDATE`, no `DELETE`, no other table. It may execute `brain_text_allowed`, which the admit triggers call.
+- The command runs one `READ COMMITTED` transaction under `SET LOCAL ROLE`, and takes an advisory lock on the document or
+  workspace, because the role cannot lock a row. The owner of a new shop is checked at the commit
+  ([03](03-data-model.md), `memberships`).
+- The catalog check pins the role's grants and policies, and from 0015 on every policy of `workspaces` and `memberships`.
 
 ### Policy scope
 

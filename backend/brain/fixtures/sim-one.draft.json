@@ -1,0 +1,325 @@
+{
+  "schema": "carvis-draft/1",
+  "document": {
+    "title": "SimMotors Sim One service manual (simulated, not a real vehicle)",
+    "publisher": "SimMotors (fictional)",
+    "doc_type": "service_manual",
+    "provenance": "Written for CARVIS. Every name and value is invented."
+  },
+  "rights": {
+    "basis": "synthetic",
+    "reference": "Invented for CARVIS tests",
+    "allow_store": true,
+    "allow_cloud_parse": false,
+    "allow_external_model": false,
+    "allow_excerpt": true
+  },
+  "revision": {
+    "label": "1",
+    "page_count": 24,
+    "parser": "manual",
+    "parser_version": "1"
+  },
+  "fragments": [
+    {
+      "name": "torque-table",
+      "kind": "table",
+      "page": 12,
+      "section": "Wheels",
+      "locator": "Tightening torques",
+      "original_text": "Fastener | Front axle torque (N·m) | Rear axle torque (N·m)\nWheel nut | 143 | 151"
+    },
+    {
+      "name": "height-table",
+      "kind": "table",
+      "page": 20,
+      "section": "Suspension",
+      "locator": "Ride height",
+      "original_text": "Trim | Front ride height (mm)\nSim Sport | 731"
+    },
+    {
+      "name": "steps",
+      "kind": "text",
+      "page": 13,
+      "section": "Front wheel installation",
+      "original_text": "Front wheel installation\n1. Place the wheel on the hub and align the bolt holes.\n2. Turn every wheel nut by hand until it touches the wheel.\n3. Lower the car, then tighten the wheel nuts in a star pattern to 143 N·m with a torque wrench."
+    },
+    {
+      "name": "stands-warning",
+      "kind": "warning",
+      "page": 13,
+      "section": "Front wheel installation",
+      "original_text": "Support the car on stands before you remove a wheel. A car that only a jack holds can fall."
+    }
+  ],
+  "records": [
+    {
+      "name": "wheel-torque-front",
+      "kind": "specification",
+      "subject": {
+        "component": "wheel_fastener",
+        "operation": "installation",
+        "property": "torque",
+        "axle": "front"
+      },
+      "applicability": {
+        "make": "simmotors",
+        "model": "sim_one",
+        "year_from": 2020,
+        "year_to": 2021
+      },
+      "unresolved": [],
+      "source": {
+        "fragments": [
+          "torque-table"
+        ],
+        "page": 12,
+        "section": "Wheels",
+        "table": "Tightening torques",
+        "row": 1,
+        "excerpt": "Wheel nut | 143 | 151",
+        "header": "Fastener | Front axle torque (N·m) | Rear axle torque (N·m)",
+        "value_column": "Front axle torque (N·m)"
+      },
+      "body": {
+        "raw_value": "143",
+        "quantity": {
+          "form": "value",
+          "value": "143",
+          "unit": "N·m"
+        }
+      }
+    },
+    {
+      "name": "wheel-torque-rear",
+      "kind": "specification",
+      "subject": {
+        "component": "wheel_fastener",
+        "operation": "installation",
+        "property": "torque",
+        "axle": "rear"
+      },
+      "applicability": {
+        "make": "simmotors",
+        "model": "sim_one",
+        "year_from": 2020,
+        "year_to": 2021
+      },
+      "unresolved": [],
+      "source": {
+        "fragments": [
+          "torque-table"
+        ],
+        "page": 12,
+        "section": "Wheels",
+        "table": "Tightening torques",
+        "row": 1,
+        "excerpt": "Wheel nut | 143 | 151",
+        "header": "Fastener | Front axle torque (N·m) | Rear axle torque (N·m)",
+        "value_column": "Rear axle torque (N·m)"
+      },
+      "body": {
+        "raw_value": "151",
+        "quantity": {
+          "form": "value",
+          "value": "151",
+          "unit": "N·m"
+        }
+      }
+    },
+    {
+      "name": "ride-height-sport",
+      "kind": "specification",
+      "subject": {
+        "component": "suspension_height",
+        "operation": "inspection",
+        "property": "dimension",
+        "axle": "front"
+      },
+      "applicability": {
+        "make": "simmotors",
+        "model": "sim_one",
+        "year_from": 2020,
+        "year_to": 2021,
+        "trim": "sim_sport"
+      },
+      "unresolved": [],
+      "source": {
+        "fragments": [
+          "height-table"
+        ],
+        "page": 20,
+        "section": "Suspension",
+        "table": "Ride height",
+        "row": 1,
+        "excerpt": "Sim Sport | 731",
+        "header": "Trim | Front ride height (mm)",
+        "value_column": "Front ride height (mm)"
+      },
+      "body": {
+        "raw_value": "731",
+        "quantity": {
+          "form": "value",
+          "value": "731",
+          "unit": "mm"
+        }
+      }
+    },
+    {
+      "name": "wheel-installation",
+      "kind": "procedure",
+      "subject": {
+        "component": "wheel_fastener",
+        "operation": "installation",
+        "axle": "front"
+      },
+      "applicability": {
+        "make": "simmotors",
+        "model": "sim_one",
+        "year_from": 2020,
+        "year_to": 2021
+      },
+      "unresolved": [],
+      "source": {
+        "fragments": [
+          "steps"
+        ],
+        "page": 13,
+        "section": "Front wheel installation",
+        "excerpt": "Front wheel installation"
+      },
+      "requires": [
+        {
+          "record": "step-1",
+          "role": "step"
+        },
+        {
+          "record": "step-2",
+          "role": "step"
+        },
+        {
+          "record": "step-3",
+          "role": "step"
+        },
+        {
+          "record": "stands",
+          "role": "warning"
+        }
+      ],
+      "body": {
+        "procedure_key": "front-wheel-installation",
+        "title": "Install a front wheel",
+        "step_count": 3,
+        "tools": [
+          "torque_wrench"
+        ]
+      }
+    },
+    {
+      "name": "step-1",
+      "kind": "procedure_step",
+      "subject": {},
+      "applicability": {
+        "make": "simmotors",
+        "model": "sim_one",
+        "year_from": 2020,
+        "year_to": 2021
+      },
+      "unresolved": [],
+      "source": {
+        "fragments": [
+          "steps"
+        ],
+        "page": 13,
+        "section": "Front wheel installation",
+        "excerpt": "1. Place the wheel on the hub and align the bolt holes."
+      },
+      "body": {
+        "procedure_key": "front-wheel-installation",
+        "number": 1,
+        "text": "Place the wheel on the hub and align the bolt holes."
+      }
+    },
+    {
+      "name": "step-2",
+      "kind": "procedure_step",
+      "subject": {},
+      "applicability": {
+        "make": "simmotors",
+        "model": "sim_one",
+        "year_from": 2020,
+        "year_to": 2021
+      },
+      "unresolved": [],
+      "source": {
+        "fragments": [
+          "steps"
+        ],
+        "page": 13,
+        "section": "Front wheel installation",
+        "excerpt": "2. Turn every wheel nut by hand until it touches the wheel."
+      },
+      "body": {
+        "procedure_key": "front-wheel-installation",
+        "number": 2,
+        "text": "Turn every wheel nut by hand until it touches the wheel."
+      }
+    },
+    {
+      "name": "step-3",
+      "kind": "procedure_step",
+      "subject": {},
+      "applicability": {
+        "make": "simmotors",
+        "model": "sim_one",
+        "year_from": 2020,
+        "year_to": 2021
+      },
+      "unresolved": [],
+      "source": {
+        "fragments": [
+          "steps"
+        ],
+        "page": 13,
+        "section": "Front wheel installation",
+        "excerpt": "3. Lower the car, then tighten the wheel nuts in a star pattern to 143 N·m with a torque wrench."
+      },
+      "requires": [
+        {
+          "record": "wheel-torque-front",
+          "role": "value"
+        }
+      ],
+      "body": {
+        "procedure_key": "front-wheel-installation",
+        "number": 3,
+        "text": "Lower the car, then tighten the wheel nuts in a star pattern to {value:1} with a torque wrench."
+      }
+    },
+    {
+      "name": "stands",
+      "kind": "warning",
+      "subject": {
+        "component": "wheel_fastener"
+      },
+      "applicability": {
+        "make": "simmotors",
+        "model": "sim_one",
+        "year_from": 2020,
+        "year_to": 2021
+      },
+      "unresolved": [],
+      "source": {
+        "fragments": [
+          "stands-warning"
+        ],
+        "page": 13,
+        "section": "Front wheel installation",
+        "excerpt": "Support the car on stands before you remove a wheel. A car that only a jack holds can fall."
+      },
+      "body": {
+        "text": "Support the car on stands before you remove a wheel. A car that only a jack holds can fall."
+      }
+    }
+  ]
+}
