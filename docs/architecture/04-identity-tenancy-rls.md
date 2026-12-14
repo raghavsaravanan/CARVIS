@@ -7,8 +7,14 @@ issuer. The iOS app stores tokens in the Keychain and sends `Authorization: Bear
 FastAPI only; it never talks to the database. FastAPI verifies the asymmetric signature against
 cached JWKS, exact `iss` and `aud`, and `exp`/`nbf`/`iat` with 30 s leeway, rejects tokens living
 longer than 1 hour, and maps `(iss, sub)` to `users(auth_issuer, auth_subject)` (token rules in
-ADR-0002). Operators receive `platform_roles` (`brain_reviewer`, `brain_publisher`,
-`support_readonly`), require MFA at the issuer, and use `/internal/v1` only.
+ADR-0002).
+
+Brain operators do not use the issuer or an API. Each person has one PostgreSQL login, a member of the `NOLOGIN` roles
+given to that person: `carvis_reviewer`, `carvis_publisher`, `carvis_loader` ([13](13-evidence-protocol.md) §6.1; not
+created yet: B7a-2, the loader B7b). They work with commands, and the database records the login of each decision. No
+server's login is a member of these roles. The database has no second sign-in factor: each person has a credential of
+their own, and the logins are limited to known addresses where the host allows it. That is accepted for Stage S
+([ADR-0011](../decisions/0011-evidence-protocol-update-windows.md)).
 
 Deferred to provisioning [?]: Apple Developer account and Sign in with Apple service configuration,
 custom SMTP for email (default sending is rate limited), refresh settings, issuer-side revocation on

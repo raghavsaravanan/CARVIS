@@ -26,8 +26,8 @@ is resolved by roadmap D-4 and accepted ADR-0009 (owner, 2026-12-11 and 2026-12-
 Production-grade quality from day one, infrastructure sized for one initial tester, clean
 architecture that scales without fundamental redesign, nothing more than necessary.
 
-1. One transactional store (PostgreSQL). Qdrant is a rebuildable evidence projection; it never holds
-   identity or transactions.
+1. One transactional store (PostgreSQL), which also holds all evidence of V1 answers. Qdrant serves only the prototype's
+   path until B7f; it never holds identity or transactions.
 2. FastAPI is the single policy enforcement point; PostgreSQL row-level security (RLS) is a second
    layer, not a substitute.
 3. Authority comes only from a verified principal and server-held state. Anything a client, a
@@ -64,7 +64,7 @@ on 2026-12-13 the rest of ADR-0009. ADR-0005, ADR-0007 and ADR-0008 remain `prop
 ## Scope guard for V1
 
 In: personal workspace plus operator-provisioned shop association, Garage, durable conversations,
-evidence display, feedback, account deletion, internal Brain review through CLI/internal API, one
+evidence display, feedback, account deletion, Brain review through operator commands, one
 staging and one production environment, an independent nightly database dump.
 
 Deferred: invitations/SSO/multi-organization UI, owner dashboards, usage billing, a generic job
