@@ -36,7 +36,9 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
-from brain.contracts import BODIES, Evidence, EvidenceError, Key, Kind, Role, parse, serialize, table_cells
+from brain.contracts import (BODIES, NOT_GIVEN, PLAIN, Evidence, EvidenceError, Key, Kind, Role, header_unit, parse,
+                             serialize, table_cells)
+from spec_schema import parse_quantity
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 
@@ -255,6 +257,8 @@ _AFTER_NUMBER = re.compile(r"[.,;:!?)]*(?:$| \||(?: [–—-])? [^\W\d_]| \(\w)"
 _ENDS_WITH_NUMBER = re.compile(r"\d\S*(?: \S*[^\s.!?]){0,2}$")  # with its unit, if it has one ("88 lb ft")
 _TOLERANCE = re.compile(r"(?:,? \(?)?(?:[±+/]|[–—−-] ?\d)")  # "88 lb ft ± 5", "88 lb. ft. (±5)": belongs to what stands before it, whatever that is
 
+_RULE = re.compile(r":?-+:?")  # the line under a Markdown table's header
+
 
 def _beside(text: str) -> str:
     """``½`` and ``²`` are letters for ``re``, and parts of a number here."""
@@ -270,12 +274,27 @@ def _has_row(fragment: str, row: str) -> bool:
     return any(_cells(line) == _cells(row) for line in fragment.splitlines())
 
 
-def _has_table_row(fragment: str, header: str, row: str) -> bool:
+def _has_table_row(fragment: str, header: str, row: str, column: str | None = None) -> bool:
     """``row`` is under ``header`` in one table, so the header's unit is the row's. A table starts on the first line of its
-    fragment, with its header, and ends before the first line that has another number of cells (an empty line, for one)."""
+    fragment, with its header. It ends before the first line that may be the header of another one: it has another number of
+    cells, repeats a cell of the header, or has no value of ``column``'s unit in that column. A second header of plain
+    numbers is for the reviewer."""
     first, *rest = (_cells(line) for line in fragment.splitlines() or [""])
-    table = takewhile(lambda cells: len(cells) == len(first), rest)
-    return first == _cells(header) and _cells(row) in table
+    if first != _cells(header):
+        return False
+    column = " ".join((column or "").split())
+    try:
+        unit = header_unit(column)
+    except ValueError:
+        unit = None  # ``parse`` has refused it wherever it would give a unit
+
+    def is_data(cells: list[str]) -> bool:
+        if len(cells) != len(first) or any(cell and cell == name for cell, name in zip(cells, first)):
+            return False
+        value = cells[first.index(column)] if unit and column in first else ""
+        return (value.lower() in NOT_GIVEN or PLAIN.fullmatch(value) is not None or _RULE.fullmatch(value) is not None
+                or parse_quantity(value).get("unit") == unit)
+    return _cells(row) in takewhile(is_data, rest)
 
 
 def _holds(fragment: str, quoted: str) -> bool:
@@ -321,7 +340,7 @@ def check(entry: Entry, names: dict[UUID, str] | None = None) -> None:
                     fragment.page in (None, source.page) and holds(fragment.original_text, quoted) for fragment in own):
                 raise refuse(f"its {field} is not in a fragment of its page")
         if source.header is not None and not any(fragment.page in (None, source.page) and _has_table_row(
-                fragment.original_text, source.header, source.excerpt) for fragment in own):
+                fragment.original_text, source.header, source.excerpt, source.value_column) for fragment in own):
             raise refuse("its row is not under its header in one table fragment")
         cited.update(source.fragment_ids)
         earlier.add(record.id)

@@ -192,7 +192,7 @@ def test_a_table_row_is_quoted_whole(fragment, row, holds):
         build(Draft.model_validate_json(dumped(table)), b"", SCOPE)
 
 
-HEADER, ROW = "Fastener | Torque (N·m)", "Wheel nut | 143"
+HEADER, ROW, TORQUE = "Fastener | Torque (N·m)", "Wheel nut | 143", "Torque (N·m)"
 
 
 @pytest.mark.parametrize("fragment,holds", [
@@ -200,10 +200,22 @@ HEADER, ROW = "Fastener | Torque (N·m)", "Wheel nut | 143"
     (f"Fastener | Width (mm)\n{ROW}", False), (f"{ROW}\n{HEADER}", False), (HEADER, False), ("", False),
     (f"Fastener | Width (mm)\n{ROW}\n{HEADER}\nPan bolt | 20", False),
     (f"Fastener | Width (mm)\nPan bolt | 20\n{HEADER}\n{ROW}", False),  # two tables need two fragments
+    (f"{HEADER}\nPan bolt | 20 N·m\nCap bolt | —\nPad bolt | 20-25\n{ROW}", True),
+    *((f"{HEADER}\nPan bolt | 20\n{second}\n{ROW}", False) for second in (  # a second header, with no empty line before it
+        "Fastener | Width (mm)", "Part | Width (mm)", "Part | Width", "Part | 17 inch", "Part | 17 mm", "Fastener | 17", "Part | Torque (N·m)", "Part | mm")),
     (f"{HEADER}\nPan bolt | 20\n\n{ROW}", False), (f"{HEADER}\nPan bolt | 20\nGap | Width (mm) | Note\n{ROW}", False),
 ])
 def test_a_row_belongs_to_the_header_above_it(fragment, holds):
-    assert _has_table_row(fragment, HEADER, ROW) is holds
+    assert _has_table_row(fragment, HEADER, ROW, TORQUE) is holds
+
+
+def test_a_row_does_not_get_the_unit_of_the_table_above_it():
+    draft = json.loads(FIRST.read_bytes())
+    table = draft["fragments"][0]
+    header, row = table["original_text"].splitlines()
+    table["original_text"] = f"{header}\nPan bolt | 20 | 20\nPart | Front width (mm) | Rear width (mm)\n{row}"
+    with pytest.raises(Refused, match="its row is not under its header"):
+        build(Draft.model_validate_json(dumped(draft)), b"", SCOPE)
 
 
 @pytest.mark.parametrize("page", [12, None])
