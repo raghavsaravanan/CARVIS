@@ -164,7 +164,7 @@ def test_a_header_and_every_fragment_must_be_used(files, tmp_path, capsys):
     ("without filter: 1/2 L", "2 L", False), ("with: 1 1/2 L", "1/2 L", False), ("a | 1/20 | b", "20", False), ("a | ≤20 | b", "20", False),
     ("Oil: 4 ½ L", "Oil: 4", False), ("Gap: 1½ 20 mm", "20 mm", False), ("Gap: 20 mm ²", "20 mm", False),
     ("120 N.m ± 5", "120 N.m", False), ("88 lb ft ± 5", "88 lb ft", False), ("88 lb ft (±5)", "88 lb ft", False),
-    ("88 lb. ft. (±5)", "88 lb. ft.", False), ("120 N·m., ±5", "120 N·m.", False), ("88 lb. ft. (119 N·m)", "88 lb. ft.", True),
+    ("88 lb. ft. (±5)", "88 lb. ft.", False), ("88 lb. ft. (±5)", "88 lb. ft", False), ("120 N·m., ±5", "120 N·m.", False), ("88 lb. ft. (119 N·m)", "88 lb. ft.", True),
     ("4 US qt 6 oz", "4 US qt", False), ("88 lb ft (119 N·m)", "88 lb ft", True), ("Nut: 120 N·m. ± 5", "Nut: 120 N·m.", False),
     *((source, "20 mm", True) for source in (
         "20 mm", "Gap: 20 mm", "a | 20 mm | b", "Gap 20 mm (0.8 in)", "0.8 in (20 mm)", "Gap 20 mm, cold", "Gap 20 mm – cold",
@@ -192,29 +192,38 @@ def test_a_table_row_is_quoted_whole(fragment, row, holds):
         build(Draft.model_validate_json(dumped(table)), b"", SCOPE)
 
 
-HEADER, ROW, TORQUE = "Fastener | Torque (N·m)", "Wheel nut | 143", "Torque (N·m)"
+HEADER, ROW = "Fastener | Torque (N·m)", "Wheel nut | 143"
 
 
 @pytest.mark.parametrize("fragment,holds", [
-    (f"{HEADER}\n{ROW}", True), (f"| {HEADER} |\n| --- | --- |\n| Pan bolt | 20 |\n| {ROW} |", True),
+    (f"{HEADER}\n{ROW}", True), (f"| {HEADER} |\n| --- | :-: |\n| {ROW} |", True), (f"{HEADER}\n{ROW}\nPan bolt | 20", True),
     (f"Fastener | Width (mm)\n{ROW}", False), (f"{ROW}\n{HEADER}", False), (HEADER, False), ("", False),
-    (f"Fastener | Width (mm)\n{ROW}\n{HEADER}\nPan bolt | 20", False),
-    (f"Fastener | Width (mm)\nPan bolt | 20\n{HEADER}\n{ROW}", False),  # two tables need two fragments
-    (f"{HEADER}\nPan bolt | 20 N·m\nCap bolt | —\nPad bolt | 20-25\n{ROW}", True),
-    *((f"{HEADER}\nPan bolt | 20\n{second}\n{ROW}", False) for second in (  # a second header, with no empty line before it
-        "Fastener | Width (mm)", "Part | Width (mm)", "Part | Width", "Part | 17 inch", "Part | 17 mm", "Fastener | 17", "Part | Torque (N·m)", "Part | mm")),
-    (f"{HEADER}\nPan bolt | 20\n\n{ROW}", False), (f"{HEADER}\nPan bolt | 20\nGap | Width (mm) | Note\n{ROW}", False),
+    *((f"{HEADER}\n{between}\n{ROW}", False) for between in (
+        "Pan bolt | 20", "Fastener | Width (mm)", "Part | 17", "In in-lb | ", "", "Torques in in-lb")),
+    (f"Widths | (mm)\n{HEADER}\n{ROW}", False),
 ])
-def test_a_row_belongs_to_the_header_above_it(fragment, holds):
-    assert _has_table_row(fragment, HEADER, ROW, TORQUE) is holds
+def test_a_row_belongs_to_the_header_directly_above_it(fragment, holds):
+    assert _has_table_row(fragment, HEADER, ROW) is holds
 
 
-def test_a_row_does_not_get_the_unit_of_the_table_above_it():
+@pytest.mark.parametrize("header,between,row", [
+    (None, "Part | Front width (mm) | Rear width (mm)", None),
+    (None, "Torque in in-lb | | ", None),
+    ("Fastener | Front axle torque | Rear axle torque", "Part | Rear axle torque | Front axle torque", "Wheel nut | 143 N·m | 151 N·m"),
+])
+def test_a_row_does_not_get_the_header_of_the_table_above_it(header, between, row):
+    """No empty line marks the second table. The last case would exchange the axles."""
     draft = json.loads(FIRST.read_bytes())
     table = draft["fragments"][0]
-    header, row = table["original_text"].splitlines()
-    table["original_text"] = f"{header}\nPan bolt | 20 | 20\nPart | Front width (mm) | Rear width (mm)\n{row}"
-    with pytest.raises(Refused, match="its row is not under its header"):
+    old_header, old_row = table["original_text"].splitlines()
+    for record, value, column in zip(draft["records"], ("143", "151"), (1, 2)):
+        if header:
+            record["source"].update(header=header, excerpt=row, value_column=header.split(" | ")[column])
+            record["body"]["raw_value"] = f"{value} N·m"
+    table["original_text"] = f"{header or old_header}\n{row or old_row}"
+    build(Draft.model_validate_json(dumped(draft)), b"", SCOPE)
+    table["original_text"] = f"{header or old_header}\nPan bolt | 20 N·m | 20 N·m\n{between}\n{row or old_row}"
+    with pytest.raises(Refused, match="its row is not directly under its header"):
         build(Draft.model_validate_json(dumped(draft)), b"", SCOPE)
 
 
@@ -230,7 +239,7 @@ def test_a_row_does_not_get_the_unit_of_another_fragment(page):
                                "original_text": f"Fastener | Front width (mm) | Rear width (mm)\n{row}"})
     for record in draft["records"][:2]:
         record["source"]["fragments"] += ["width-table", "other-page"]
-    with pytest.raises(Refused, match="its row is not under its header"):
+    with pytest.raises(Refused, match="its row is not directly under its header"):
         build(Draft.model_validate_json(dumped(draft)), b"", SCOPE)
 
 
