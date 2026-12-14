@@ -17,6 +17,7 @@ publisher; commands that load also need ``CARVIS_LOADER_DATABASE_URL``)::
 - An update is written into the register **before** it goes to the database. So a command that died and a database that was
   set back look the same, and ``replay`` cures both. While an update of the list is missing in the database, only ``check``,
   ``load`` (of a listed file), ``replay`` and ``recover`` work, and no pin is shown.
+- Of the commands that write (:data:`WRITING`) one runs at a time, so the list has the order in which the database changed.
 - DRAFT is ``{"schema": "carvis-decisions/1", "decisions": [...]}``, each decision as section 6.1 of the protocol has it.
   GIVEN_UP is ``{"schema": "carvis-given-up/1", "given_up": [{"record": ID, "reason": TEXT}, ...]}``.
 - Only ``review`` and ``prepare`` print content: the text that the person confirms.
@@ -42,6 +43,7 @@ from brain.entries import Entry, Refused, UsageError, _code
 from brain.register import NOTHING, Item, Register, RegisterError, from_environment, sha256, update_text
 
 REVIEW = {"verify", "reapprove"}
+WRITING = {"open", "apply", "load", "replay", "recover"}
 
 
 # --- The database ----------------------------------------------------------------------------------------------------
@@ -74,6 +76,12 @@ def _database() -> Iterator[Any]:
         connection.close()
 
 
+def _alone(connection: Any) -> None:
+    """Held until the connection ends, also by the database's side of a command that died while it waited."""
+    if not connection.execute("SELECT pg_try_advisory_lock(hashtextextended('carvis.brain.updates', 0))").fetchone()[0]:
+        raise Refused("another command is writing; wait until it has ended")
+
+
 def _dry_run(connection: Any, data: bytes) -> None:
     """The database checks the update without adding it, so what it refuses never gets onto the list."""
     connection.execute("SELECT count(*) FROM carvis.brain_update_plan(%s)", (data.decode(),))
@@ -95,12 +103,11 @@ def _insert(connection: Any, item: Item, data: bytes) -> None:
 @dataclass(frozen=True)
 class State:
     """``chain``: the updates of the list that count. ``stored``: the updates of the database. ``missing``: those of the list
-    that the database lacks. ``recovering``: the database stands on the ``open`` of a recovery that was not finished."""
+    that the database lacks."""
     items: list[Item]
     chain: list[Item]
     stored: list[Any]
     missing: list[Item]
-    recovering: bool
 
     @property
     def newest(self) -> tuple[int, str, str | None]:
@@ -115,20 +122,16 @@ def _state(connection: Any, register: Register) -> State:
     same = 0
     while same < min(len(stored), len(chain)) and stored[same].head == chain[same].sha256:
         same += 1
-    more = stored[same:]
-    opened = len(more) == 1 and more[0].kind == "open" and any(item.sha256 == more[0].head for item in items)
-    if more and not opened:
+    if more := stored[same:]:
         raise Refused(f"update {more[0].number} of the database is not in the register: this is another database, or the "
                       "register is not complete")
-    return State(items, chain, stored, chain[same:], opened)
+    return State(items, chain, stored, chain[same:])
 
 
 def _in_step(connection: Any, register: Register) -> State:
     state = _state(connection, register)
-    if state.missing or state.recovering:
-        what = f"the database lacks {state.missing[0].name}; run `replay`" if not state.recovering else (
-            "a recovery is not finished; run `recover` again")
-        raise Refused(what)
+    if state.missing:
+        raise Refused(f"the database lacks {state.missing[0].name}; run `replay`")
     return state
 
 
@@ -173,6 +176,13 @@ def _order(state: State, register: Register) -> list[Item]:
     return sorted((item for item in state.items if item.type == "entry" or item.place in counts), key=key)
 
 
+def _given_up(state: State, register: Register) -> list[Item]:
+    """Lost entry files from before the newest recovery, which accounted for every record of them that had a decision."""
+    last = max((item.place for item in state.chain if item.kind == "recover"), default=0)
+    return [item for item in state.items if item.type == "entry" and item.place < last
+            and not (register.files / f"{item.sha256}.json").exists()]
+
+
 # --- The window ------------------------------------------------------------------------------------------------------
 
 def _add(connection: Any, register: Register, data: bytes, after: int) -> Item:
@@ -201,6 +211,10 @@ def apply(connection: Any, register: Register, path: Path) -> str:
     value = _json(data)
     if (value.get("kind"), value.get("number"), value.get("previous")) != ("apply", number + 1, head):
         raise Refused("the file was not made for this window; run `prepare` again")
+    for item in state.items:  # a load that died: replay would load the file before this update, so it has to be there now
+        if item.type == "entry" and item.document in _ended([value]) and (register.files / f"{item.sha256}.json").exists() \
+                and not _there(connection, [str(record.id) for record in _entry(register, item).records]):
+            raise Refused(f"the database lacks rows of {item.name}, whose document this update ends; run `replay`")
     _add(connection, register, data, len(state.items))
     return _pin(data)
 
@@ -306,7 +320,7 @@ def prepare(connection: Any, register: Register, draft: Path, path: Path) -> str
     everything = connection.execute(RECORDS).fetchall()
     by_id, past, sheets = {record.id: record for record in everything}, _past(register), []
     for n, decision in enumerate(value["decisions"], 1):
-        if not isinstance(decision, dict) or "decision" not in decision:
+        if not isinstance(decision, dict) or not isinstance(decision.get("decision"), str):
             raise Refused(f"decision {n} is not an object with a decision")
         if decision["decision"] == "end_rights":
             sheets.append(f"=== end_rights {decision.get('document')}")
@@ -341,8 +355,6 @@ def load(connection: Any, register: Register, path: Path) -> str:
     listed = next((item for item in state.items if item.sha256 == sha256(data)), None)
     if str(entry.document.id) in _ended(_contents(state, register)):
         raise Refused("the right to this document has ended; only `replay` still loads it")
-    if state.recovering:
-        raise Refused("a recovery is not finished; run `recover` again")
     if state.missing:
         order = _order(state, register)
         if listed is None or order.index(listed) > order.index(state.missing[0]):
@@ -360,11 +372,11 @@ def replay(connection: Any, register: Register) -> str:
     """Add what the database lacks, in order, with the old bytes: then the heads come out the same, and that proves that
     everything is back. Whoever lacks the role for one step stops there, and somebody who has it goes on."""
     state = _state(connection, register)
-    if state.recovering:
-        raise Refused("a recovery is not finished; run `recover` again")
     missing = {item.place for item in state.missing}
-    added, notes = [], []
+    added, notes, lost = [], [], _given_up(state, register)
     for item in _order(state, register):
+        if item in lost:
+            continue
         if item.type == "update":
             if item.place in missing:
                 try:
@@ -389,7 +401,10 @@ def replay(connection: Any, register: Register) -> str:
             added.append(item.name)
         except (Refused, RegisterError, UsageError) as error:  # an update that needs it will be refused, and says where
             notes.append(f"{item.name}: {error}")
-    return "\n".join([*(f"added {name}" for name in added), *(f"NOT LOADED {note}" for note in notes)] or ["nothing is missing"])
+    if notes:
+        raise Refused("; ".join([*(f"added {name}" for name in added), *(f"not loaded: {note}" for note in notes)]))
+    return "\n".join([*(f"added {name}" for name in added), *(f"lost before the last recovery: {item.name}" for item in lost)]
+                     or ["nothing is missing"])
 
 
 def _there(connection: Any, records: list[str]) -> bool:
@@ -400,18 +415,20 @@ def _there(connection: Any, records: list[str]) -> bool:
 def recover(connection: Any, register: Register, path: Path) -> str:
     """Every record that is there goes into quarantine, and every lost one is given up by name. The pin must be removed."""
     state = _state(connection, register)
-    if not state.missing and not state.recovering:
+    if not state.missing:
         raise Refused("nothing is missing")
     value = _json(_bytes(path))
     given_up = value.get("given_up")
     if set(value) != {"schema", "given_up"} or value["schema"] != "carvis-given-up/1" or not isinstance(given_up, list) \
-            or not all(isinstance(g, dict) and set(g) == {"record", "reason"} for g in given_up):
+            or not all(isinstance(g, dict) and set(g) == {"record", "reason"} and isinstance(g["record"], str) for g in given_up):
         raise Refused("the file is not a carvis-given-up/1 file")
     if not connection.execute("SELECT pg_catalog.pg_has_role('carvis_reviewer', 'USAGE')").fetchone()[0]:
         raise Refused("only a reviewer recovers")
     contents = _contents(state, register)  # raises if the file of a lost update is missing: nobody knows what it decided
-    named = {d["record"] for update in contents for key in ("decisions", "records") for d in update.get(key, ())
-             if "record" in d} - {g["record"] for update in contents for g in update.get("given_up", ())}
+    # A record that a recovery gave up is named by no update before it that still counts. But if the database lacks that
+    # recovery, this one takes its place and has to give the record up again.
+    named = {d["record"] for update in contents for key in ("decisions", "records") for d in update.get(key, ()) if "record" in d}
+    named |= {g["record"] for update in contents[len(contents) - len(state.missing):] for g in update.get("given_up", ())}
     records = {str(row.id): row.digest for row in connection.execute("SELECT id, digest FROM carvis.evidence_records").fetchall()}
     lost = named - set(records)
     if lost != {g["record"] for g in given_up}:
@@ -504,15 +521,19 @@ def _faults(connection: Any, state: State) -> list[str]:
 def check(connection: Any, register: Register) -> tuple[bool, str]:
     """(Is everything as the list says, what to report)."""
     state = _state(connection, register)
-    contents, wrong = None, _faults(connection, state)
+    try:
+        wrong = _faults(connection, state)
+    except (ValueError, KeyError, TypeError, AttributeError):  # changed by hand into something that is no update at all
+        return False, "PROBLEM the content of an update is not that of an update"
+    contents, lost = None, _given_up(state, register)
     for item in state.items:
+        if item in lost:
+            continue
         try:
             register.read(item)
         except RegisterError as error:
             wrong.append(str(error))
     wrong += [f"the database lacks {item.name}" for item in state.missing]
-    if state.recovering:
-        wrong.append("a recovery is not finished; run `recover` again")
     try:
         contents = _contents(state, register)
     except RegisterError:
@@ -528,7 +549,8 @@ def check(connection: Any, register: Register) -> tuple[bool, str]:
                 if not set(records) <= given_up and not _there(connection, records):
                     wrong.append(f"the database lacks rows of {item.name}")
     number, head, kind = state.newest
-    lines = [f"database: update {number}" + (f" ({kind}), head {head}" if number else ""), *(f"PROBLEM {text}" for text in wrong)]
+    lines = [f"database: update {number}" + (f" ({kind}), head {head}" if number else ""), *(f"PROBLEM {text}" for text in wrong),
+             *(f"lost before the last recovery: {item.name}" for item in lost)]
     if not wrong:
         last = state.chain[-1] if state.chain else None
         lines.append("no update yet" if last is None else "a window is open: no technical answer is given" if kind == "open"
@@ -576,6 +598,8 @@ def run(argv: list[str] | None = None) -> tuple[bool, str]:
     a = _arguments(argv)
     register = from_environment()
     with _database() as connection:
+        if a.command in WRITING:
+            _alone(connection)
         if a.command == "check":
             return check(connection, register)
         return True, {

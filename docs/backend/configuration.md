@@ -142,6 +142,7 @@ From `backend/` (the accepted protocol, doc 13, sections 6 and 7):
 ../.venv/bin/python -m brain.updates recover given-up.json --pin-removed   # only when replay cannot
 ```
 
+All operators use the register through one system account, because its files are readable by that account only.
 `publish` needs a different login from the one that verified. One `recover` names every record, so it is limited to
 about 30,000 records by the 4 MB size of an update.
 

@@ -52,11 +52,10 @@ def test_only_a_recovery_takes_updates_off_the_list(tmp_path):
     four, = listed(register, ("apply", 4, three))
     heads = [sha256(u) for u in (one, two, three, four)]
     assert [u.sha256 for u in register.updates()] == heads
-    again = update_text("open", 3, sha256(two), n="other")  # a recovery from update 2 begins
-    register.add_update(again, 4)
+    register.add_update(three, 4)  # a recovery from update 2 begins: the same ``open`` again
     assert [u.sha256 for u in register.updates()] == heads  # alone it changes nothing
-    last, = listed(register, ("recover", 4, again))
-    assert [u.sha256 for u in register.updates()] == [*heads[:2], sha256(again), sha256(last)]
+    last, = listed(register, ("recover", 4, three))
+    assert [u.sha256 for u in register.updates()] == [*heads[:3], sha256(last)]
     onto, = listed(register, ("open", 5, last))
     end, = listed(register, ("recover", 6, onto))
     direct, = listed(register, ("recover", 6, onto))  # on an ``open`` that the database kept
@@ -96,6 +95,12 @@ def test_a_damaged_register_is_noticed(tmp_path):
     entry.unlink()
     with pytest.raises(RegisterError, match="item 1"):
         register.items()
+    register.list.chmod(0)
+    try:
+        with pytest.raises(RegisterError, match="cannot be read"):
+            register.items()
+    finally:
+        register.list.chmod(0o700)
     with pytest.raises(RegisterError, match="absolute"):
         Register(tmp_path.relative_to(tmp_path.parent))
 
@@ -304,6 +309,7 @@ def test_prepare_refuses_what_nobody_can_decide(desk):
     for draft, message in (
             ({"schema": "carvis-decisions/1"}, "not a carvis-decisions/1"), (b'{"a": 1, "a": 2}', "unique keys"), (b"[]", "JSON object"),
             ({"schema": "carvis-decisions/1", "decisions": ["x"]}, "decision 1 is not"),
+            ({"schema": "carvis-decisions/1", "decisions": [{"decision": ["verify"]}]}, "decision 1 is not"),
             ({"schema": "carvis-decisions/1", "decisions": [good, {**good, "digest": "0" * 64}]}, "decision 2 names no record")):
         assert message in desk.run("prepare", desk.file(draft), desk.folder / "out.json", code=1)
     with psycopg.connect(desk.database.db_admin) as conn:  # it stands in the database, but no longer passes the contract
@@ -518,6 +524,8 @@ def test_case_12_an_entry_file_is_lost(desk, window_open):
     states = desk.states()
     assert set(states) == set(kept) and {s[1:] for s in states.values()} == {("quarantined", None)}
     assert "nothing is missing" in desk.run("recover", given_up(desk, *lost), "--pin-removed", code=1)
+    out = desk.run("check")  # the recovery accounted for the file
+    assert "PROBLEM" not in out and "lost before the last recovery: entry file" in out
     file.write_bytes(bytes_)  # a better copy of the register turns up
     desk.run("load", file)
     desk.window(("reapprove", kept[0]), ("verify", lost[0]))
@@ -526,6 +534,108 @@ def test_case_12_an_entry_file_is_lost(desk, window_open):
     desk.run("replay")
     assert desk.head() == head and desk.states() == states
     assert "PROBLEM" not in desk.run("check")
+
+
+def test_case_12_a_second_recovery_counts_a_renewed_decision(desk):
+    """Codex review r1, finding 1: given up once, entered and verified again, and lost again. The other
+    record was given up and not decided about since, so it is not named a second time."""
+    empty = desk.backup()
+    value = as_json(entry_of(scope=desk.scope))
+    desk.run("load", desk.file(value))
+    record, other = (value["records"][n]["id"] for n in (0, 1))
+    desk.window(("verify", record), ("verify", other))
+    desk.restore(empty)
+    desk.run("recover", given_up(desk, record, other), "--pin-removed")
+    recovered = desk.backup()
+    desk.run("load", desk.file(value))
+    desk.window(("verify", record))
+    desk.restore(recovered)
+    assert f"nor given up: {record}" in desk.run("recover", given_up(desk), "--pin-removed", code=1)
+    desk.run("recover", given_up(desk, record), "--pin-removed")
+
+
+def test_case_12_a_recovery_that_never_arrived_is_not_forgotten(desk):
+    """Claude review r1, finding F2: what it gave up has to be given up again by the one that replaces it."""
+    empty = desk.backup()
+    record = desk.load(entry_of(scope=desk.scope))[0]
+    desk.window(("verify", record))
+    (desk.register.files / f"{desk.register.items()[0].sha256}.json").unlink()
+    desk.restore(empty)
+    real = updates._insert
+
+    def dies(connection, item, data):
+        if item.kind == "recover":
+            raise Killed
+        real(connection, item, data)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(updates, "_insert", dies)
+        with pytest.raises(Killed):
+            desk.run("recover", given_up(desk, record), "--pin-removed")
+    assert desk.register.updates()[-1].kind == "recover"
+    assert f"nor given up: {record}" in desk.run("recover", given_up(desk), "--pin-removed", code=1)
+    desk.run("recover", given_up(desk, record), "--pin-removed")
+    last = json.loads(desk.register.read(desk.register.updates()[-1]))
+    assert last["given_up"] == [{"record": record, "reason": "gone"}] and "PROBLEM" not in desk.run("check")
+
+
+def test_case_12_given_up_although_the_file_is_there(desk):
+    """The reviewer decides that all its records no longer count: then their rows are not missing."""
+    empty = desk.backup()
+    records = desk.load(entry_of(scope=desk.scope))
+    desk.window(*(("verify", r) for r in records))
+    desk.restore(empty)
+    desk.run("recover", given_up(desk, *records), "--pin-removed")
+    assert desk.rows("SELECT 1 FROM carvis.evidence_records") == [] and "PROBLEM" not in desk.run("check")
+
+
+def test_case_12_replay_says_that_a_file_is_missing(desk):
+    """Codex review r1, finding 2: also if no update needs the file."""
+    empty = desk.backup()
+    desk.load(entry_of(scope=desk.scope))
+    kept = desk.load(entry_of(scope=desk.scope))
+    (desk.register.files / f"{desk.register.items()[0].sha256}.json").unlink()
+    desk.restore(empty)
+    out = desk.run("replay", code=1)
+    assert "not loaded" in out and "is missing" in out and "added entry file" in out
+    assert len(desk.rows("SELECT 1 FROM carvis.evidence_records WHERE id = %s", kept[0])) == 1
+
+
+def test_one_writing_command_at_a_time(desk):
+    """Codex review r1, finding 3: so a load cannot be listed before an ``end_rights`` and inserted after it."""
+    file = desk.file(as_json(entry_of(scope=desk.scope)))
+    with psycopg.connect(desk.urls[PUBLISHER], autocommit=True) as other:
+        other.execute("SELECT pg_advisory_lock(hashtextextended('carvis.brain.updates', 0))")
+        for command in (["open"], ["apply", file], ["load", file], ["replay"], ["recover", file, "--pin-removed"]):
+            assert "another command is writing" in desk.run(*command, code=1)
+        assert desk.register.items() == []
+        for command in (["check"], ["review"]):
+            desk.run(*command)
+    desk.run("load", file)
+
+
+def test_case_15_a_right_ends_only_after_a_load_that_died(desk, monkeypatch):
+    """Otherwise ``replay`` would load the file before the end of the right, and its records would end in another state."""
+    first, real = entry_of(scope=desk.scope), entries.load
+    desk.load(first)
+    empty = desk.backup()
+
+    def dies(entry, keep=True):
+        if keep:
+            raise Killed
+        return real(entry, keep)
+    with monkeypatch.context() as patch:
+        patch.setattr(entries, "load", dies)
+        with pytest.raises(Killed):
+            desk.run("load", desk.file(as_json(entry_of(SECOND, scope=desk.scope, earlier=first))))
+    path = desk.prepare(("end_rights", str(first.document.id)))
+    desk.run("open")
+    assert "whose document this update ends; run `replay`" in desk.run("apply", path, code=1)
+    desk.run("replay")
+    desk.run("apply", path)
+    states = desk.states()
+    desk.restore(empty)
+    desk.run("replay")
+    assert desk.states() == states and set(states.values()) == {(1, "withdrawn", "rights")}
 
 
 def test_case_12_a_recovery_killed_at_every_step(desk):
@@ -556,15 +666,15 @@ def test_case_12_a_recovery_killed_at_every_step(desk):
             patch.undo()
         if not died:
             break
-        assert "PROBLEM" in desk.run("check", code=1) or desk.head()[1] == "recover"
-        assert "run `" in desk.run("pin", code=1) if desk.head()[1] != "recover" else True
         if desk.head()[1] != "recover":
+            assert "PROBLEM" in desk.run("check", code=1) and "run `" in desk.run("pin", code=1)
             if desk.register.updates()[-1].kind == "recover":
                 desk.run("replay")
             else:
                 desk.run("recover", file, "--pin-removed")
         assert desk.states()[kept[0]] == (2, "quarantined", None) and desk.head()[:2] == (4, "recover")
         assert [u.kind for u in desk.register.updates()] == ["open", "apply", "open", "recover"]
+        assert "PROBLEM" not in desk.run("check")
     assert at > 10
 
 
@@ -648,6 +758,7 @@ def test_a_file_that_the_database_refuses_is_not_registered(desk):
      "FROM carvis.evidence_records WHERE id = %(p)s", "the decision about record {p} differs"),
     ("INSERT INTO carvis.brain_ended_documents SELECT id, 2 FROM carvis.source_documents", "documents whose right has ended"),
     ("UPDATE carvis.brain_updates SET content = content || ' ' WHERE number = 1", "update 1 does not fit"),
+    ("UPDATE carvis.brain_updates SET content = '[1]' WHERE number = 1", "not that of an update"),
     ("UPDATE carvis.brain_updates SET kind = 'recover' WHERE number = 2", "update 2 does not fit"),
     ("DELETE FROM carvis.evidence_records WHERE id = %(p)s", "lacks rows of entry file")])
 def test_case_30_check_names_a_changed_row(desk, statement, found):

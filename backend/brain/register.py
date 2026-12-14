@@ -12,7 +12,7 @@ is taken. So of two commands at once, only one gets its update onto the list.
 
 **The history that counts** (:meth:`Register.updates`) is the chain of updates, each naming the head before it. Only a
 ``recover`` takes updates off it: it follows an ``open`` that stands directly on an older head, and everything after that head
-is given up. An ``open`` on an older head counts only together with its ``recover``.
+is given up. That ``open`` has the same bytes as the one it repeats, because an ``open`` says nothing but its place.
 """
 from __future__ import annotations
 
@@ -72,7 +72,11 @@ class Register:
     def items(self) -> list[Item]:
         """The whole list. A gap or an unreadable item is an error: nobody can say what stood there."""
         found = []
-        for place, path in enumerate(sorted(self.list.glob("*.json")), 1):
+        try:
+            names = sorted(name for name in os.listdir(self.list) if name.endswith(".json"))
+        except OSError:
+            raise RegisterError("the list cannot be read") from None
+        for place, path in enumerate((self.list / name for name in names), 1):
             try:
                 item = Item(**json.loads(path.read_bytes()))
             except (OSError, ValueError, TypeError):
@@ -99,19 +103,16 @@ class Register:
     def updates(self) -> list[Item]:
         """The history that counts (see the module text)."""
         chain: list[Item] = []
-        aside: dict[str, Item] = {}  # an ``open`` on an older head, until its ``recover``
         for item in self.items():
             if item.type != "update":
                 continue
             heads = [NOTHING, *(u.sha256 for u in chain)]
             if item.previous == heads[-1] and item.number == len(chain) + 1:
                 chain.append(item)
-            elif item.kind == "open" and item.previous in heads and item.number == heads.index(item.previous) + 1:
-                aside[item.sha256] = item
+            elif item.kind == "open" and item.sha256 in heads:
+                continue  # a recovery begins here
             elif item.kind == "recover" and item.previous in heads and item.number == heads.index(item.previous) + 1:
                 chain = [*chain[:item.number - 1], item]
-            elif item.kind == "recover" and item.previous in aside and item.number == aside[item.previous].number + 1:
-                chain = [*chain[:item.number - 2], aside[item.previous], item]
             else:
                 raise RegisterError(f"{item.name} at place {item.place} does not follow any update of the list")
         return chain
