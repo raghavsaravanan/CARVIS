@@ -156,6 +156,8 @@ def test_a_header_and_every_fragment_must_be_used(files, tmp_path, capsys):
     ("Nut:  120\n N·m, dry", "Nut: 120 N·m", True), ("a 120 N·m.", "120 N·m", True), ("(120 N·m)", "120 N·m", True),
     ("Nut: 120 N·m", "20 N·m", False), ("Nut: 1.20 mm", "20 mm", False), ("Nut: -20 mm", "20 mm", False),
     ("10–20 mm", "20 mm", False), ("Nut: 12.5", "Nut: 12", False), ("Nut: 125", "Nut: 12", False),
+    ("Part | Width (mm)\nNut | 143\nN·m | ft-lb", "Nut | 143 N·m", False), ("Part | Width (mm)\nNut | 143\nN·m | ft-lb", "143 N·m", False),
+    ("Part | Torque\nNut | 143 N·m", "143 N·m", True),
     ("wheel nuts", "wheel nut", False), ("Nut: 120 N·m", "nut: 120 N·m", False), ("120 N.m", "120 N·m", False),
     *((source, "20 mm", False) for source in (
         "Gap: 1 20 mm", "Gap: 1\u2009020 mm", "Gap: 1'20 mm", "Gap: - 20 mm", "Gap: 10 - 20 mm", "Gap: 10\u201020 mm", "Gap: 10/20 mm",
@@ -199,7 +201,7 @@ HEADER, ROW = "Fastener | Torque (N·m)", "Wheel nut | 143"
     (f"{HEADER}\n{ROW}", True), (f"| {HEADER} |\n| --- | :-: |\n| {ROW} |", True), (f"{HEADER}\n{ROW}\nPan bolt | 20", True),
     (f"Fastener | Width (mm)\n{ROW}", False), (f"{ROW}\n{HEADER}", False), (HEADER, False), ("", False),
     *((f"{HEADER}\n{between}\n{ROW}", False) for between in (
-        "Pan bolt | 20", "Fastener | Width (mm)", "Part | 17", "In in-lb | ", "", "Torques in in-lb")),
+        "Pan bolt | 20", "Fastener | Width (mm)", "Part | 17", "Part | -", "In in-lb | ", "", "Torques in in-lb")),
     (f"Widths | (mm)\n{HEADER}\n{ROW}", False),
 ])
 def test_a_row_belongs_to_the_header_directly_above_it(fragment, holds):
