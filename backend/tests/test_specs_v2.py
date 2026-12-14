@@ -27,7 +27,7 @@ from spec_schema import SpecRecord, Vehicle, evidence_errors, parse_quantity
 
 VEHICLE = Vehicle(shop_id="shop_demo", year="2020", make="simmotors", model="qzx")
 COLLECTION = "carvis_specs_v2_test"
-OIL_TABLE = """## SIMULATED DATA > QZX CAPACITY
+OIL_TABLE = """## SIMULATED SPECIFICATIONS > QZX CAPACITY
 | Model | Item | Unit | 8.8 L SimDrive 6MT | 8.8 L SimDrive CVT |
 | --- | --- | --- | --- | --- |
 | Engine oil | Total capacity (at overhaul) | L (US qt, Imp qt) | 92.45 (97.7, 81.3) | 92.45 (97.7, 81.3) |
@@ -204,7 +204,7 @@ def test_missing_numeric_evidence():
         evaluate_candidates([r.model_dump()], VEHICLE, normalize_request("engine oil capacity with filter 6MT"))
 
 
-@pytest.mark.parametrize("raw", ["731 N·m then 45 degrees", "731 N·m; 864 N·m", "62.35 (65.9) *1; 64.15 (67.8) *2", "—", "approximately 75.3 L"])
+@pytest.mark.parametrize("raw", ["731 N·m then 45 degrees", "731 N·m; 864 N·m", "58.47 (61.8) *1; 81.02 (85.6) *2", "—", "approximately 75.3 L"])
 def test_multi_value_cells_are_not_flattened(raw):
     assert parse_quantity(raw, "L") == {}
 

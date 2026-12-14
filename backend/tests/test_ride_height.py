@@ -15,7 +15,7 @@ from spec_schema import SpecRecord, Vehicle, evidence_errors, parse_quantity
 
 COLLECTION = "carvis_specs_v2_ride"
 VEHICLE = Vehicle(shop_id="shop_demo", year="2020", make="simmotors", model="qzx")
-BASE = "FRONT SUSPENSION > Simulated Geometry > CHECKS > 8. SUSPENSION HEIGHT"
+BASE = "FRONT SUSPENSION > Simulated Wheel Alignment > INSPECTION > 8. SUSPENSION HEIGHT"
 PAGE = {"page": 57, "markdown": (
     "Note: Simulated data (invented for tests), park the model car on the blue mat, and remove the toy roof box.\n\n"
     f"## {BASE} > Suspension height specification mm (in)\n\n"
