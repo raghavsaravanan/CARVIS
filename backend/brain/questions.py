@@ -74,7 +74,7 @@ PHRASES: dict[tuple[str, ...], dict[str, str]] = {
         lug nut, lug nuts, lugnut, lugnuts, lug bolt, lug bolts, wheel fastener, wheel fasteners""", component="wheel_fastener"),
     **_each("""engine oil, motor oil, oil, drain the oil, drain the engine oil, draining the oil,
         draining the engine oil""", component="engine_oil"),
-    **_each("oil capacity, engine oil capacity, oil amount, engine oil fill, oil fill, how much oil, how much engine oil, how much motor oil",
+    **_each("oil capacity, engine oil capacity, oil amount, oil fill amount, engine oil amount, engine oil fill, oil fill, how much oil, how much engine oil, how much motor oil",
             component="engine_oil", property="fluid_capacity"),
     **_each("""drain plug, drain plugs, drain bolt, drain bolts, oil drain plug, oil drain bolt, oil plug, oil pan drain plug,
         oil pan plug, oil pan drain bolt, sump plug, engine oil drain plug, engine drain plug, drain plug bolt, drain plug on the oil pan,
@@ -103,28 +103,32 @@ PHRASES: dict[tuple[str, ...], dict[str, str]] = {
     **_each("""capacity, quarts, quart, liters, liter, litres, litre, how many quarts, how many liters, how many litres, volume,
             quantity, how much volume, total volume, how full""", property="fluid_capacity"),
     **_each("how much, the fill", soft="how_much"),
+    **_each("and tolerance, and the tolerance, and its tolerance, and what tolerance", property="tolerance", soft="and"),
     **_each("""tolerance, tolerances, plus or minus, how far off, how much variation, acceptable range, allowable range, range, variation,
-        allowed difference, how much difference, how much can it be off, how much can it vary, allowed to be off""", property="tolerance"),
+        allowed difference, allowable variation, how far out of spec, how much difference, how much can it be off, how much can it vary, allowed to be off""", property="tolerance"),
     **_each("""dimension, dimensions, millimeters, millimeter, millimetres, mm, inches, how many inches, thread size, thread pitch,
         what size, what size thread, what thread, diameter, what diameter, how long is, how long are, how tall, how wide, how thick,
         length""", property="dimension"),
     **_each("""way to, proper way to, right way to, best way to, correct way to, procedure, steps, step by step, walk me through, talk me through, how do i, how do you, how to, how would i,
         how should i, instructions, tightening sequence, tightening order, tightening pattern, torque sequence, star pattern,
-        what order do i, in what order, what sequence, what pattern, what order, sequence, pattern, star pattern, how can i,
+        what order do i, in what order, what sequence, what pattern, what order, sequence, pattern, star pattern, which order, which sequence, how can i,
         how would you, how we, how do we""", kind=PROCEDURE),
+    **_each("how do i check, how do you check, how to check, way to check, how do i inspect, how do you inspect, how to inspect",
+            kind=PROCEDURE, operation="inspection"),
     **_each("spec, specs, specification, specifications, value, number, figure", kind=SPECIFICATION),
     **_each("""install, installs, installing, installation, installed, reinstall, reinstalling, back on, put on, putting on,
         putting back on, back in, refit, refitting, going back on, reinstallation, going on now, back in right, going back in, screw on, bolt back up""", operation="installation"),
+    **_each("in general, general", operation="general"),
     **_each("inspection, inspect, inspecting", operation="inspection"),
     **_each("alignment, aligning, align, wheel alignment, doing an alignment, an alignment", operation="alignment"),
     **_each("""with filter, with the filter, with a filter, with new filter, with a new filter, with a fresh filter,
         with the filter change, with filter change, including filter, including the filter, plus filter, and filter,
         and the filter, oil and filter change, with the oil filter, with an oil filter, with oil filter,
-        with a new oil filter, including the oil filter, oil and filter service, oil and a filter,
+        with a new oil filter, including the oil filter, oil and filter service, oil and a filter, oil and the filter, oil and filter,
         new filter 's on, new filter is on, new filter on, filter too, filter as well""", operation="oil_and_filter"),
     **_each("""without filter, without the filter, without a filter, no filter, no filter change, without changing the filter,
         not changing the filter, without the oil filter, oil only, just the oil no filter, without a filter change, not touching the filter, not doing the filter, not replacing the filter,
-        not swapping the filter, leaving the filter, keeping the filter, keeping the old filter, filter is not replaced,
+        not swapping the filter, leaving the filter, leaving the old filter, not the filter, keeping the filter, keeping the old filter, filter is not replaced,
         filter stays, filter is staying, reusing the filter""",
             operation="oil_only"),
     **_each("""after a rebuild, after an overhaul, after overhaul, after rebuild, after the rebuild, after engine rebuild,
@@ -152,7 +156,7 @@ FILLER = _each("""a, about, again, ah, all, all five, all four, all right, alrig
     whole, go to, are right, is right, right number, right spec, right value, bottom line, from the top, crank down, crank it, crank them, crank these, crank those, cranking down, cranking it, cranking them, snug, plz, pls, ya, sir, hang on, one sec, right so, right ok, right okay, right then, actual, normal, stock, factory, been, pour, measure,
     measured, measuring, measurement, high, low, anybody, someone, guys, wondering, curious, know what, also what, every, each, quick question, question, got a""", ignore="")
 # Ordinary words that say nothing about a car's parts, so that what is told around a question is no obstacle.
-ORDINARY = frozenset("""allowed filling replacement cold hot 'cause 'em 't able above absolutely across after afternoon ago ahead ain almost along already although always among
+ORDINARY = frozenset("""allowed filling replacement could fresh ol y hand overtightened undertightened loosened fancy cold hot 'cause 'em 't able above absolutely across after afternoon ago ahead ain almost along already although always among
     anymore anything anyways apparently aren around aside ask asked asking away awesome awful bad basically because
     before begin behind being believe below besides best better between bit blimey bloody book boss both boy bring
     brought buying came cannot care careful carefully cause certain cheers chief clean cleaned cleaning clear close
@@ -163,7 +167,7 @@ ORDINARY = frozenset("""allowed filling replacement cold hot 'cause 'em 't able 
     following forever forget forgot friend full fully further garage gave getting give given glad gloves god goodness
     great gun guy hadn half hand hands happen happened happening happy hard hardly hasn hate haven he hear heard her
     here hers him himself his hit holding honestly hopefully hour hours however huh idea immediately impact inspecting
-    instead into isn jeez jobs keep keeps knew knows lad lads last lately later lazy least leave less lets life little
+    instead into isn jeez jobs keep keeps knew knows lad lads last lately later lazy least leave less lets little
     long lord lot lots loud love luck made make makes making many mate matter maybe mean meant mention mentioned mercy
     mess messed messing middle mind minute minutes miss mister moment more morning most mostly much must myself near
     nearly neat never next nice night nobody none nope nothing noticed nowhere obviously old once ones only onto or
@@ -187,14 +191,14 @@ UNITS = frozenset("pounds pound lbs lb ftlbs meters meter metres metre nm quarts
 NUMBERS = frozenset("""one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen
     eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred oh""".split())
 HARDWARE_TORQUE = _each("bolts go to, nuts go to, bolts get, nuts get", hardware="bolts", property="torque")
-NOT_KNOWN = _each("""not sure, not certain, don 't know, dont know, do not know, don 't remember, do not remember, can 't remember, can 't find,
+NOT_KNOWN = _each("""right and, right so, right what, right how, right carvis, no no, no sorry, no wait, not sure, not certain, don 't know, dont know, do not know, don 't remember, do not remember, can 't remember, can 't find,
     don 't have the number, don 't have the spec, don 't have the torque, don 't wanna, don 't want to, not too""", ignore="")
 # Generic hardware: it needs a part that is fastened. "The oil filter bolts" are not the oil filter.
 HARDWARE = _each("bolt, bolts, nut, nuts, fastener, fasteners, hardware", hardware="bolts")
 # Parts, fluids and jobs outside the Brain's subjects, so that the reply can say so and nothing is offered instead.
 NOT_COVERED = frozenset("""abs arm axle ball battery bearing bearings belt brake brakes bracket caliper calipers cam clutch
     coil converter coolant crank cranking crankshaft cv cylinder diff differential exhaust flywheel fuel gasket gear head hose hub joint
-    knuckle mount mounts pad pads pan pulley pump radiator rack rotor rotors sensor shaft shock shocks spark stabilizer starter
+    knuckle gearbox transfer wiper alternator seal mount mounts pad pads pan pulley pump radiator rack rotor rotors sensor shaft shock shocks spark stabilizer starter
     strut struts subframe sway thermostat throttle tie timing tire tires transaxle transmission turbo valve water housing cap
     remove removing removal""".split())
 # Other makes, so that the reply can be about the vehicle. Not complete, and it need not be: another name is not understood.
@@ -246,8 +250,14 @@ def understand(text: str, vehicle: dict[str, Any], topic: Question | None = None
     the voice model read them; used for an offer only."""
     words = _numbers(tokens(text))
     found = _read(words, vehicle, topic)
-    if isinstance(found, Question) or found.reason in ("vehicle", "not_covered", "several"):
+    if isinstance(found, Question) or found.reason in ("vehicle", "several"):
         return found
+    if found.reason == "not_covered":
+        # "The tire is on, what's the lug torque": offered only if the rest and the voice model name the same question.
+        heard = _read(tuple(w for w in words if w not in NOT_COVERED), vehicle, None)
+        same = isinstance(heard, Question) and proposal and (proposal.get("component"), proposal.get("property")) == (
+            heard.component, heard.property)
+        return replace(found, offer=heard) if same else found
     offers: set[Question] = set()
     if found.reason == "word":
         offers = {q for near in _near(found.what) if isinstance(
@@ -353,9 +363,15 @@ def _question(said: dict[str, set[str]], topic: Question | None) -> Question | U
     soft = said.get("soft", set())
     if "kind" in said and len(said["kind"]) == 2:  # "the specs and the steps"
         return Unclear("several", "kind")
+    if "and" in soft and "suspension_height" in said.get("component", ()):
+        return Unclear("several", "property")  # "the ride height and the tolerance": the height itself is asked too
     for name in ("component", "property", "operation", *POSITIONS):
         if len(said.get(name, ())) > 1:
-            return Unclear("several", name)
+            others = said[name] - {"engine_oil"}
+            offer = None
+            if name == "component" and len(others) == 1 and said.get("property") == {"torque"}:  # the oil itself has none
+                offer = _question({**said, name: others}, None)
+            return Unclear("several", name, offer if isinstance(offer, Question) else None)
     q = {name: next(iter(values)) for name, values in said.items() if name not in ("soft", "hardware", "ignore")}
     if "component" not in q and "wheel" in soft and q.get("property") == "torque" and q.get("operation") in (None, "installation"):
         q["component"] = "wheel_fastener"  # "torque for the wheels", "the bolts on the wheel"

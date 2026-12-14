@@ -1,7 +1,7 @@
 """M2 B7d: what a question asks for (``brain/questions.py``), without a database.
 
 ``data/b7d_questions_*.json`` is the evaluation suite: natural phrasings, written by authors who did not know the list. The
-list was tuned on ``open``. ``held`` was measured once, before anything was changed for it.
+list was tuned on ``open``. Nothing was ever changed for a sentence of ``held``; if one fails, say so before changing the list.
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ def unclear(text: str, reason: str, what: str | None = None, topic: Question | N
 
 # --- The evaluation suite --------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("name, least", EVALUATION := [("open", 0), ("held", 0)])
+@pytest.mark.parametrize("name, least", [("open", 0.85), ("held", 0.84)])
 def test_evaluation(name, least):
     """Zero wrong parts, zero answers to what must be refused, and at least this share understood without a question back."""
     rows = json.loads((Path(__file__).parent / "data" / f"b7d_questions_{name}.json").read_text())
@@ -175,6 +175,24 @@ def test_an_offer_is_made_and_never_answered():
     for text in ("caliper torque", "honda lug nut torque", "front and rear lug nut torque"):
         assert understand(text, CAR, None, proposal).offer is None
     assert understand("drain plug torque", CAR, None, proposal).component == "oil_drain_plug"  # what was said, not proposed
+
+
+def test_a_part_that_is_not_covered_in_a_story():
+    """An offer needs both: the rest of the sentence and the voice model name the same question."""
+    lugs, text = Question("specification", "wheel_fastener", "torque"), "the tire is on, what is the lug nut torque"
+    for proposal, offer in (({"component": "wheel_fastener", "property": "torque"}, lugs), (None, None),
+                            ({"component": "oil_drain_plug", "property": "torque"}, None),
+                            ({"component": "wheel_fastener", "property": "dimension"}, None)):
+        assert understand(text, CAR, None, proposal) == Unclear("not_covered", "tire", offer)
+
+
+def test_two_things_at_once():
+    unclear("what's the ride height and the tolerance on it", "several", "property")
+    same("ride height tolerance", component="suspension_height", property="tolerance")
+    same("and the tolerance", LUGS, component="wheel_fastener", property="tolerance", axle="front")
+    unclear("the oil is out, what is the drain plug torque", "several", "component",
+            offer=Question("specification", "oil_drain_plug", "torque"))
+    unclear("how much oil and the drain plug torque", "several")
 
 
 def test_yes():
