@@ -35,16 +35,29 @@ CODES = {"component": COMPONENT_CODES, "operation": OPERATION_CODES, "spec_type"
 EXTRACTOR_WORDS = frozenset("""
     alignment allowable allowed amount back bolt bolts camber capacity change drain dry engine fastener fasteners fill filter
     front height inspection install installation installing intake lug manifold meters minus newton nm no nut nuts oil only
-    out overhaul plug plus rear replacing ride spec suspension tighten tightened tightening tolerance tolerances torque
+    out overhaul plug rear replacing ride spec suspension tighten tightened tightening tolerance tolerances torque
     vehicle wheel wheels with within without""".split())
-# "is" is also a car (Lexus), which is always named with a number.
 ORDINARY_WORDS = frozenset("""
-    a about am an and any are be can car changing check confirm correct could do does doing find foot for get give have help how i
-    in is it job know l lb lbs like liter liters litre litres look looking many me meter metre metres much my need new of on
+    a about an and any are be can car changing check confirm correct could do does doing find foot for get give have help how i
+    in is it job know lb lbs like liter liters litre litres look looking many me meter metre metres much my need new of on
     please pound pounds proper quart quarts recommended replace replacement required should show spec specification
     specifications specified specs take tell that the this to torqued use using value want we what when which working would
     you your 'm 're 's 'd 'll""".split())
 WORDS = EXTRACTOR_WORDS | ORDINARY_WORDS
+# Left out on purpose, because they end or make a car's name: "plus" (Prius Plus), "l" (500L), "am" (Can-Am).
+# Three listed words can be one too: the Lexus IS, the Subaru "Out back", the Saturn "I on".
+
+
+def _in_its_place(word: str, before: str, after: str) -> bool:
+    """Whether a listed word is used as the ordinary word that it is."""
+    return {"is": before in ("what", "much"), "out": after == "of", "on": before != "i"}.get(word, True)
+
+
+def _one_axle(words: tuple[str, ...], component: str) -> bool:
+    """The extractor takes one axle of "front and rear", and an argument hides the question's. Neither is answered."""
+    named = {"front" if word == "front" else "rear" for word in words if word in ("front", "rear", "back")}
+    return len(named | ({component.rpartition("_")[2]} & {"front", "rear"})) < 2
+
 
 _TOKEN = re.compile(r"[a-z]+|[0-9]+|'[a-z]+|[^\s]")
 _SEPARATORS = frozenset("-_,.?!;:()")
@@ -92,9 +105,10 @@ def check(query: str, args: dict[str, str], vehicle: dict[str, str]) -> str | No
             if name not in vehicle or code not in (None, vehicle[name]):
                 return VEHICLE_CONFLICT
             understood = understood and code is not None
+    words, at = tokens(query), 0
+    understood = understood and _one_axle(words, code_of(args.get("component", "")))
     own = {phrase for name in ("make", "model")
            if (phrase := tokens(vehicle[name])) and not _VARIANT_IN_TEXT.search(vehicle[name])}
-    words, at = tokens(query), 0
     longest = max(map(len, (*own, *_SPELLED)))
     while at < len(words):
         for length in range(longest, 0, -1):  # the longest phrase wins: "6-speed manual transmission"
@@ -111,7 +125,8 @@ def check(query: str, args: dict[str, str], vehicle: dict[str, str]) -> str | No
             if _YEAR.fullmatch(words[at]):
                 if words[at] != vehicle["year"]:
                     return VEHICLE_CONFLICT
-            elif words[at] not in WORDS:
+            elif words[at] not in WORDS or not _in_its_place(
+                    words[at], words[at - 1] if at else "", words[at + 1] if at + 1 < len(words) else ""):
                 understood = False
         at += length
     return None if understood else CLARIFICATION

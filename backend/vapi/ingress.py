@@ -167,6 +167,8 @@ async def _end(runtime: V1Runtime, vapi_call_id: str, deadline: float) -> str:
             factory = runtime.session_factory
             if factory is None:
                 return UNAVAILABLE
+            if runtime.login_gate is not None:
+                await runtime.login_gate.ensure()
             call = await resolve_call(factory, vapi_call_id)
             user = await resolved_user(factory, call) if call is not None else None
             if user is None:

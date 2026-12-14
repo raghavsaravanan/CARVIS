@@ -20,6 +20,7 @@ import main
 from api_v1.auth import TOOL_CALLS_PER_MINUTE, TOOL_REQUESTS_PER_SECOND, V1Runtime
 from conversation import TOOL_NAMES
 from conversation_store import store as cs
+from db.readiness import UnsafeLogin
 from qdrant_v2 import configure, upsert_records
 from spec_extract import extract_records
 from spec_retrieval import SpecificationRefusal, lookup
@@ -195,7 +196,8 @@ def checked(query, args=None, **attributes):
 
 
 def test_no_listed_word_is_a_vehicle_or_another_system():
-    """Design 6.4: a new word is a reviewed change. "is" is the one exception, see the list."""
+    """Design 6.4: a new word is a reviewed change. Nor do listed words that stand together make one: every way to cut a
+    name of the list into listed words is refused, after the car's own make too."""
     cars = """acura audi bmw buick cadillac chevrolet chevy chrysler dodge fiat ford genesis gmc honda hyundai infiniti
         jaguar jeep kia lexus lincoln mazda mercedes benz mini mitsubishi nissan porsche ram rivian scion smart subaru suzuki
         tesla toyota volkswagen vw volvo
@@ -205,11 +207,21 @@ def test_no_listed_word_is_a_vehicle_or_another_system():
         odyssey optima outback passat patriot pilot prius ranger rogue sentra sierra silverado solterra sonata soul spark sport
         sti tacoma tahoe titan transit traverse tundra up versa volt wrangler wrx yaris z one two three
         manual automatic auto cvt mt dct turbo hybrid electric diesel base premium limited touring sedan coupe wagon hatchback
-        awd fwd rwd gt ltd inch usdm jdm euro california federal""".split()
+        awd fwd rwd gt ltd plus l s e x am ion canam inch usdm jdm euro california federal""".split()
     systems = """transmission gearbox differential transfer brake caliper rotor coolant radiator clutch steering axle hub
         cylinder head valve spark rod main bearing turbocharger exhaust battery gear housing caps or not both except
         instead than other another old left right""".split()
-    assert question.WORDS.isdisjoint(cars) and question.WORDS.isdisjoint(systems) and "is" in question.WORDS
+    assert question.WORDS.isdisjoint(cars) and question.WORDS.isdisjoint(systems)
+
+    def cuts(name):
+        yield from ([name[:n], *rest] for n in range(1, len(name)) if name[:n] in question.WORDS for rest in cuts(name[n:]))
+        if name in question.WORDS:
+            yield [name]
+    split = [" ".join(cut) for name in (*cars, "is") for cut in cuts(name)]
+    assert {"is", "out back", "i on"} <= set(split)
+    for name in split:
+        for text in ("wheel nut torque on the {}", "wheel nut torque on my Zorvane {}", "the {} wheel nut torque", "{} wheel nut torque"):
+            assert checked(text.format(name)) == "clarification", (text, name)
     assert all(word.strip("'").isalpha() and question.tokens(word) == (word,) for word in question.WORDS)
     assert not any(phrase[0] in question.WORDS for phrase in question._SPELLED)
 
@@ -224,6 +236,16 @@ KNOWN = {"transmission": "6-Speed Manual", "wheel_size": '18"'}
     ("front ride height on the 18 inch wheels", {}, None), ('front ride height for 18" wheels', {}, None),
     (TORQUE, {"year": "2031", "make": "ZORVANE", "model": "Quell Nine", "transmission": "6MT", "wheel_size": "18-inch"}, None),
     (TORQUE, {"component": "wheel fastener", "operation": "installation", "spec_type": "torque"}, None),
+    ("What is the wheel nut torque?", {}, None), ("How much is the oil capacity with the filter", {}, None),
+    ("what camber is", {}, "clarification"), ("camber out of spec", {}, None), ("What oil do I need on the Zorvane", {}, None),
+    ("rear ride height", {"component": "suspension_height_rear"}, None),
+    # another vehicle in listed words (the last word of each is missing from the list, or not in its place)
+    ("What is the wheel nut torque on the Zorvane IS?", {}, "clarification"), ("wheel nut torque for that IS", {}, "clarification"),
+    ("wheel nut torque on the Zorvane Out-Back", {}, "clarification"), ("Quell Nine Plus wheel nut torque", {}, "clarification"),
+    ("Quell Nine L wheel nut torque", {}, "clarification"), ("wheel nut torque on the Can-Am", {}, "clarification"),
+    # both axles
+    ("front and rear suspension height", {}, "clarification"), ("front and back ride height", {}, "clarification"),
+    ("what is the rear ride spec", {"component": "suspension_height_front"}, "clarification"),
     # another vehicle
     ("2030 wheel nut torque", {}, "vehicle_conflict"), ("wheel nut torque for the CVT", {}, "vehicle_conflict"),
     ("17-inch front ride height", {}, "vehicle_conflict"), ("6MT or CVT oil capacity", {}, "vehicle_conflict"),
@@ -767,6 +789,25 @@ def test_an_end_event_that_cannot_be_stored_is_still_accepted(scratch, head, log
 
     end, entries = talking(scratch, login, people, scenario)
     assert (end.status_code, end.text) == (200, "{}") and [result(e) for e in entries] == [{"status": "unavailable"}]
+
+
+def test_an_unsafe_login_is_never_used(scratch, head, login, people):
+    """Doc 04: outside local, neither a tool call nor an end event touches the database before the login has passed."""
+    class Gate:
+        async def ensure(self):
+            raise UnsafeLogin("zqlogin")
+
+    async def scenario(phone, provider):
+        phone.runtime.login_gate = Gate()
+        out = await ask(phone, tool("t", query=TORQUE)), await post(
+            phone.client, {"message": {"type": "end-of-call-report", "call": {"id": "vapi-1"}}})
+        phone.runtime.login_gate = None
+        return out
+
+    c = job(scratch, people)
+    entries, end = talking(scratch, login, people, scenario, c)
+    assert [result(e) for e in entries] == [{"status": "unavailable"}] and (end.status_code, end.text) == (200, "{}")
+    assert stored(scratch, c["call"])[0] == "active" and rows(scratch, "turns") == [(0,)]
 
 
 def test_a_user_who_may_no_longer_ask(scratch, head, login, people):
