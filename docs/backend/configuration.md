@@ -30,8 +30,14 @@ exactly match the configured secret (surrounding whitespace in the variable is i
 (any value, matching the assistant's tool headers) to exercise the webhook locally, or set
 `CARVIS_ENV=local` to run the rest of the API without one.
 
-Outside `local` the API also refuses to start unless `CARVIS_DEFAULT_SHOP_ID` (the shop used when a
-request omits `shop_id`, as the iOS app always does) and `CARVIS_QDRANT_COLLECTION` are set, and, when
+**Legacy routes work only with `CARVIS_ENV=local`.** In every other environment `/vision-query` and every
+`/conversation/sessions…` route answer 404 `{"detail": "Not Found"}` before the request is read, and `/vapi-tool`
+answers the same after its secret check. No setting turns them on elsewhere: they have no user
+authentication, and the legacy collection holds quarantined records. They stay off until the app uses `/v1`.
+The current iPhone app therefore needs a local server. The log line at startup says `legacy_routes=on` or `off`.
+
+Outside `local` the API also refuses to start unless `CARVIS_DEFAULT_SHOP_ID` (the shop of every legacy
+lookup; a `shop_id` in a request is ignored, except on the operator's `/upload`) and `CARVIS_QDRANT_COLLECTION` are set, and, when
 both `SPACETIMEDB_URI` and `SPACETIMEDB_TOKEN` are set (telemetry on), `SPACETIMEDB_DB_NAME`. The old fallbacks `shop_demo`,
 `george_specs` and `hackutd` apply only with `CARVIS_ENV=local`. To keep a deployment's current
 behavior, set these variables to the values it was implicitly using.

@@ -40,6 +40,7 @@ from webhook_auth import WEBHOOK_SECRET_HEADER, configured_secret, webhook_reque
 from deployment_config import default_shop_id, spacetimedb_db_name
 from upload_security import (MAX_UPLOAD_BYTES, NOT_A_PDF_DETAIL, OPERATOR_TOKEN_ENV, PDF_MAGIC, TOO_LARGE_DETAIL,
                              OperatorUploadRoute, configured_operator_token)
+from legacy_containment import NOT_FOUND_DETAIL, contained_route, legacy_routes_on
 from log_config import configure_logging, log_event, register_values
 from settings import load_settings
 from api_v1.auth import build_v1_runtime
@@ -878,7 +879,7 @@ def _coerce_string(value: Any) -> str:
 
 
 def extract_tool_arguments(tool_call: dict[str, Any]) -> dict[str, str]:
-    """Pull query/make/model/year/shop_id from a Vapi toolCallList entry safely."""
+    """Pull query/make/model/year from a Vapi toolCallList entry safely."""
     raw_args: Any = tool_call.get("parameters")
     if raw_args is None:
         raw_args = tool_call.get("arguments")
@@ -912,18 +913,16 @@ def extract_tool_arguments(tool_call: dict[str, Any]) -> dict[str, str]:
         "make": _coerce_string(raw_args.get("make")).lower(),
         "model": _coerce_string(raw_args.get("model")).lower(),
         "year": _coerce_string(raw_args.get("year")).lower(),
-        "shop_id": _coerce_string(raw_args.get("shop_id")).lower(),
         **{k: _coerce_string(raw_args.get(k)).lower() for k in (*VARIANTS, "component", "operation", "spec_type")},
     }
 
 
 def normalize_vapi_lookup_payload(payload: dict[str, Any]) -> dict[str, str]:
-    """Accept flat apiRequest bodies or nested message.toolCallList webhooks."""
+    """Accept flat apiRequest bodies or nested message.toolCallList webhooks. A ``shop_id`` in either is ignored."""
     query = str(payload.get("query") or "").strip()
     make = str(payload.get("make") or "").strip().lower()
     model = str(payload.get("model") or "").strip().lower()
     year = str(payload.get("year") or "").strip().lower()
-    shop_id = str(payload.get("shop_id") or "").strip().lower()
     tool_call_id = _extract_tool_call_id(payload)
 
     if not query:
@@ -936,7 +935,6 @@ def normalize_vapi_lookup_payload(payload: dict[str, Any]) -> dict[str, str]:
             make = make or args.get("make") or ""
             model = model or args.get("model") or ""
             year = year or args.get("year") or ""
-            shop_id = shop_id or args.get("shop_id") or ""
 
     optional = {k: _coerce_string(payload.get(k)).lower() for k in (*VARIANTS, "component", "operation", "spec_type")}
     calls = extract_tool_call_list(payload)
@@ -960,14 +958,12 @@ def normalize_vapi_lookup_payload(payload: dict[str, Any]) -> dict[str, str]:
             make = make or str(nested.get("make") or "").strip().lower()
             model = model or str(nested.get("model") or "").strip().lower()
             year = year or str(nested.get("year") or "").strip().lower()
-            shop_id = shop_id or str(nested.get("shop_id") or "").strip().lower()
 
     return {
         "query": query,
         "make": make,
         "model": model,
         "year": year,
-        "shop_id": shop_id or DEFAULT_SHOP_ID,
         "tool_call_id": tool_call_id or "vapi-call",
         **optional,
     }
@@ -1066,7 +1062,7 @@ def handle_tool_call(
             year=args["year"],
             make=args["make"],
             model=args["model"],
-            shop_id=args.get("shop_id") or DEFAULT_SHOP_ID,
+            shop_id=DEFAULT_SHOP_ID,
             context={k: args.get(k) for k in (*VARIANTS, "component", "operation", "spec_type")},
         )
     except Exception as exc:  # noqa: BLE001 - surface as Vapi tool error string
@@ -1112,7 +1108,7 @@ async def lifespan(app: FastAPI):
         logger.warning("VAPI_WEBHOOK_SECRET is not set; /vapi-tool will reject every request")
     if not configured_operator_token():
         logger.warning("%s is not set; /upload will reject every request", OPERATOR_TOKEN_ENV)
-    logger.info("Carvis environment=%s", environment)
+    logger.info("Carvis environment=%s legacy_routes=%s", environment, "on" if legacy_routes_on() else "off")
 
     # On Render, cloud Qdrant is mandatory — never fall back to a missing local path.
     on_render = bool((os.getenv("RENDER") or "").strip())
@@ -1192,6 +1188,9 @@ app = FastAPI(
 )
 # Every route declared on the app below is body-capped (M2 A6); routes keep their own path limit.
 app.router.route_class = body_limited_route(BODY_LIMITS, DEFAULT_BODY_LIMIT)
+# The legacy routes without user authentication: 404 outside CARVIS_ENV=local (legacy_containment). FastAPI applies an
+# included router's own route class, so these keep the same body limits.
+legacy_router = APIRouter(route_class=contained_route(app.router.route_class))
 
 @app.get("/health")
 async def health() -> dict[str, str]:
@@ -1458,7 +1457,7 @@ async def identify_component(
     return _parse_vision_result(raw_text)
 
 
-@app.post("/vision-query")
+@legacy_router.post("/vision-query")
 async def vision_query(
     request: Request,
     file: UploadFile = File(...),
@@ -1467,7 +1466,6 @@ async def vision_query(
     make: str = Form(...),
     model: str = Form(...),
     session_id: str = Form(...),
-    shop_id: str = Form(DEFAULT_SHOP_ID),
     transmission: str | None = Form(None),
     engine_code: str | None = Form(None),
     trim: str | None = Form(None),
@@ -1483,7 +1481,7 @@ async def vision_query(
     if not question or not session_id:
         raise HTTPException(status_code=400, detail="question and session_id are required.")
     try:
-        vehicle = Vehicle(shop_id=shop_id, year=year, make=make, model=model,
+        vehicle = Vehicle(shop_id=DEFAULT_SHOP_ID, year=year, make=make, model=model,
                           transmission=transmission, engine_code=engine_code, trim=trim, market=market,
                           wheel_size=wheel_size)
     except ValueError as exc:
@@ -1835,11 +1833,10 @@ class VehicleBody(BaseModel):
     transmission: str | None = None
     market: str | None = None
     wheel_size: str | None = None
-    shop_id: str = DEFAULT_SHOP_ID
 
     def to_vehicle(self) -> Vehicle:
         try:
-            return Vehicle(**self.model_dump())
+            return Vehicle(shop_id=DEFAULT_SHOP_ID, **self.model_dump())
         except ValueError as exc:
             raise HTTPException(status_code=400, detail="A four-digit year, make, and model are required.") from exc
 
@@ -1873,7 +1870,7 @@ def _session_or_401(session_id: str, authorization: str | None) -> ConversationS
     return session
 
 
-@app.post("/conversation/sessions")
+@legacy_router.post("/conversation/sessions")
 async def create_conversation(body: SessionCreateBody) -> dict[str, Any]:
     vehicle = body.vehicle.to_vehicle()
     try:
@@ -1885,12 +1882,12 @@ async def create_conversation(body: SessionCreateBody) -> dict[str, Any]:
     return {"session_id": session.session_id, "device_token": token, "state": session.view()}
 
 
-@app.get("/conversation/sessions/{session_id}")
+@legacy_router.get("/conversation/sessions/{session_id}")
 async def conversation_state(session_id: str, authorization: str | None = Header(None)) -> dict[str, Any]:
     return _session_or_401(session_id, authorization).view()
 
 
-@app.put("/conversation/sessions/{session_id}/vehicle")
+@legacy_router.put("/conversation/sessions/{session_id}/vehicle")
 async def update_conversation_vehicle(session_id: str, body: VehicleBody,
                                       authorization: str | None = Header(None)) -> dict[str, Any]:
     session = _session_or_401(session_id, authorization)
@@ -1898,7 +1895,7 @@ async def update_conversation_vehicle(session_id: str, body: VehicleBody,
     return session.view()
 
 
-@app.post("/conversation/sessions/{session_id}/calls")
+@legacy_router.post("/conversation/sessions/{session_id}/calls")
 async def start_conversation_call(session_id: str, body: CallStartBody,
                                   authorization: str | None = Header(None)) -> dict[str, Any]:
     session = _session_or_401(session_id, authorization)
@@ -1918,7 +1915,7 @@ async def start_conversation_call(session_id: str, body: CallStartBody,
     }}
 
 
-@app.post("/conversation/sessions/{session_id}/calls/{generation}/bind")
+@legacy_router.post("/conversation/sessions/{session_id}/calls/{generation}/bind")
 async def bind_conversation_call(session_id: str, generation: int, body: CallBindBody,
                                  authorization: str | None = Header(None)) -> dict[str, bool]:
     session = _session_or_401(session_id, authorization)
@@ -1927,14 +1924,14 @@ async def bind_conversation_call(session_id: str, generation: int, body: CallBin
     return {"bound": True}
 
 
-@app.post("/conversation/sessions/{session_id}/calls/{generation}/end")
+@legacy_router.post("/conversation/sessions/{session_id}/calls/{generation}/end")
 async def end_conversation_call(session_id: str, generation: int, body: CallEndBody,
                                 authorization: str | None = Header(None)) -> dict[str, bool]:
     session = _session_or_401(session_id, authorization)
     return {"ended": session.end_call(body.reason, generation)}
 
 
-@app.get("/conversation/sessions/{session_id}/camera/next")
+@legacy_router.get("/conversation/sessions/{session_id}/camera/next")
 async def next_camera_command(session_id: str, wait: float = 20.0,
                               authorization: str | None = Header(None)) -> Response:
     session = _session_or_401(session_id, authorization)
@@ -1947,7 +1944,7 @@ async def next_camera_command(session_id: str, wait: float = 20.0,
     })
 
 
-@app.post("/conversation/sessions/{session_id}/camera/{request_id}/photo")
+@legacy_router.post("/conversation/sessions/{session_id}/camera/{request_id}/photo")
 async def receive_camera_photo(session_id: str, request_id: str, file: UploadFile = File(...),
                                authorization: str | None = Header(None)) -> dict[str, Any]:
     session = _session_or_401(session_id, authorization)
@@ -1967,7 +1964,7 @@ async def receive_camera_photo(session_id: str, request_id: str, file: UploadFil
     return {"status": "identified", "visual": visual}
 
 
-@app.post("/conversation/sessions/{session_id}/camera/{request_id}/failure")
+@legacy_router.post("/conversation/sessions/{session_id}/camera/{request_id}/failure")
 async def report_camera_failure(session_id: str, request_id: str, body: CameraFailureBody,
                                 authorization: str | None = Header(None)) -> dict[str, bool]:
     session = _session_or_401(session_id, authorization)
@@ -1976,6 +1973,9 @@ async def report_camera_failure(session_id: str, request_id: str, body: CameraFa
     except StaleCameraResult as exc:
         raise HTTPException(status_code=409, detail="This request is no longer active.") from exc
     return {"recorded": True}
+
+
+app.include_router(legacy_router)
 
 
 async def _snapshot_lookup(query: str, vehicle: dict[str, str], context: dict[str, str]) -> LookupResult:
@@ -2000,6 +2000,9 @@ async def vapi_tool(request: Request) -> JSONResponse:
             status_code=401,
             content={"detail": "Unauthorized"},
         )
+    # The legacy lookup answers from the same collection as the contained routes, so it is off with them.
+    if not legacy_routes_on():
+        return JSONResponse(status_code=404, content={"detail": NOT_FOUND_DETAIL})
 
     try:
         payload = await request.json()
@@ -2048,7 +2051,7 @@ async def vapi_tool(request: Request) -> JSONResponse:
     make = fields["make"]
     model = fields["model"]
     year = fields["year"]
-    shop_id = fields["shop_id"] or DEFAULT_SHOP_ID
+    shop_id = DEFAULT_SHOP_ID  # the server's shop, never the caller's
     raw_call_id = _extract_call_id(payload)
     call_id = f"{shop_id}:{raw_call_id}" if raw_call_id else ""
     tool_call_id = fields["tool_call_id"]

@@ -1,8 +1,7 @@
 """Explicit tenant, collection and telemetry settings outside local (M2 Track A4).
 
-The API used to fall back silently to ``shop_demo`` (the shop for every request that omits
-``shop_id``, which the iOS app always does), the ``george_specs`` collection, and the ``hackutd``
-SpacetimeDB database. Those fallbacks now apply only with ``CARVIS_ENV=local``. Every other
+The API used to fall back silently to ``shop_demo`` (the shop of every legacy lookup), the
+``george_specs`` collection, and the ``hackutd`` SpacetimeDB database. Those fallbacks now apply only with ``CARVIS_ENV=local``. Every other
 environment refuses to boot unless the settings are explicit, so a deployment cannot quietly
 serve the demo shop, read the legacy collection, or write telemetry to the hackathon database.
 
@@ -38,7 +37,7 @@ def _setting(name: str) -> str:
 
 
 def default_shop_id() -> str:
-    """Shop for requests that omit ``shop_id``: the explicit setting, else the local default."""
+    """Shop of every legacy lookup: the explicit setting, else the local default."""
     return (_setting(DEFAULT_SHOP_ENV) or LOCAL_DEFAULT_SHOP_ID).lower()
 
 

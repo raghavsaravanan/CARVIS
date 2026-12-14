@@ -48,6 +48,7 @@ def spies(monkeypatch):
     """Record whether a request got past authentication into any webhook handler."""
     for name in ("CARVIS_ENV", "RENDER", "VAPI_WEBHOOK_SECRET"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("CARVIS_ENV", "local")  # the legacy handler behind the secret answers only there
     store = conversation.ConversationStore()
     session_for_webhook = MagicMock(wraps=store.session_for_webhook)
     handle_call_event = MagicMock(wraps=store.handle_call_event)

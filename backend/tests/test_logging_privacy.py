@@ -463,7 +463,8 @@ def test_legacy_single_token_identifiers_are_not_logged(api, caplog, value):
     with caplog.at_level(logging.DEBUG):
         assert run(scenario()).status_code == 200
     [inbound] = [r.carvis_fields for r in caplog.records if r.getMessage() == "vapi_tool inbound"]
-    assert inbound["shop_id"].startswith("fp:") and inbound["tool_call_id"].startswith("fp:")
+    # The caller's shop is ignored, so only the server's own shop is logged.
+    assert inbound["shop_id"] == main.DEFAULT_SHOP_ID and inbound["tool_call_id"].startswith("fp:")
     assert CANARY not in everything_logged(caplog)
 
 

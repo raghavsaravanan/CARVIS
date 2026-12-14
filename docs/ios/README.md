@@ -7,6 +7,9 @@ The **Ask Carvis** screen takes a photo with the glasses camera, sends it to Car
 `POST /vision-query` with the question and the explicit vehicle (2022 / subaru / wrx), and
 shows and speaks the manual-grounded answer or refusal.
 
+Until the app uses `/v1`, it works only against a local server: the routes it calls answer 404 when
+`CARVIS_ENV` is not `local` ([backend configuration](../backend/configuration.md#environment-and-startup-guards)).
+
 The glasses code follows Meta's official CameraAccess sample and the Wearables Device Access
 Toolkit (`MWDATCore`, `MWDATCamera`) 1.0.1 interfaces. No SDK calls are invented.
 

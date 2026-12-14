@@ -98,13 +98,15 @@ def no_work(api, monkeypatch):
 
 def test_every_app_route_is_body_capped():
     """A route added before the route class was set, or on another router, would escape the cap."""
-    routes = [route for route in main.app.routes if isinstance(route, APIRoute)]
+    included = [inner for outer in main.app.routes for inner in getattr(getattr(outer, "original_router", None), "routes", [])]
+    routes = [route for route in [*main.app.routes, *included] if isinstance(route, APIRoute)]
     assert routes
     for route in routes:
         if route.path == "/upload":
             assert isinstance(route, OperatorUploadRoute)
         else:
-            assert type(route).__name__ == "BodyLimitedRoute", route.path
+            # The contained legacy routes use a subclass (legacy_containment).
+            assert "BodyLimitedRoute" in {c.__name__ for c in type(route).__mro__}, route.path
     for path in main.BODY_LIMITS:
         assert path in {route.path for route in routes}, f"BODY_LIMITS names unknown path {path}"
 

@@ -211,7 +211,7 @@ def test_configured_values_reach_the_api_module():
     script = ("import main, inspect; "
               "print(main.DEFAULT_SHOP_ID, main.COLLECTION_NAME, main.SPACETIMEDB_DB_NAME, "
               "inspect.signature(main.search_top_chunk).parameters['shop_id'].default, "
-              "main.VehicleBody(year='2022', make='a', model='b').shop_id)")
+              "main.VehicleBody(year='2022', make='a', model='b').to_vehicle().shop_id)")
     result = subprocess.run([sys.executable, "-c", script], cwd=BACKEND, env=env, capture_output=True,
                             text=True, timeout=120)
     assert result.returncode == 0, result.stderr

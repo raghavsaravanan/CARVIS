@@ -80,6 +80,7 @@ credentials or data from it are reproduced here. Conclusions:
 ## Compatibility rules
 
 Preserve `/vapi-tool`, `/upload`, `/vision-query`, `/health` and `/conversation/sessions…` until a
-scoped, versioned migration is approved ([`../../AGENTS.md`](../../AGENTS.md) protected boundaries).
+scoped, versioned migration is approved ([`../../AGENTS.md`](../../AGENTS.md) protected boundaries). Until the
+cutover the routes without user authentication work only with `CARVIS_ENV=local`.
 New resources live under `/v1`. Hardening that does not change response shape ships first
 ([12-m2-roadmap.md](12-m2-roadmap.md) Track A).

@@ -20,7 +20,7 @@ The supplied wheel-height PDF contains suspension height and camber setup, not w
 
 ## Vapi and app checks
 
-Use explicit year/make/model, shop and transmission. The Vapi request may include these as JSON
+Run the API with `CARVIS_ENV=local`; these routes answer 404 anywhere else. Use explicit year/make/model and transmission. The Vapi request may include these as JSON
 fields, and the native iOS app can include the transmission and operation in the spoken question.
 
 Validate HTTP 200 grounded answers with real sources, 404 vision refusals, Vapi-shaped refusal

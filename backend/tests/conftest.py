@@ -10,6 +10,8 @@ import os
 import pytest
 
 os.environ["CARVIS_DEFAULT_SHOP_ID"] = "shop_demo"
+# The legacy routes work only with CARVIS_ENV=local (legacy_containment); tests of other environments set or clear it.
+os.environ["CARVIS_ENV"] = "local"
 # No test may reach NHTSA vPIC: VIN decoding is off unless a test injects a fake decoder (M2 B3b).
 os.environ["CARVIS_VIN_DECODER"] = "none"
 
