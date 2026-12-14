@@ -29,6 +29,7 @@ import time
 from collections import Counter
 from contextlib import contextmanager
 from graphlib import CycleError, TopologicalSorter
+from itertools import takewhile
 from pathlib import Path
 from typing import Annotated, Any, Iterator, Literal, TypeVar
 from uuid import UUID
@@ -252,7 +253,7 @@ def _write_new(path: Path, value: BaseModel) -> None:
 _BEFORE_NUMBER = re.compile(r"(?:^|\||[^\W\d_][.,;:!?)]*) ?\(?$")
 _AFTER_NUMBER = re.compile(r"[.,;:!?)]*(?:$| \||(?: [–—-])? [^\W\d_]| \(\w)")
 _ENDS_WITH_NUMBER = re.compile(r"\d\S*(?: \S*[^\s.!?]){0,2}$")  # with its unit, if it has one ("88 lb ft")
-_TOLERANCE = re.compile(r" ?(?:[±+/]|[–—−-] ?\d)")  # "88 lb ft ± 5": belongs to what stands before it, whatever that is
+_TOLERANCE = re.compile(r"(?:,? \(?)?(?:[±+/]|[–—−-] ?\d)")  # "88 lb ft ± 5", "88 lb. ft. (±5)": belongs to what stands before it, whatever that is
 
 
 def _beside(text: str) -> str:
@@ -260,11 +261,21 @@ def _beside(text: str) -> str:
     return re.sub(r"[^\W\d_]", lambda letter: letter[0] if letter[0].isalpha() else "0", text)
 
 
+def _cells(line: str) -> list[str]:
+    return [" ".join(cell.split()) for cell in table_cells(line)]
+
+
 def _has_row(fragment: str, row: str) -> bool:
     """``row`` is one whole line of ``fragment``, cell for cell: not "Bolt | 106" of "Bolt | 106 in-lb"."""
-    def cells(line: str) -> list[str]:
-        return [" ".join(cell.split()) for cell in table_cells(line)]
-    return any(cells(line) == cells(row) for line in fragment.splitlines())
+    return any(_cells(line) == _cells(row) for line in fragment.splitlines())
+
+
+def _has_table_row(fragment: str, header: str, row: str) -> bool:
+    """``row`` is under ``header`` in one table, so the header's unit is the row's. A table starts on the first line of its
+    fragment, with its header, and ends before the first line that has another number of cells (an empty line, for one)."""
+    first, *rest = (_cells(line) for line in fragment.splitlines() or [""])
+    table = takewhile(lambda cells: len(cells) == len(first), rest)
+    return first == _cells(header) and _cells(row) in table
 
 
 def _holds(fragment: str, quoted: str) -> bool:
@@ -309,6 +320,9 @@ def check(entry: Entry, names: dict[UUID, str] | None = None) -> None:
             if quoted is not None and not any(
                     fragment.page in (None, source.page) and holds(fragment.original_text, quoted) for fragment in own):
                 raise refuse(f"its {field} is not in a fragment of its page")
+        if source.header is not None and not any(fragment.page in (None, source.page) and _has_table_row(
+                fragment.original_text, source.header, source.excerpt) for fragment in own):
+            raise refuse("its row is not under its header in one table fragment")
         cited.update(source.fragment_ids)
         earlier.add(record.id)
     for fragment in set(fragments) - cited:
