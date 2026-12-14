@@ -127,7 +127,7 @@ def test_contained_routes_answer_404_to_a_valid_session(http, lookup, monkeypatc
     assert not lookup.called and not main.identify_component.called and not telemetry.called
 
 
-def asgi(path, headers):
+def asgi(path, headers, length=((b"content-length", b"500"),)):
     """One POST whose body must not be read; returns the status and the response headers."""
     sent = []
 
@@ -139,7 +139,7 @@ def asgi(path, headers):
 
     scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http",
              "path": path, "raw_path": path.encode(), "root_path": "", "query_string": b"", "client": ("127.0.0.1", 1),
-             "server": ("carvis", 80), "headers": [(b"content-length", b"500"), *headers]}
+             "server": ("carvis", 80), "headers": [*length, *headers]}
     asyncio.run(main.app(scope, receive, send))
     return sent[0]["status"], dict(sent[0]["headers"])
 
@@ -149,6 +149,14 @@ def test_the_body_is_not_read_and_the_connection_closes(http, monkeypatch, path)
     monkeypatch.setenv("CARVIS_ENV", "staging")
     status, headers = asgi(path, [(b"x-vapi-secret", SECRET.encode())])
     assert status == 404 and headers[b"connection"] == b"close"
+
+
+@pytest.mark.parametrize("path", ["/vision-query", "/vapi-tool"])
+@pytest.mark.parametrize("length, closes", [(((b"transfer-encoding", b"chunked"),), True), ((), False)])
+def test_only_an_unread_body_closes_the_connection(http, monkeypatch, path, length, closes):
+    monkeypatch.setenv("CARVIS_ENV", "staging")
+    status, headers = asgi(path, [(b"x-vapi-secret", SECRET.encode())], length)
+    assert status == 404 and (headers.get(b"connection") == b"close") is closes
 
 
 @pytest.mark.parametrize("environment", OFF)

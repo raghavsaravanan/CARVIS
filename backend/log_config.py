@@ -10,7 +10,7 @@ local work). Structured fields go through :func:`log_event`, which is an allowli
   Closed vocabularies (component, operation, spec type, tool name, internal reason, vehicle field)
   accept only values registered with :func:`register_values`. A value that fails becomes
   ``"[redacted]"`` and is listed in ``redacted_fields``.
-- Caller-supplied identifiers (Vapi call IDs, tool-call IDs, a legacy request's ``shop_id``) are
+- Caller-supplied identifiers (Vapi call IDs, tool-call IDs, an upload's ``shop_id``) are
   never logged as given: they become a fingerprint, ``fp:`` plus 12 hex digits of an HMAC-SHA-256
   of the field name and value, keyed with a random per-process salt. A fingerprint correlates lines
   for one field within one process and cannot be reversed. Someone who can only read the logs cannot

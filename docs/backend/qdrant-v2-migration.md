@@ -240,8 +240,9 @@ deployment and restart/deploy the changed application. Set
 `CARVIS_INGEST_COLLECTION=carvis_specs_v2_next` for future uploads/ingestion. Never
 point uploads at the activated collection. Retain the existing cloud credentials.
 
-Smoke-test Vapi with explicit metadata/variants and the configured secret header;
-test `/vision-query` success/refusal contracts and actual app speech. Source evidence
+Smoke-test on a local server (`CARVIS_ENV=local`, connected to the activated collection): the Vapi webhook with explicit
+metadata/variants and the configured secret header, the `/vision-query` success/refusal contracts and actual app
+speech. A deployed server answers 404 on these routes, which is not a refusal. Source evidence
 must remain visible, and refusals must not become numeric answers downstream.
 
 ## Rollback

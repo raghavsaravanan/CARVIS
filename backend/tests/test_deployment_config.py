@@ -114,11 +114,13 @@ def test_active_spacetimedb_requires_an_explicit_database(boot, monkeypatch, spa
 
 
 @pytest.mark.parametrize("environment", [None, "production", "staging"])
-def test_boot_with_explicit_settings_succeeds(boot, monkeypatch, environment):
+def test_boot_with_explicit_settings_succeeds(boot, monkeypatch, caplog, environment):
     if environment:
         monkeypatch.setenv("CARVIS_ENV", environment)
     set_env(monkeypatch, REQUIRED)
-    assert boot()
+    with caplog.at_level("INFO", logger="carvis.main"):
+        assert boot()
+    assert "legacy_routes=off" in caplog.text
     assert boot.embedder.called
 
 
@@ -182,6 +184,7 @@ def test_local_boots_with_the_previous_defaults(boot, monkeypatch, caplog):
         assert boot()
     for name in (DEFAULT_SHOP_ENV, COLLECTION_ENV):
         assert f"{name} is not set; using its local default" in caplog.text
+    assert "legacy_routes=on" in caplog.text
     assert default_shop_id() == "shop_demo"
     assert spacetimedb_db_name() == "hackutd"
     assert deployment_config.LOCAL_COLLECTION == "george_specs"
