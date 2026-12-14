@@ -207,7 +207,7 @@ def test_no_listed_word_is_a_vehicle_or_another_system():
         odyssey optima outback passat patriot pilot prius ranger rogue sentra sierra silverado solterra sonata soul spark sport
         sti tacoma tahoe titan transit traverse tundra up versa volt wrangler wrx yaris z one two three
         manual automatic auto cvt mt dct turbo hybrid electric diesel base premium limited touring sedan coupe wagon hatchback
-        awd fwd rwd gt ltd plus l s e x am ion canam inch usdm jdm euro california federal""".split()
+        awd fwd rwd gt ltd plus l s e x m am ion canam plugin im new inch usdm jdm euro california federal""".split()
     systems = """transmission gearbox differential transfer brake caliper rotor coolant radiator clutch steering axle hub
         cylinder head valve spark rod main bearing turbocharger exhaust battery gear housing caps or not both except
         instead than other another old left right""".split()
@@ -217,11 +217,14 @@ def test_no_listed_word_is_a_vehicle_or_another_system():
         yield from ([name[:n], *rest] for n in range(1, len(name)) if name[:n] in question.WORDS for rest in cuts(name[n:]))
         if name in question.WORDS:
             yield [name]
-    split = [" ".join(cut) for name in (*cars, "is") for cut in cuts(name)]
-    assert {"is", "out back", "i on"} <= set(split)
+    split = [" ".join(cut) for name in (*cars, "is", "aspec") for cut in cuts(name)]
+    assert {"is", "out back", "i on", "plug in", "a spec"} <= set(split)
     for name in split:
         for text in ("wheel nut torque on the {}", "wheel nut torque on my Zorvane {}", "the {} wheel nut torque", "{} wheel nut torque"):
             assert checked(text.format(name)) == "clarification", (text, name)
+    for car in ("Zorvane", "Quell Nine", "Zorvane Quell Nine", "Quell Nine 2031", "Zorvane's"):
+        for name in (*split, "a", "i", "in", "on", "it", "any", "car", "value", "spec", "back"):  # one letter or word more
+            assert checked(f"wheel nut torque on the {car} {name}") == "clarification", (car, name)
     assert all(word.strip("'").isalpha() and question.tokens(word) == (word,) for word in question.WORDS)
     assert not any(phrase[0] in question.WORDS for phrase in question._SPELLED)
 
@@ -238,11 +241,20 @@ KNOWN = {"transmission": "6-Speed Manual", "wheel_size": '18"'}
     (TORQUE, {"component": "wheel fastener", "operation": "installation", "spec_type": "torque"}, None),
     ("What is the wheel nut torque?", {}, None), ("How much is the oil capacity with the filter", {}, None),
     ("what camber is", {}, "clarification"), ("camber out of spec", {}, None), ("What oil do I need on the Zorvane", {}, None),
+    ("What torque is required for the wheel nuts", {}, None), ("my Zorvane's wheel nut torque", {}, None),
+    ("What torque should I use on the 2031 Quell Nine with 18-inch wheels for the lug nuts?", {}, None),
+    ("2031 Zorvane Quell Nine 6MT engine oil capacity with a filter", {}, None), ("oil drain plug torque", {}, None),
     ("rear ride height", {"component": "suspension_height_rear"}, None),
     # another vehicle in listed words (the last word of each is missing from the list, or not in its place)
     ("What is the wheel nut torque on the Zorvane IS?", {}, "clarification"), ("wheel nut torque for that IS", {}, "clarification"),
+    ("the IS recommended wheel nut torque", {}, "clarification"),
     ("wheel nut torque on the Zorvane Out-Back", {}, "clarification"), ("Quell Nine Plus wheel nut torque", {}, "clarification"),
     ("Quell Nine L wheel nut torque", {}, "clarification"), ("wheel nut torque on the Can-Am", {}, "clarification"),
+    ("wheel nut torque on the 2031 Quell Nine Plug-in", {}, "clarification"), ("Zorvane Plug-in wheel nut torque", {}, "clarification"),
+    ("wheel nut torque on my plug-in", {}, "clarification"), ("wheel nut torque on the Quell Nine I'm", {}, "clarification"),
+    ("wheel nut torque on the Quell Nine A-Spec", {}, "clarification"), ("wheel nut torque, the A-Spec", {}, "clarification"),
+    ("wheel nut torque on the Zorvane A", {}, "clarification"), ("wheel nut torque on the Zorvane i", {}, "clarification"),
+    ("New Quell Nine wheel nut torque", {}, "clarification"), ("wheel nut torque on the i", {}, "clarification"),
     # both axles
     ("front and rear suspension height", {}, "clarification"), ("front and back ride height", {}, "clarification"),
     ("what is the rear ride spec", {"component": "suspension_height_front"}, "clarification"),

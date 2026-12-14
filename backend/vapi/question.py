@@ -39,18 +39,29 @@ EXTRACTOR_WORDS = frozenset("""
     vehicle wheel wheels with within without""".split())
 ORDINARY_WORDS = frozenset("""
     a about an and any are be can car changing check confirm correct could do does doing find foot for get give have help how i
-    in is it job know lb lbs like liter liters litre litres look looking many me meter metre metres much my need new of on
+    in is it job know lb lbs like liter liters litre litres look looking many me meter metre metres much my need of on
     please pound pounds proper quart quarts recommended replace replacement required should show spec specification
     specifications specified specs take tell that the this to torqued use using value want we what when which working would
-    you your 'm 're 's 'd 'll""".split())
+    you your 're 's 'd 'll""".split())
 WORDS = EXTRACTOR_WORDS | ORDINARY_WORDS
-# Left out on purpose, because they end or make a car's name: "plus" (Prius Plus), "l" (500L), "am" (Can-Am).
-# Three listed words can be one too: the Lexus IS, the Subaru "Out back", the Saturn "I on".
+# Left out on purpose, because they end, begin or make a car's name: "plus" (Prius Plus), "l" (500L), "am" (Can-Am), "'m"
+# (Corolla iM), "new" (New Beetle). What may follow the car's own name, year or variant is a list of its own: nothing that
+# could make it another car ("Prius Plug-in", "BMW i", "TLX A-Spec").
+AFTER_THE_CAR = frozenset("""
+    alignment bolt bolts camber drain engine fastener fasteners for front height intake lug need nut nuts oil please rear
+    ride should specification specifications specs suspension take tightening torque use vehicle wheel wheels when with
+    without 's""".split()) & WORDS
+_MEASURED = ("amount", "capacity", "height", "oil", "spec", "tolerance", "torque")
+_ASKING = ("can", "could", "do", "should", "would", "when", "how")
 
 
 def _in_its_place(word: str, before: str, after: str) -> bool:
-    """Whether a listed word is used as the ordinary word that it is."""
-    return {"is": before in ("what", "much"), "out": after == "of", "on": before != "i"}.get(word, True)
+    """Whether a listed word is used as the ordinary word that it is, also where the car is not named: "the Lexus IS", "my
+    Plug-in", "the i", "the A-Spec", "Out back", "I on" (Saturn)."""
+    if word == "is":
+        return before in ("what", "much") or (before in _MEASURED and after in ("required", "recommended", "specified"))
+    return {"out": after == "of", "on": before != "i", "plug": before == "drain", "i": before in _ASKING,
+            "a": after not in ("spec", "")}.get(word, True)
 
 
 def _one_axle(words: tuple[str, ...], component: str) -> bool:
@@ -110,6 +121,7 @@ def check(query: str, args: dict[str, str], vehicle: dict[str, str]) -> str | No
     own = {phrase for name in ("make", "model")
            if (phrase := tokens(vehicle[name])) and not _VARIANT_IN_TEXT.search(vehicle[name])}
     longest = max(map(len, (*own, *_SPELLED)))
+    after_the_car = False
     while at < len(words):
         for length in range(longest, 0, -1):  # the longest phrase wins: "6-speed manual transmission"
             phrase = words[at:at + length]
@@ -121,12 +133,14 @@ def check(query: str, args: dict[str, str], vehicle: dict[str, str]) -> str | No
                     return VEHICLE_CONFLICT
                 break
         else:
-            length = 1
+            length, phrase = 1, None
             if _YEAR.fullmatch(words[at]):
                 if words[at] != vehicle["year"]:
                     return VEHICLE_CONFLICT
-            elif words[at] not in WORDS or not _in_its_place(
+                phrase = words[at:at + 1]
+            elif words[at] not in (AFTER_THE_CAR if after_the_car else WORDS) or not _in_its_place(
                     words[at], words[at - 1] if at else "", words[at + 1] if at + 1 < len(words) else ""):
                 understood = False
+        after_the_car = phrase is not None or (after_the_car and words[at] == "'s")
         at += length
     return None if understood else CLARIFICATION

@@ -139,8 +139,8 @@ its turn; once purged, a replay is `unavailable`.
 counts only in a spelling of a closed table; trim, market and engine have no reviewed codes yet. Whatever the table does not
 know is absent, never a guess and never a filter, so a record that depends on it asks for clarification. Every word of the
 question must be on a closed list: another year, or a variant that is not the snapshot's, is `vehicle_conflict`; any other
-word or number is `clarification`. So are listed words where they can be a car's name ("the Lexus IS", "Out back") and a question
-about both axles. Then today's lookup runs unchanged, and all its refusals stand.
+word or number is `clarification`. Directly after the car's own name, only a short list of part and job words may follow, so
+"Prius Plug-in" or "BMW i" is `clarification` too, and so is a question about both axles. Then today's lookup runs unchanged, and all its refusals stand.
 
 Not decided here: whether Vapi resends an ID, what its timeouts are and where the IDs are in a payload (G-V3, G-V6). Every
 wrong assumption refuses.
