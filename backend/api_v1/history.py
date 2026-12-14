@@ -78,6 +78,7 @@ _LIST = ("SELECT c.id, c.created_at, c.last_activity_at, c.ended_at, c.end_reaso
          "WHERE c.workspace_id = :ws AND c.user_id = :u{after} ORDER BY c.id DESC LIMIT :rows")
 LIST_CONVERSATIONS = _LIST.format(after="")
 LIST_CONVERSATIONS_AFTER = _LIST.format(after=" AND c.id < :after")
+GET_SUMMARY = _LIST.format(after=" AND c.id = :id")  # one list item, for the response that creates it (M2 B5b)
 
 _SNAPSHOT_COLUMNS = ("s.id AS snapshot_id, s.vehicle_id, s.vehicle_version, s.schema_version, s.config, "
                      "s.config_hash, s.source, s.confirmed_at")
@@ -231,6 +232,16 @@ def _stamp(value: datetime | None) -> str | None:
     return utc_timestamp(value) if value is not None else None
 
 
+def conversation_summary(row) -> ConversationSummary:
+    return ConversationSummary(
+        id=row.id, status="ended" if row.ended_at is not None else "open", end_reason=row.end_reason,
+        created_at=utc_timestamp(row.created_at), last_activity_at=utc_timestamp(row.last_activity_at),
+        ended_at=_stamp(row.ended_at),
+        vehicle=VehicleRef(vehicle_id=row.vehicle_id, snapshot_id=row.snapshot_id, year=row.year, make=row.make,
+                           model=row.model),
+        turn_count=row.turn_count, preview=row.preview)
+
+
 def _snapshot(row) -> Snapshot:
     return Snapshot(id=row.snapshot_id, vehicle_id=row.vehicle_id, vehicle_version=row.vehicle_version,
                     schema_version=row.schema_version, config=row.config, config_hash=row.config_hash,
@@ -292,13 +303,7 @@ async def list_conversations(request: Request, caller: Caller = Depends(current_
         else:
             rows = (await session.execute(text(LIST_CONVERSATIONS_AFTER), {**params, "after": after})).all()
     page = rows[:limit]
-    items = [ConversationSummary(
-        id=row.id, status="ended" if row.ended_at is not None else "open", end_reason=row.end_reason,
-        created_at=utc_timestamp(row.created_at), last_activity_at=utc_timestamp(row.last_activity_at),
-        ended_at=_stamp(row.ended_at),
-        vehicle=VehicleRef(vehicle_id=row.vehicle_id, snapshot_id=row.snapshot_id, year=row.year, make=row.make,
-                           model=row.model),
-        turn_count=row.turn_count, preview=row.preview) for row in page]
+    items = [conversation_summary(row) for row in page]
     _logged("listed", started)
     return ConversationPage(items=items, next_cursor=encode_cursor(page[-1].id) if len(rows) > limit else None)
 
@@ -360,3 +365,7 @@ async def get_turn(turn_id: str, request: Request, caller: Caller = Depends(curr
         feedback = await _feedback(session, [row.id], workspace, user)
     _logged("turn", started)
     return TurnDetail(**_turn_fields(row, references, feedback), vehicle=_snapshot(row))
+
+
+# POST /v1/conversations (M2 B5b) answers with this module's list item, so it is imported once this module is complete.
+import api_v1.conversations  # noqa: E402,F401

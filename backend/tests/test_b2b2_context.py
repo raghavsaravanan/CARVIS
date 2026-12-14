@@ -20,9 +20,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.types import Uuid
 
 import db.context as context
-from db.context import (APPROVED_STATEMENTS, SET_APP_ROLE, SET_USER_ID, SET_WORKSPACE_IDS, WORKSPACES_KEY,
+from db.context import (APPROVED_STATEMENTS, RESOLVE_CALL, SET_APP_ROLE, SET_USER_ID, SET_WORKSPACE_IDS, WORKSPACES_KEY,
                         BootstrapContext, ContextMissing, InactivePrincipal, ProvisionedUser, bootstrap_session,
-                        create_request_session_factory, provision, register_listener, tenant_session, unapproved)
+                        ResolvedCall, create_request_session_factory, provision, register_listener,
+                        resolved_user, tenant_session, unapproved)
 from tests.test_b1_migrations import _sql, admin_url, scratch  # noqa: F401
 from tests.test_b2a_migrations import migrator  # noqa: F401
 from tests.test_b2b1_identity import DB_DO, ISSUER, head, login, violations  # noqa: F401
@@ -600,7 +601,9 @@ KEYWORDS = {"SELECT", "FROM", "AS", "SET", "LOCAL", "ROLE", "TRANSACTION", "ISOL
             "COMMITTED", "COALESCE", "true"}
 NAMES = {"carvis_bootstrap", "carvis_app", "p", "m", "p.user_id", "p.status", "m.workspace_id",
          "carvis.memberships", "carvis.ensure_principal", "pg_catalog.set_config", "pg_catalog.array_agg",
-         "pg_catalog.text"}
+         "pg_catalog.text",
+         "r", "r.call_id", "r.workspace_id", "r.user_id", "r.generation", "carvis.resolve_call",  # M2 B5b
+         "u", "u.status", "carvis.users"}
 TOKEN = re.compile(r"\s+|'(?:[^']|'')*'|%\(\w+\)s|::|[(),]|[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?|.")
 
 
@@ -630,6 +633,9 @@ def test_emitted_sql_is_exactly_the_approved_statements(scratch, login):
             user = await provision(factory, boot("user-a"))
             async with tenant_session(factory, user):
                 pass
+            # M2 B5b. resolve_call needs revision 0012; test_b5b_conversation_start.py captures its statement.
+            call = ResolvedCall(FAKE_WS, FAKE_WS, user.user_id, 1)
+            assert await resolved_user(factory, call) is None  # not a member of that workspace
             async with factory() as session:  # the no-context refusal path adds nothing
                 with pytest.raises(ContextMissing):
                     await session.execute(text("SELECT 1"))
@@ -637,7 +643,7 @@ def test_emitted_sql_is_exactly_the_approved_statements(scratch, login):
 
     emitted = run(login, scenario)
     assert unapproved(emitted) == [], emitted
-    assert set(emitted) == set(APPROVED_STATEMENTS)
+    assert set(emitted) == set(APPROVED_STATEMENTS) - {RESOLVE_CALL}
 
 
 def _typed_bind_rendering() -> str:

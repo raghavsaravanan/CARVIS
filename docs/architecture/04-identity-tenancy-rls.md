@@ -43,7 +43,7 @@ JWKS path, claims), which B2 tests only against a fake JWKS.
 | `carvis_cascade` | Owner of `vehicles_end_conversations` (B5a) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Sees only what the current transaction archived, and may only end it ("Policy scope") |
 | deployment login | Runtime connection | `LOGIN`, created at provisioning with a credential outside the repository; member of `carvis_app` and `carvis_bootstrap` **`WITH INHERIT FALSE, SET TRUE`** and of nothing else; not superuser, `CREATEROLE`, `CREATEDB`, `REPLICATION` or `BYPASSRLS`; owns nothing, no role settings or ACL entries. Granted by an owner-run command at provisioning, never on deploy |
 | `carvis_maintenance` | Cross-tenant jobs (retention purge, reconciliation) | Granted only needed tables; named policies; **not** `BYPASSRLS` |
-| `carvis_resolver` | Owner of `resolve_call` | `NOLOGIN`; column-level read on one view |
+| `carvis_resolver` | Owner of `resolve_call` (B5b) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Reads five columns of `calls` and three of `conversations`, only open, bound calls and open conversations ("Webhook path and `resolve_call`") |
 
 Because the login inherits nothing, it can read or change no CARVIS object until a transaction runs
 `SET LOCAL ROLE carvis_app` or `SET LOCAL ROLE carvis_bootstrap`. Readiness also switches to
@@ -59,7 +59,7 @@ bypass RLS [?]; custom roles are created by Alembic and the app never connects a
 PostgreSQL grants `EXECUTE` on every new function to `PUBLIC` by default, and that default is global:
 `ALTER DEFAULT PRIVILEGES … IN SCHEMA` cannot remove it. Migrations therefore run
 `ALTER DEFAULT PRIVILEGES FOR ROLE carvis_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC` (and the same
-for `carvis_provisioner` and `carvis_cascade`, and later `carvis_resolver`, in the migration that creates that role)
+for `carvis_provisioner`, `carvis_cascade` and `carvis_resolver`, in the migration that creates that role)
 **without** `IN SCHEMA`, and every sensitive function
 additionally gets an explicit `REVOKE ALL ON FUNCTION … FROM PUBLIC`, a revoke from `anon`,
 `authenticated` and `service_role` where those roles exist, and then only its intended grant
@@ -79,7 +79,7 @@ creation (a later owner change keeps the ACL). Ownership and creating role per f
 | --- | --- | --- | --- |
 | `carvis.ensure_principal` (B2b) | `carvis_provisioner` | `carvis_provisioner` (`SET LOCAL ROLE`) | `carvis_provisioner`'s |
 | `carvis.vehicles_end_conversations` (trigger function; B5a) | `carvis_cascade` | `carvis_cascade` (`SET LOCAL ROLE`) | `carvis_cascade`'s |
-| `carvis.resolve_call` (B5) | `carvis_resolver` | `carvis_resolver` | `carvis_resolver`'s |
+| `carvis.resolve_call` (B5b) | `carvis_resolver` | `carvis_resolver` | `carvis_resolver`'s |
 | Invoker helpers and trigger functions (for example the UUID v7 helper and the membership trigger) | `carvis_owner` | `carvis_owner` (B1's `as_owner`) | `carvis_owner`'s |
 
 Definer owners have **no permanent member with `SET` or `INHERIT`**. A non-superuser migration login (Supabase's
@@ -109,7 +109,7 @@ gives a non-superuser `CREATEROLE` login on a role it creates (`ADMIN OPTION`, `
 - Any temporary `SET` or `INHERIT` membership a migration needs is granted and revoked inside that
   migration's transaction, as in steps 2 and 5.
 - No application runtime login receives `ADMIN`, `INHERIT` or `SET` membership in
-  `carvis_provisioner` or `carvis_cascade` (or `carvis_resolver`). The runtime login's only memberships are
+  `carvis_provisioner`, `carvis_cascade` or `carvis_resolver`. The runtime login's only memberships are
   `carvis_app` and `carvis_bootstrap` (see "Roles").
 - The migration login (`CARVIS_MIGRATION_DATABASE_URL`, read only by the Alembic environment) is
   never used by request-path application code.
@@ -120,7 +120,7 @@ ACL drift. Downgrade uses the same temporary grant to drop the function. A catal
 upgrade and downgrade asserts that a definer owner has no member other than the migration login's
 ADMIN-only grant (no `SET`, no `INHERIT`), that no runtime login is a member of it, and that it holds
 no `CREATE` on `carvis`.
-`carvis_resolver` follows the same procedure when B5 creates it.
+`carvis_resolver` follows the same procedure (B5b, `0012_conversation_start`).
 
 This procedure is specified, not yet executed. B2a and B2b must validate it on real PostgreSQL 16
 with a non-superuser `CREATEROLE` migration login, including forced failure at each step.
@@ -239,14 +239,20 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
   `vapi_call_id`; no LIKE, range, dynamic SQL; input length ≤ 128.
 - Returns **no rows, identically,** for unknown, unbound, ended and stale-generation calls, so it is
   not an existence oracle.
-- `SECURITY DEFINER`, owned by `carvis_resolver`, which can read only the needed columns through a
-  view filtered to bound/active calls, and nothing else; not superuser, no `BYPASSRLS`; its own named
-  policy.
+- Returns no rows as soon as `app.user_id` or `app.workspace_ids` is set. So no `/v1` request, and no missed
+  filter in one, can learn of another tenant's call. This does not stop code that runs its own SQL as
+  `carvis_app` and clears the settings; such code can also write any user into `app.user_id` ("Residual trust").
+- `SECURITY DEFINER`, owned by `carvis_resolver`, which can read only the needed columns, through two named
+  policies that show it open, bound calls and open conversations, and nothing else; not superuser, no
+  `BYPASSRLS`. There is no view: one owned by `carvis_owner` returns no rows, because forced RLS applies to its
+  owner.
 - `SET search_path = pg_catalog, pg_temp` on the function; all references schema-qualified; `STABLE`.
 - `REVOKE ALL … FROM PUBLIC` and from Supabase `anon`, `authenticated`, `service_role`;
   `GRANT EXECUTE` only to `carvis_app`.
 - Called only after the Vapi credential check, with per-credential/IP rate limiting.
-- Afterwards the transaction sets the tenant GUCs and everything runs under RLS.
+- It runs in its own short transaction (`db.context.resolve_call`). A tenant transaction for the returned user
+  then checks that the user is active and still a member of the call's workspace (`resolved_user`), and everything
+  after that runs under RLS.
 - CI catalog check: every `SECURITY DEFINER` function must have a pinned `search_path`, a
   non-superuser definer that owns no tenant tables, explicit EXECUTE grants, and an allow-list entry.
 

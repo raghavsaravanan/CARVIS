@@ -28,12 +28,14 @@ from fastapi.security import HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from api_v1.errors import SERVICE_UNAVAILABLE, UNAUTHORIZED, ApiError
+from api_v1.limits import PerMinute
 from auth.jwks import AuthUnavailable
 from auth.tokens import MAX_TOKEN_BYTES, InvalidToken, Principal
 from db.context import BootstrapContext, ProvisionedUser, provision, tenant_session
 
 REQUEST_DATABASE_DEADLINE_SECONDS = 5.0
 LOGIN_CHECK_DEADLINE_SECONDS = 2.0
+CONVERSATIONS_PER_MINUTE = 20  # per user, new conversations (M2 B5b) and calls (B5c) together
 GATE_STATEMENT_TIMEOUT_MS = 1500
 GATE_LOCK_TIMEOUT_MS = 500
 
@@ -152,6 +154,7 @@ class V1Runtime:
     deadline_seconds: float = REQUEST_DATABASE_DEADLINE_SECONDS
     closers: list[Callable] = field(default_factory=list)
     decoder: object | None = None  # garage.vpic.VpicDecoder, or None when VIN decoding is turned off (B3b)
+    conversation_limit: PerMinute = field(default_factory=lambda: PerMinute(CONVERSATIONS_PER_MINUTE))  # M2 B5b
 
     async def close(self) -> None:
         closers, self.closers = self.closers, []
