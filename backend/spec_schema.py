@@ -152,7 +152,7 @@ UNIT_PATTERNS = {
 }
 NUMBER = r"[+-]?\d+(?:\.\d+)?"
 VALUE = rf"(?P<first>{NUMBER})(?:\s*[–—-]\s*(?P<last>{NUMBER}))?"
-# An asymmetric tolerance such as "+24 mm -12 mm (+0.94 in -0.47 in)". Both signs are
+# An asymmetric tolerance such as "+36 mm -17 mm (+1.42 in -0.67 in)". Both signs are
 # required: an unsigned pair is a range or two values, never a tolerance.
 SIGNED_TOLERANCE = re.compile(
     r"\s*(?P<upper>\+\d+(?:\.\d+)?)\s*(?P<unit>mm)\s*(?P<lower>-\d+(?:\.\d+)?)\s*(?P=unit)\s*(?:\([^()]*\))?\s*$")
