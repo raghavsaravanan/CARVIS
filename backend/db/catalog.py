@@ -211,6 +211,8 @@ HISTORY_TRIGGERS = (
     ("brain_updates", "brain_updates_record", "brain_updates_record", 1 | 4, (), None),
     ("brain_updates", "brain_updates_complete", "brain_updates_complete", 1 | 4, (), None),
 )
+# M2 B7a-2: on an older table, required exactly while brain_updates exists.
+DECISION_TRIGGERS = (("evidence_records", "evidence_records_complete", "brain_updates_complete", 1 | 4, (), None),)
 # M2 B7a-1 (D-20), the same row shape: on tables that are older than carvis.brain_scopes, required exactly while it
 # exists and unexpected without it.
 SYNTHETIC_TRIGGERS = (
@@ -578,7 +580,7 @@ DECISION_POLICIES = {
 DECISION_FUNCTIONS = {
     f"{SCHEMA}.brain_update_plan(pg_catalog.text)": "900bcf9888addc0f7f5c7173f683da029bf5bfb9b404e31cd2884e222966cdbf",
     f"{SCHEMA}.brain_updates_admit()": "01e10eddaf3607dc470e93a8c3d8d121b944378927efbbd5614e20edb177f1c5",
-    f"{SCHEMA}.brain_updates_complete()": "e3401cf1c04b6e1f0f59b5de6744555157e6b009291935b95a27a8505e6f8f25",
+    f"{SCHEMA}.brain_updates_complete()": "e90a2cf98b6eabc7a32fbd897133b41647e0952fbc1786f43be74041a869c230",
     f"{SCHEMA}.brain_updates_record()": "a5c7479b49769e08815c85041757c27d5eb4e87dc62969396a4a3397a1fcd9f9",
 }
 DECISION_SHAPES = {
@@ -923,7 +925,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     binding = _binding_columns(connection)
     found.extend(_binding_violations(connection, binding))
     # History triggers (M2 B6a): exact and exclusive on each of their tables, while that table exists.
-    found.extend(_history_trigger_violations(connection))
+    found.extend(_history_trigger_violations(connection, DECISION_TRIGGERS if decisions else ()))
 
     # Exact privileges on the identity and tenant tables.
     present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES, *DECISION_TABLES]) | brain
@@ -1189,7 +1191,7 @@ def _trigger_rows(connection: Connection, tables: list[str]) -> dict:
             for table, name, schema, function, tgtype, enabled, when, columns in rows}
 
 
-def _history_trigger_violations(connection: Connection) -> list[str]:
+def _history_trigger_violations(connection: Connection, more: tuple = ()) -> list[str]:
     tables = sorted({entry[0] for entry in HISTORY_TRIGGERS})
     existing = {row[0] for row in _rows(connection, """
             SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -1200,7 +1202,7 @@ def _history_trigger_violations(connection: Connection) -> list[str]:
     found: list[str] = []
     present = _trigger_rows(connection, sorted(existing))
     expected = {(table, name): (SCHEMA, function, tgtype, when, columns)
-                for table, name, function, tgtype, columns, when in HISTORY_TRIGGERS if table in existing}
+                for table, name, function, tgtype, columns, when in (*HISTORY_TRIGGERS, *more) if table in existing}
     for key, (schema, function, tgtype, when, columns) in sorted(expected.items()):
         actual = present.get(key)
         if actual is None:

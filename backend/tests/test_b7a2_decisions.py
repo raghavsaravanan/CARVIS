@@ -537,13 +537,16 @@ def test_case_12_and_15_a_record_added_after_the_update_in_its_transaction(brain
         text = brain.text("recover", **brain.recovery()) if kind == "recover" else brain.text(
             "apply", decisions=[{"decision": "end_rights", "document": source["document"]}])
         before = brain.newest()
-        with psycopg.connect(brain.urls[REVIEWER]) as conn:
-            conn.execute(INSERT, (text,))
-            conn.execute(f"SET LOCAL ROLE {LOADER_ROLE}")
-            loaded(conn, brain, source)
-            with pytest.raises(psycopg.Error) as exc:
-                conn.commit()
-        assert exc.value.diag.constraint_name == "brain_updates_complete" and brain.newest() == before
+        for early in (False, True):  # also when the deferred checks are made to run before the record exists
+            with psycopg.connect(brain.urls[REVIEWER]) as conn:
+                conn.execute(INSERT, (text,))
+                if early:
+                    conn.execute("SET CONSTRAINTS ALL IMMEDIATE")
+                conn.execute(f"SET LOCAL ROLE {LOADER_ROLE}")
+                with pytest.raises(psycopg.Error) as exc:
+                    loaded(conn, brain, source)
+                    conn.commit()
+            assert exc.value.diag.constraint_name == "brain_updates_complete" and brain.newest() == before
         with psycopg.connect(brain.urls[REVIEWER]) as conn:  # before the update it is named, and the commit goes through
             conn.execute(f"SET LOCAL ROLE {LOADER_ROLE}")
             record = loaded(conn, brain, source)
