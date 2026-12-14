@@ -13,13 +13,17 @@ internal API; no mechanic-facing administration.
 The existing ingestion and review tooling (`backend/ingest.py`, `backend/migrate_v2.py`) is kept; it
 gains Postgres-backed decisions and an authenticated reviewer identity.
 
-## Serve-time rule (mandatory requirements; detailed protocol proposed)
+## Serve-time rule (mandatory requirements)
+
+**The accepted protocol is [13-evidence-protocol.md](13-evidence-protocol.md) (owner, 2026-12-13, [ADR-0011](../decisions/0011-evidence-protocol-update-windows.md)).**
+Its section 9 names what it changes here; where this document still describes a projection, tombstones, the control collection or a
+second store for V1 answers, the protocol prevails.
 
 Status: ADR-0006 as amended by ADR-0010 is accepted at the architectural level (owner, 2026-12-11, roadmap D-8). The requirements below were
 approved by the owner on 2026-11-22 (roadmap D-13, at requirement level, including the
 delivery-window residual for V1). The detailed evidence-state and distributed-consistency protocol
 that implements them (record-class decision table, evaluation-stage precedence, witness protocol and
-its acceptance cases) is **proposed** and gated (see "Protocol gate" below).
+its acceptance cases) is accepted as said above.
 
 **Current implementation unchanged.** The existing prototype and retrieval path
 (`backend/spec_retrieval.py`, the legacy Qdrant verified path and its tests) keep serving exactly as
@@ -121,11 +125,10 @@ requirement and acceptance case for B7d and B7e (and B7c for F3):
 
 ### Protocol gate
 
-The detailed protocol must resolve F1 to F3, pass T4 design review by both reviewer classes, and
-receive the owner's final D-13 sign-off **before** design acceptance of B7c, B7d and B7e, and before
+**Cleared on 2026-12-13** within the limits of ADR-0011. The gate was: the detailed protocol must resolve F1 to F3, pass T4 design review
+by both reviewer classes, and receive the owner's final D-13 sign-off **before** design acceptance of B7c, B7d and B7e, and before
 any B7a schema element that encodes publication status or decision counters. B7f activation
-additionally requires the protocol's acceptance cases to pass on real PostgreSQL and a Qdrant test
-instance.
+additionally requires the protocol's acceptance cases to pass on real PostgreSQL.
 
 ### Per-record invariant (existing, unchanged)
 

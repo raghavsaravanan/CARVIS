@@ -1,6 +1,6 @@
 # 0010. Brain knowledge model, authoritative scope and benchmark-gated retrieval
 
-- **Status:** accepted at the architectural level as the amendment to [ADR-0006](0006-brain-ownership-and-restore-safety.md) (owner, 2026-12-11; roadmap D-8); the detailed evidence protocol stays proposed until the owner's D-13 acceptance, and the R3 thresholds stay proposed (D-15)
+- **Status:** accepted at the architectural level as the amendment to [ADR-0006](0006-brain-ownership-and-restore-safety.md) (owner, 2026-12-11; roadmap D-8); the detailed evidence protocol was accepted on 2026-12-13 as [ADR-0011](0011-evidence-protocol-update-windows.md), which amends this record; the R3 thresholds stay proposed (D-15)
 - **Date:** 2026-11-22
 - **Resolves:** nothing alone. Contributes to roadmap D-8 with
   [ADR-0006](0006-brain-ownership-and-restore-safety.md); D-8 stays open (it also covers the pilot
@@ -44,8 +44,8 @@ accepted by the owner on 2026-11-22; PostgreSQL authority for Brain knowledge is
   input, failing closed on size, missing or unknown projections and unreadable stores. The
   gate has no bypass for technical answers
   ([`07-brain.md`](../architecture/07-brain.md), "Serve-time rule"). Approved in principle by the
-  owner on 2026-11-22 (roadmap D-13) at requirement level; the detailed evidence protocol stays
-  proposed and gated (`07-brain.md`, "Protocol gate"). The existing prototype and retrieval path
+  owner on 2026-11-22 (roadmap D-13) at requirement level; the detailed evidence protocol was
+  accepted on 2026-12-13 ([ADR-0011](0011-evidence-protocol-update-windows.md)). The existing prototype and retrieval path
   keep serving unchanged until B7f.
 - The logical knowledge model, operator-only construction pipeline, outcomes and deterministic
   response compiler are as in [`07-brain.md`](../architecture/07-brain.md).

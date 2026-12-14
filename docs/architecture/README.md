@@ -1,6 +1,6 @@
 # CARVIS V1 backend architecture (milestone M1)
 
-**Status:** proposed for owner review, except the accepted decision records [ADR-0001](../decisions/0001-single-store-postgresql.md) (owner, 2026-11-22), [ADR-0002](../decisions/0002-identity-provider-and-token-model.md), [ADR-0003](../decisions/0003-tenancy-and-row-level-security.md) and [ADR-0004](../decisions/0004-api-versioning-and-error-envelope.md) (owner, 2026-11-23), and [ADR-0009](../decisions/0009-retention-and-privacy.md) (owner, 2026-12-11 and 2026-12-13). ADR-0006, as amended by ADR-0010, is accepted at the architectural level (owner, 2026-12-11); the detailed evidence protocol stays proposed (roadmap D-13). Documentation only: no application code, migration, provider
+**Status:** proposed for owner review, except the accepted decision records [ADR-0001](../decisions/0001-single-store-postgresql.md) (owner, 2026-11-22), [ADR-0002](../decisions/0002-identity-provider-and-token-model.md), [ADR-0003](../decisions/0003-tenancy-and-row-level-security.md) and [ADR-0004](../decisions/0004-api-versioning-and-error-envelope.md) (owner, 2026-11-23), and [ADR-0009](../decisions/0009-retention-and-privacy.md) (owner, 2026-12-11 and 2026-12-13). ADR-0006, as amended by ADR-0010, is accepted at the architectural level (owner, 2026-12-11); the detailed evidence protocol was accepted on 2026-12-13 ([ADR-0011](../decisions/0011-evidence-protocol-update-windows.md), roadmap D-13). Documentation only: no application code, migration, provider
 configuration, or infrastructure changed in the PR that introduces these files. The owner approved
 the direction in principle on 2026-11-15; each decision record stays `proposed` until the owner moves
 it to `accepted` ([`../decisions/README.md`](../decisions/README.md)).
@@ -54,10 +54,11 @@ architecture that scales without fundamental redesign, nothing more than necessa
 | [10-threat-model-and-tests.md](10-threat-model-and-tests.md) | Threats, security acceptance tests, release gates |
 | [11-traceability-matrix.md](11-traceability-matrix.md) | P0 requirement → screen → entity → endpoint → test |
 | [12-m2-roadmap.md](12-m2-roadmap.md) | Track A / Track B PR sequence, B7a–f, R3, M3 acquisition, owner decisions, B1 contract |
+| [13-evidence-protocol.md](13-evidence-protocol.md) | The accepted evidence protocol (D-13): which records matter, evaluation, answering, update windows, recovery |
 
-Decision records: [`../decisions/`](../decisions/) 0001–0010. ADR-0001 was accepted by the owner on
+Decision records: [`../decisions/`](../decisions/) 0001–0011. ADR-0001 was accepted by the owner on
 2026-11-22 and ADR-0002 to ADR-0004 on 2026-11-23. On 2026-12-11 the owner accepted ADR-0006 as amended by ADR-0010
-at the architectural level (detailed evidence protocol still proposed, D-13) and ADR-0009 for the D-4 retention values;
+at the architectural level (detailed evidence protocol: ADR-0011, accepted 2026-12-13) and ADR-0009 for the D-4 retention values;
 on 2026-12-13 the rest of ADR-0009. ADR-0005, ADR-0007 and ADR-0008 remain `proposed`. Each record's status line is authoritative.
 
 ## Scope guard for V1

@@ -1,6 +1,6 @@
 # 0006. CARVIS Brain: PostgreSQL authority, Qdrant projection, fail-safe restore
 
-- **Status:** accepted at the architectural level, as amended by [ADR-0010](0010-brain-knowledge-model-and-retrieval.md) (owner, 2026-12-11; roadmap D-8); the detailed evidence protocol ([`07-brain.md`](../architecture/07-brain.md) "Protocol gate", roadmap D-13) is not accepted until the owner explicitly accepts it
+- **Status:** accepted at the architectural level, as amended by [ADR-0010](0010-brain-knowledge-model-and-retrieval.md) (owner, 2026-12-11; roadmap D-8); the detailed evidence protocol ([`07-brain.md`](../architecture/07-brain.md) "Protocol gate", roadmap D-13) was accepted on 2026-12-13 as [ADR-0011](0011-evidence-protocol-update-windows.md), which amends this record
 - **Date:** 2026-11-15
 - **Resolves:** PRD CAR-030–038; contract D-10
 - **Supersedes:** none

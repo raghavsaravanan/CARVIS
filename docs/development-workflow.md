@@ -429,7 +429,8 @@ rows the owner has already authorized and starts none.
   only after both reviewer classes approve it, with a plain-language explanation of its core
   invariants, concurrency model, locking strategy, recovery behavior, failure scenarios,
   alternatives and trade-offs.
-- **While D-13 waits,** B7a-1, B5 and other eligible rows that do not depend on it continue, under
+  **Accepted on 2026-12-13** (ADR-0011): the dependent packages may be implemented.
+- **While D-13 waited,** B7a-1, B5 and other eligible rows that do not depend on it continued, under
   "Concurrency, serial M2, and recovery" unchanged.
 - The authorization ends when M3 is complete or the owner withdraws it. Other work keeps the rules above.
 
