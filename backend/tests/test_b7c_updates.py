@@ -578,6 +578,58 @@ def test_case_12_a_recovery_that_never_arrived_is_not_forgotten(desk):
     assert last["given_up"] == [{"record": record, "reason": "gone"}] and "PROBLEM" not in desk.run("check")
 
 
+def test_case_12_a_file_lost_after_the_recovery_is_still_needed(desk):
+    """Claude review r2, finding G1: the records of one file were there at the recovery, those of the other were loaded again
+    after it. ``check`` and a stopped ``replay`` say that a file is missing, not that it was given up."""
+    empty = desk.backup()
+    kept = desk.load(entry_of(scope=desk.scope))
+    desk.window(("verify", kept[0]))
+    copy = desk.backup()
+    for number in (2, 3):
+        desk.load(entry_of(scope=desk.scope))
+    again, gone = (json.loads(desk.register.read(i)) for i in [i for i in desk.register.items() if i.type == "entry"][1:])
+    lost = [value["records"][0]["id"] for value in (again, gone)]
+    desk.window(*(("verify", record) for record in lost))
+    desk.restore(copy)
+    first, second, third = (desk.register.files / f"{i.sha256}.json" for i in desk.register.items() if i.type == "entry")
+    third.unlink()
+    desk.run("recover", given_up(desk, *lost), "--pin-removed")
+    out = desk.run("check", code=1)  # the second file can be loaded again
+    assert out.count("lost before the last recovery") == 1 and out.count("PROBLEM") == 1 and "lacks rows" in out
+    kept_bytes, again_bytes = first.read_bytes(), second.read_bytes()
+    first.unlink()
+    out = desk.run("check", code=1)
+    assert out.count("PROBLEM the file of entry file") == 2 and "lost before" not in out and "CARVIS_BRAIN_PIN" not in out
+    after = desk.backup()
+    desk.restore(empty)
+    out = desk.run("replay", code=1)
+    assert "stopped at" in out and first.name[:12] in out and "lost before" not in out
+    desk.restore(after)
+    first.write_bytes(kept_bytes)
+    desk.run("load", second)
+    second.unlink()
+    assert "lost before" not in desk.run("check", code=1)  # its rows are there
+    second.write_bytes(again_bytes)
+    desk.window(("verify", lost[0]))
+    second.unlink()
+    desk.restore(after)
+    out = desk.run("replay", code=1)  # a later update names it
+    assert second.name[:12] in out and "lost before" not in out
+    second.write_bytes(again_bytes)
+    out = desk.run("replay", who=PUBLISHER, code=1)  # who cannot verify, and is told about the third file
+    assert "stopped at" in out and f"lost before the last recovery: entry file {third.name[:12]}" in out
+    desk.run("replay")
+    assert "PROBLEM" not in desk.run("check")
+    third.write_bytes(b"{}")
+    assert "is damaged" in desk.run("check", code=1)
+    third.unlink()
+    done = desk.backup()
+    desk.load(entry_of(scope=desk.scope))
+    (desk.register.files / f"{desk.register.items()[-1].sha256}.json").unlink()
+    desk.restore(done)
+    assert "not loaded" in desk.run("replay", code=1)  # lost after the recovery
+
+
 def test_case_12_given_up_although_the_file_is_there(desk):
     """The reviewer decides that all its records no longer count: then their rows are not missing."""
     empty = desk.backup()
@@ -611,6 +663,27 @@ def test_one_writing_command_at_a_time(desk):
         for command in (["check"], ["review"]):
             desk.run(*command)
     desk.run("load", file)
+
+
+def test_a_recovery_that_the_database_refuses_is_not_listed(desk):
+    empty = desk.backup()
+    record = desk.load(entry_of(scope=desk.scope))[0]
+    desk.window(("verify", record))
+    desk.restore(empty)
+    desk.run("recover", desk.file({"schema": "carvis-given-up/1", "given_up": [{"record": record, "reason": 5}]}),
+             "--pin-removed", code=1)
+    assert [item.kind for item in desk.register.items() if item.type == "update"] == ["open", "apply", "open"]
+
+
+def test_a_malformed_decision_is_refused_by_the_database_first(desk):
+    """Claude review r2, finding G2: an update file made by hand ends in a refusal and is not listed."""
+    desk.load(entry_of(scope=desk.scope))
+    desk.run("open")
+    number, _, head = desk.head()
+    for decision in ({}, {"decision": "end_rights"}, "end_rights", {"decision": ["end_rights"]}):
+        file = desk.file(update_text("apply", number + 1, head, decisions=[decision]))
+        assert "Traceback" not in desk.run("apply", file, code=1)
+    assert len(desk.register.updates()) == 1
 
 
 def test_case_15_a_right_ends_only_after_a_load_that_died(desk, monkeypatch):

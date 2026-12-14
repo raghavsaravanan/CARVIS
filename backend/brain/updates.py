@@ -176,11 +176,28 @@ def _order(state: State, register: Register) -> list[Item]:
     return sorted((item for item in state.items if item.type == "entry" or item.place in counts), key=key)
 
 
-def _given_up(state: State, register: Register) -> list[Item]:
-    """Lost entry files from before the newest recovery, which accounted for every record of them that had a decision."""
-    last = max((item.place for item in state.chain if item.kind == "recover"), default=0)
-    return [item for item in state.items if item.type == "entry" and item.place < last
-            and not (register.files / f"{item.sha256}.json").exists()]
+def _given_up(connection: Any, state: State, register: Register) -> list[Item]:
+    """Lost entry files that nothing needs any more: they stand before the newest recovery, and every record which is there, or
+    which that recovery or a later update names, is in a file that can be read. Otherwise one of the lost files is still needed
+    and nobody can say which, so none is returned."""
+    places = [n for n, item in enumerate(state.chain) if item.kind == "recover"]
+    if not places:
+        return []
+    try:
+        contents = _contents(state, register)[places[-1]:]
+    except RegisterError:
+        return []
+    needed = {d["record"] for update in contents for name in ("records", "decisions") for d in update.get(name, ()) if "record" in d}
+    needed |= {str(row[0]) for row in connection.execute("SELECT id FROM carvis.evidence_records").fetchall()}
+    lost = []
+    for item in state.items:
+        if item.type == "entry":
+            try:
+                needed -= {str(record.id) for record in _entry(register, item).records}
+            except RegisterError:
+                if item.place < state.chain[places[-1]].place and not (register.files / f"{item.sha256}.json").exists():
+                    lost.append(item)
+    return [] if needed else lost
 
 
 # --- The window ------------------------------------------------------------------------------------------------------
@@ -211,11 +228,12 @@ def apply(connection: Any, register: Register, path: Path) -> str:
     value = _json(data)
     if (value.get("kind"), value.get("number"), value.get("previous")) != ("apply", number + 1, head):
         raise Refused("the file was not made for this window; run `prepare` again")
+    _dry_run(connection, data)
     for item in state.items:  # a load that died: replay would load the file before this update, so it has to be there now
         if item.type == "entry" and item.document in _ended([value]) and (register.files / f"{item.sha256}.json").exists() \
                 and not _there(connection, [str(record.id) for record in _entry(register, item).records]):
             raise Refused(f"the database lacks rows of {item.name}, whose document this update ends; run `replay`")
-    _add(connection, register, data, len(state.items))
+    _insert(connection, register.add_update(data, len(state.items)), data)
     return _pin(data)
 
 
@@ -373,7 +391,7 @@ def replay(connection: Any, register: Register) -> str:
     everything is back. Whoever lacks the role for one step stops there, and somebody who has it goes on."""
     state = _state(connection, register)
     missing = {item.place for item in state.missing}
-    added, notes, lost = [], [], _given_up(state, register)
+    added, notes, lost = [], [], _given_up(connection, state, register)
     for item in _order(state, register):
         if item in lost:
             continue
@@ -389,6 +407,7 @@ def replay(connection: Any, register: Register) -> str:
                         raise
                     reason = _code(error) if isinstance(error, psycopg.Error) else str(error)
                     raise Refused("; ".join([*(f"added {name}" for name in added), *notes,
+                                             *(f"lost before the last recovery: {file.name}" for file in lost),
                                              f"stopped at {item.name}: {reason}"])) from None
                 added.append(item.name)
             continue
@@ -525,7 +544,7 @@ def check(connection: Any, register: Register) -> tuple[bool, str]:
         wrong = _faults(connection, state)
     except (ValueError, KeyError, TypeError, AttributeError):  # changed by hand into something that is no update at all
         return False, "PROBLEM the content of an update is not that of an update"
-    contents, lost = None, _given_up(state, register)
+    contents, lost = None, _given_up(connection, state, register)
     for item in state.items:
         if item in lost:
             continue
