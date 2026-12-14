@@ -209,8 +209,8 @@ def trace(question: Question, vehicle: Vehicle, records: dict[UUID, Record], all
                 peer = target.kind in (SPECIFICATION, PROCEDURE) and r.subject == target.subject
                 if r.cls == INERT or not (r is target or peer):
                     continue
-                # The reviewed link chose the target, so its position is not compared. Its vehicle is.
-                if (fit := worst((YES if r is target else place(r, position), fits(r, vehicle)))) != NO:
+                # The target's own position comes first in this one (_merge), so it never excludes the target.
+                if (fit := worst((place(r, position), fits(r, vehicle)))) != NO:
                     members[r.id] = fit
             if not missing and target.cls == AUTHORIZING and members[target.id] in allowed:
                 needed.append(target)
