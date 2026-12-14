@@ -56,9 +56,9 @@ def libpq_setting(params: Mapping[str, object], name: str, environ: Mapping[str,
 
 def reject_service_files(params: Mapping[str, object], environ: Mapping[str, str] | None = None) -> None:
     environ = os.environ if environ is None else environ
-    if any(str(params.get(name) or "").strip() for name in SERVICE_PARAMETERS):
+    if any(params.get(name) for name in SERVICE_PARAMETERS):  # a blank is a service name to libpq
         raise ConnectionConfigError("libpq service files are not supported; configure hosts in the URL.")
-    if any((environ.get(name) or "").strip() for name in SERVICE_VARIABLES):
+    if any(environ.get(name) for name in SERVICE_VARIABLES):
         raise ConnectionConfigError("PGSERVICE and PGSERVICEFILE are not supported; configure hosts in the URL.")
 
 
