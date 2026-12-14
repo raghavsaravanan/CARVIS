@@ -15,10 +15,11 @@ from concurrent.futures import ThreadPoolExecutor
 import psycopg
 import pytest
 
+from brain.entries import new_id
 from db.roles import LOADER_ROLE, PUBLISHER_ROLE, REVIEWER_ROLE
 from tests.test_b1_migrations import _sql, admin_url, scratch_database  # noqa: F401
 from tests.test_b2a_migrations import MIGRATOR, ok, run_alembic
-from tests.test_b7a_knowledge import DOCUMENT, GLOBAL, RIGHTS, add, add_source, as_app
+from tests.test_b7a_knowledge import DOCUMENT, GLOBAL, RIGHTS, add, add_source, as_app, content
 
 HEAD = "0016_evidence_decisions"
 ROLES = {"b7_reviewer": (REVIEWER_ROLE,), "b7_publisher": (PUBLISHER_ROLE,), "b7_both": (REVIEWER_ROLE, PUBLISHER_ROLE),
@@ -360,6 +361,7 @@ def test_case_13_copy_and_merge(brain):
     """The same trigger, however the row comes. PostgreSQL has no COPY into a table with row security, so an operator has
     none; a superuser's COPY, which passes that, still meets the trigger."""
     record = brain.record()
+    brain.open()
     for decision, found in (("verify", None), ("publish", "brain_updates_role")):
         text = brain.text("apply", decisions=[brain.decide(decision, record)])
         assert brain.outcome(REVIEWER, text, "MERGE INTO carvis.brain_updates u USING (SELECT %s::text AS t) s ON false "
@@ -516,6 +518,44 @@ def test_case_15_one_rights_row(brain):
         with pytest.raises(psycopg.errors.ForeignKeyViolation) as exc:
             conn.commit()
     assert exc.value.diag.constraint_name == "source_documents_rights"
+
+
+def loaded(conn, brain, source) -> str:
+    """A record as the loader adds it, with its ID."""
+    p = {**brain.world, "source": {**brain.world["source"], "sim": source}}
+    return str(conn.execute("INSERT INTO carvis.evidence_records (id, scope_id, content) VALUES (%s, %s, %s) RETURNING id",
+                            (new_id(), p["scope"]["sim"], content(p, "sim", "specification", ()))).fetchone()[0])
+
+
+@pytest.mark.parametrize("kind", ["end_rights", "recover"])
+def test_case_12_and_15_a_record_added_after_the_update_in_its_transaction(brain, kind):
+    """By a login that both decides and loads (a person may have both roles): the commit is refused."""
+    source = brain.source()
+    _sql(brain.urls[MIGRATOR], f"GRANT {LOADER_ROLE} TO {REVIEWER} WITH INHERIT FALSE, SET TRUE")
+    try:
+        brain.open()
+        text = brain.text("recover", **brain.recovery()) if kind == "recover" else brain.text(
+            "apply", decisions=[{"decision": "end_rights", "document": source["document"]}])
+        before = brain.newest()
+        with psycopg.connect(brain.urls[REVIEWER]) as conn:
+            conn.execute(INSERT, (text,))
+            conn.execute(f"SET LOCAL ROLE {LOADER_ROLE}")
+            loaded(conn, brain, source)
+            with pytest.raises(psycopg.Error) as exc:
+                conn.commit()
+        assert exc.value.diag.constraint_name == "brain_updates_complete" and brain.newest() == before
+        with psycopg.connect(brain.urls[REVIEWER]) as conn:  # before the update it is named, and the commit goes through
+            conn.execute(f"SET LOCAL ROLE {LOADER_ROLE}")
+            record = loaded(conn, brain, source)
+            conn.execute("RESET ROLE")
+            if kind == "recover":  # with the record that only this transaction sees
+                mine = {"record": record, "digest": conn.execute("SELECT digest FROM carvis.evidence_records WHERE id = %s",
+                                                                 (record,)).fetchone()[0]}
+                text = brain.text("recover", **brain.recovery(records=[*brain.recovery()["records"], mine]))
+            conn.execute(INSERT, (text,))
+        assert brain.state(record)[1] == ("quarantined" if kind == "recover" else "withdrawn")
+    finally:
+        _sql(brain.urls[MIGRATOR], f"REVOKE {LOADER_ROLE} FROM {REVIEWER}")
 
 
 @pytest.mark.parametrize("commits", ["during the wait", "after the wait"])

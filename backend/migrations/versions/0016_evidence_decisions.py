@@ -6,11 +6,13 @@ Specification: the accepted evidence protocol D-13, ``docs/architecture/13-evide
    (the head). The text names its number and the head before it, so one head stands for the whole history.
 2. **The trigger writes the rest.** ``brain_decisions`` and ``brain_ended_documents`` are filled from the text of the update,
    in the same statement, by functions of ``carvis_keeper``. Nobody else can write them.
-3. **The window.** ``apply`` and ``recover`` need a committed ``open`` as the newest update. The trigger sees it and then
+3. **Complete at the commit.** A deferred trigger checks that every record of an ended document, and after a ``recover``
+   every record, has a decision of the update: a transaction that adds one after its update is refused.
+4. **The window.** ``apply`` and ``recover`` need a committed ``open`` as the newest update. The trigger sees it and then
    sleeps 30 seconds, longer than any answer lives. Everything is checked again after the wait.
-4. **Who decides** is the database login (``session_user``), which must have the rights of ``carvis_reviewer`` or
+5. **Who decides** is the database login (``session_user``), which must have the rights of ``carvis_reviewer`` or
    ``carvis_publisher`` (a membership WITH INHERIT TRUE).
-5. **Exactly one rights row for each document**, at the commit that adds the document.
+6. **Exactly one rights row for each document**, at the commit that adds the document.
 
 The upgrade stops if a document has none or two. The downgrade refuses while any update exists. Test hook: forced
 failures are honored only when ``CARVIS_ENV`` is ``local``.
@@ -94,6 +96,7 @@ _UUID = "^[0123456789abcdef]{8}(-[0123456789abcdef]{4}){3}-[0123456789abcdef]{12
 PLAN = f"{S}.brain_update_plan(text)"
 ADMIT = f"{S}.brain_updates_admit()"
 RECORD = f"{S}.brain_updates_record()"
+COMPLETE = f"{S}.brain_updates_complete()"
 
 
 def _refuse(name: str, message: str, code: str = "23514") -> str:
@@ -334,9 +337,25 @@ BEGIN
       WHERE NOT EXISTS (SELECT 1 FROM {S}.brain_ended_documents AS x WHERE x.document_id = e.value::uuid);
   RETURN NULL;
 END $fn$"""}
+FUNCTIONS[COMPLETE] = f"""CREATE FUNCTION {COMPLETE} RETURNS trigger
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+BEGIN
+  -- The lock of brain_updates_record keeps out other transactions; this one may still have added a record after it.
+  IF NEW.kind <> 'open' AND EXISTS (
+       SELECT 1 FROM {S}.evidence_records AS r JOIN {S}.document_revisions AS v ON v.id = r.revision_id
+       WHERE (NEW.kind = 'recover' OR v.document_id IN (
+               SELECT (e.value ->> 'document')::uuid FROM pg_catalog.jsonb_array_elements(NEW.content::jsonb -> 'decisions') AS e(value)
+               WHERE e.value ->> 'decision' = 'end_rights'))
+         AND NOT EXISTS (SELECT 1 FROM {S}.brain_decisions AS b WHERE b.record_id = r.id AND b.update_number = NEW.number)) THEN
+    {_refuse("brain_updates_complete", "a record was added after an update that must name it, in its transaction")}
+  END IF;
+  RETURN NULL;
+END $fn$"""
 TRIGGERS = (
     f"CREATE TRIGGER brain_updates_admit BEFORE INSERT ON {S}.brain_updates FOR EACH ROW EXECUTE FUNCTION {ADMIT}",
     f"CREATE TRIGGER brain_updates_record AFTER INSERT ON {S}.brain_updates FOR EACH ROW EXECUTE FUNCTION {RECORD}",
+    f"CREATE CONSTRAINT TRIGGER brain_updates_complete AFTER INSERT ON {S}.brain_updates DEFERRABLE INITIALLY DEFERRED "
+    f"FOR EACH ROW EXECUTE FUNCTION {COMPLETE}",
 )
 
 # (table, policy name, command, role, expression)
@@ -472,14 +491,14 @@ def upgrade() -> None:
             _exec(statement)
             _close(f"FUNCTION {signature}")
         _exec(f"GRANT EXECUTE ON FUNCTION {PLAN} TO {', '.join(DECIDING)}")
-        _exec(f"GRANT EXECUTE ON FUNCTION {ADMIT}, {RECORD} TO {OWNER_ROLE}")  # for CREATE TRIGGER only
+        _exec(f"GRANT EXECUTE ON FUNCTION {ADMIT}, {RECORD}, {COMPLETE} TO {OWNER_ROLE}")  # for CREATE TRIGGER only
     _maybe_fail("functions")
     with as_owner(op.get_bind()):
         for statement in TRIGGERS:
             _exec(statement)
         _exec(f"REVOKE CREATE ON SCHEMA {S} FROM {KEEPER_ROLE}")
     with _as_keeper():
-        _exec(f"REVOKE EXECUTE ON FUNCTION {ADMIT}, {RECORD} FROM {OWNER_ROLE}")
+        _exec(f"REVOKE EXECUTE ON FUNCTION {ADMIT}, {RECORD}, {COMPLETE} FROM {OWNER_ROLE}")
     _maybe_fail("triggers")
     _check_catalog(revision, "Catalog check failed")
 
@@ -491,10 +510,10 @@ def downgrade() -> None:
         if _count("brain_updates"):
             raise DecisionsMigrationError("brain_updates contains rows; without them every record would be pending again. "
                                           "Fix forward instead.")
-        for table in ("brain_updates_admit", "brain_updates_record"):
+        for table in ("brain_updates_admit", "brain_updates_record", "brain_updates_complete"):
             _exec(f"DROP TRIGGER {table} ON {S}.brain_updates")
     with _as_keeper():
-        for signature in (RECORD, ADMIT, PLAN):
+        for signature in (COMPLETE, RECORD, ADMIT, PLAN):
             _exec(f"DROP FUNCTION {signature}")
         _exec(f"ALTER DEFAULT PRIVILEGES FOR ROLE {KEEPER_ROLE} GRANT EXECUTE ON FUNCTIONS TO PUBLIC")
     _maybe_fail("downgrade_functions")
