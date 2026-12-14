@@ -332,6 +332,18 @@ def test_case_13_the_kinds_of_update(brain):
         assert brain.outcome(login, brain.text("apply", decisions=[])) == found
 
 
+def test_case_14_a_login_that_loads_decides_nothing(brain):
+    """Otherwise it could add a record in the transaction of its own ``end_rights`` or ``recover``, after the lock. A
+    superuser is a member of every role."""
+    _sql(brain.urls[MIGRATOR], f"GRANT {LOADER_ROLE} TO {BOTH} WITH INHERIT FALSE, SET TRUE")
+    try:
+        assert brain.outcome(BOTH, brain.text("open")) == brain.outcome(BOTH, brain.text("open"), PLAN) == "brain_updates_role"
+    finally:
+        _sql(brain.urls[MIGRATOR], f"REVOKE {LOADER_ROLE} FROM {BOTH}")
+    assert brain.outcome(None, brain.text("open")) == "brain_updates_role"
+    assert brain.outcome(BOTH, brain.text("open")) is None
+
+
 def test_case_14_a_role_counts_only_with_its_rights(brain):
     """The migration login created the roles and may grant them, but is no reviewer; nor is a member WITHOUT INHERIT, even
     with the right to insert."""
@@ -358,19 +370,19 @@ def test_case_14_a_role_counts_only_with_its_rights(brain):
 
 def test_case_13_copy_and_merge(brain):
     """The same trigger, however the row comes. PostgreSQL has no COPY into a table with row security, so an operator has
-    none; a superuser's COPY, which passes that, still meets the trigger."""
+    none; a superuser's COPY, which passes that, still meets the trigger, and a superuser decides nothing."""
     record = brain.record()
+    brain.open()
     for decision, found in (("verify", None), ("publish", "brain_updates_role")):
         text = brain.text("apply", decisions=[brain.decide(decision, record)])
         assert brain.outcome(REVIEWER, text, "MERGE INTO carvis.brain_updates u USING (SELECT %s::text AS t) s ON false "
                                              "WHEN NOT MATCHED THEN INSERT (content) VALUES (s.t)") == found
-        for url, code in ((brain.urls[REVIEWER], "0A000"), (brain.url, None if found is None else "23514")):
+        for url, code in ((brain.urls[REVIEWER], "0A000"), (brain.url, "42501")):
             with psycopg.connect(url) as conn:
                 try:
                     with conn.cursor().copy("COPY carvis.brain_updates (content) FROM STDIN") as copy:
                         copy.write_row((text,))
-                    assert code is None and conn.execute("SELECT count(*) FROM carvis.brain_decisions WHERE record_id = %s",
-                                                         (record,)).fetchone() == (1,)
+                    assert code is None
                 except psycopg.Error as exc:
                     assert exc.sqlstate == code
                 conn.rollback()
