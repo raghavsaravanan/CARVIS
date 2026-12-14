@@ -21,6 +21,6 @@ def test_nemotron_identifies_without_slow_reasoning(monkeypatch):
     monkeypatch.setattr(main, "VISION_PROVIDER", "nemotron")
     monkeypatch.setenv("NVIDIA_API_KEY", "test")
     monkeypatch.setattr(main, "_VISION_CLIENT", SimpleNamespace(chat=SimpleNamespace(completions=fake)))
-    result = asyncio.run(main.identify_component(b"\xff\xd8\xff", "what is this", "2022", "subaru", "wrx"))
+    result = asyncio.run(main.identify_component(b"\xff\xd8\xff", "what is this", "2020", "simmotors", "qzx"))
     assert result["component"] == "alternator"
     assert fake.kwargs["extra_body"]["chat_template_kwargs"]["enable_thinking"] is False

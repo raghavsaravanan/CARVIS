@@ -33,7 +33,7 @@ def client():
 
 
 def tool_calls_payload():
-    arguments = json.dumps({"year": "2022", "make": "subaru", "model": "wrx"})
+    arguments = json.dumps({"year": "2020", "make": "simmotors", "model": "qzx"})
     return {"message": {"type": "tool-calls", "call": {"id": "vapi-auth-1"},
                         "toolCallList": [{"id": "tc-1", "type": "function",
                                           "function": {"name": "confirm_vehicle", "arguments": arguments}}]}}

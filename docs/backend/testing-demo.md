@@ -2,21 +2,25 @@
 
 Complete [the v2 migration checklist](qdrant-v2-migration.md) before expecting numeric answers. Pending records cannot answer questions.
 
-## WRX oil-change demo
+## Oil-change demo
 
-Confirm 2022 / Subaru / WRX and the actual transmission. Ask one exact operation:
+Confirm the reviewed vehicle's year, make and model, and its actual transmission. Ask one exact operation:
 
 - “Engine oil capacity with filter, 6MT.”
 - “Engine oil capacity without filter, 6MT.”
 - Repeat with CVT only when that is the confirmed configuration.
 
-The supplied capacity PDF shows 4.5 L with a filter change and 4.3 L for oil only. Both engine-oil cells span the 6MT/CVT columns. These values require source review in Qdrant before the app can speak them. Overhaul fill is a separate operation.
+No real capacity document is available for this demo: the one used before has no established usage rights, so
+do not use it or its records. The automated tests run the same questions on an invented vehicle (2020
+`simmotors` `qzx`), where the answers are 75.3 L with a filter change and 71.3 L for oil only
+([fixtures README](../../backend/tests/fixtures/README.md)). Those numbers are synthetic: never present them as a
+specification. Overhaul fill is a separate operation.
 
 Demonstrate safe clarification by omitting transmission or filter context. Demonstrate refusal by asking for an unavailable vehicle or wheel-fastener torque without a reviewed installation source.
 
 ## Wheel demo limitation
 
-The supplied wheel-height PDF contains suspension height and camber setup, not wheel-fastener torque. Do not use it as evidence for a wheel-bolt answer. Obtain the original tire/wheel installation page, confirm vehicle applicability, and review the exact wheel-fastener record. Old Qdrant text alone is insufficient for verification.
+Suspension-height and camber data are not evidence for a wheel-bolt answer. Obtain an original tire/wheel installation page with documented rights, confirm vehicle applicability, and review the exact wheel-fastener record. Old Qdrant text alone is insufficient for verification.
 
 ## Vapi and app checks
 

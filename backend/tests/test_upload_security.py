@@ -28,7 +28,7 @@ UNAUTHORIZED = {"detail": "Unauthorized"}
 TOO_LARGE = {"detail": TOO_LARGE_DETAIL}
 NOT_A_PDF = {"detail": NOT_A_PDF_DETAIL}
 PDF = b"%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n"
-VEHICLE = {"year": "2022", "make": "Subaru", "model": "WRX"}
+VEHICLE = {"year": "2020", "make": "SimMotors", "model": "QZX"}
 MiB = 1024 * 1024
 
 
@@ -467,11 +467,11 @@ def test_authorized_valid_upload_is_unchanged(spies, monkeypatch):
     assert response.json() == {
         "status": "accepted", "message": "Manual queued for staging and source review.",
         "verification_status": "pending_review", "filename": "manual.pdf", "shop_id": "shop_a",
-        "year": "2022", "make": "subaru", "model": "wrx",
+        "year": "2020", "make": "simmotors", "model": "qzx",
     }
     spies.ingest.assert_awaited_once()
     args, kwargs = spies.ingest.await_args
-    assert args[1:] == ("2022", "Subaru", "WRX")
+    assert args[1:] == ("2020", "SimMotors", "QZX")
     assert args[0].name == "manual.pdf" and args[0].parent.name.startswith("carvis_upload_")
     assert kwargs["shop_id"] == "shop_a"
     assert kwargs["collection"] == STAGING_COLLECTION
@@ -515,8 +515,8 @@ def test_filename_is_reduced_to_its_basename(spies, monkeypatch):
 
 
 @pytest.mark.parametrize("data, status, detail", [
-    ({"year": " ", "make": "subaru", "model": "wrx"}, 400, "year, make, and model are required."),
-    ({"year": "22", "make": "subaru", "model": "wrx"}, 400, "Invalid vehicle metadata."),
+    ({"year": " ", "make": "simmotors", "model": "qzx"}, 400, "year, make, and model are required."),
+    ({"year": "22", "make": "simmotors", "model": "qzx"}, 400, "Invalid vehicle metadata."),
 ], ids=["blank-field", "invalid-year"])
 def test_authorized_invalid_metadata_keeps_its_existing_response(spies, monkeypatch, data, status, detail):
     monkeypatch.setenv(OPERATOR_TOKEN_ENV, TOKEN)
@@ -535,7 +535,7 @@ def test_authorized_missing_fields_keep_fastapi_validation(spies, monkeypatch):
 
     async def scenario():
         async with client() as http:
-            missing_vehicle = await upload(http, authorized(), data={"year": "2022"})
+            missing_vehicle = await upload(http, authorized(), data={"year": "2020"})
             missing_file = await http.post("/upload", headers=authorized(), data=VEHICLE)
             return missing_vehicle, missing_file
     for response in run(scenario()):

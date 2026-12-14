@@ -80,7 +80,7 @@ def test_numbers_stay_the_strings_of_the_source():
 @pytest.mark.parametrize("raw,header,quantity", [
     ("10-12 mm", None, {"form": "range", "min": "10", "max": "12", "unit": "mm"}),
     ("42 N·m (31 ft-lb)", None, {"form": "value", "value": "42", "unit": "N·m"}),
-    ("+24 mm -12 mm (+0.94 in -0.47 in)", None, {"form": "tolerance", "lower": "-12", "upper": "+24", "unit": "mm"}),
+    ("+36 mm -17 mm (+1.42 in -0.67 in)", None, {"form": "tolerance", "lower": "-17", "upper": "+36", "unit": "mm"}),
     ("120", "Torque (N·m)", {"form": "value", "value": "120", "unit": "N·m"}),
 ])
 def test_each_form_that_the_parser_reads(raw, header, quantity):
@@ -212,7 +212,7 @@ def test_a_range_and_a_tolerance_with_their_conversion():
                       ("4.2 L (4.4 US qt)", {"form": "value", "value": "4.2", "unit": "L"}),
                       ("4 US qt (3.8 L)", {"form": "value", "value": "4", "unit": "US qt"}),
                       ("-1 - -0.5 degrees", {"form": "range", "min": "-1", "max": "-0.5", "unit": "degree"}),
-                      ("+24 mm -12 mm (+0.94 in -0.47 in)", {"form": "tolerance", "lower": "-12", "upper": "+24", "unit": "mm"})):
+                      ("+36 mm -17 mm (+1.42 in -0.67 in)", {"form": "tolerance", "lower": "-17", "upper": "+36", "unit": "mm"})):
         parse(text(_cell("Size", raw, form)))
 
 
