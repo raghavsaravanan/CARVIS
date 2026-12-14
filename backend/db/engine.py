@@ -16,6 +16,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session, sessionmaker
 
+from db.conninfo import libpq_string
 from settings import DatabaseUrl
 
 APP_POOL_SIZE = 5
@@ -26,7 +27,7 @@ CONNECT_TIMEOUT_SECONDS = 2
 
 def libpq_conninfo(url: DatabaseUrl) -> str:
     """The URL as a plain libpq ``postgresql://`` connection string for psycopg."""
-    return make_url(url.reveal()).set(drivername="postgresql").render_as_string(hide_password=False)
+    return libpq_string(make_url(url.reveal()))
 
 
 def connect(url: DatabaseUrl, **options) -> psycopg.Connection:

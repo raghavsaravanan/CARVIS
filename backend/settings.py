@@ -92,13 +92,13 @@ def _parse(raw: str, environ: Mapping[str, str]) -> str | None:
     try:
         from sqlalchemy.engine import make_url
 
-        from db.conninfo import validate_conninfo
+        from db.conninfo import libpq_string, validate_conninfo
 
         url = make_url(raw)
         if url.drivername not in SUPPORTED_SCHEMES or not url.database and not url.host and not url.query:
             return None
         # N2/N3 (B2a): the libpq form must be explicit (no service files) with a valid host/port count.
-        validate_conninfo(url.set(drivername="postgresql").render_as_string(hide_password=False), environ)
+        validate_conninfo(libpq_string(url), environ)
         return url.set(drivername=PSYCOPG_DRIVER).render_as_string(hide_password=False)
     except Exception:  # noqa: BLE001 - any failure means "not a supported URL"; its text is discarded
         return None

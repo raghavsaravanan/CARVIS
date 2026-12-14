@@ -116,7 +116,8 @@ ADMIN_ONLY = "WITH ADMIN TRUE, INHERIT FALSE, SET FALSE"
     pytest.param([f"{AUTOMATIC} INHERIT FALSE, SET TRUE GRANTED BY {MIGRATOR}"], id="second_row_from_itself"),
     pytest.param(["CREATE ROLE b1_other LOGIN", f"GRANT {RUNTIME} TO b1_other {ADMIN_ONLY}"], id="second_member"),
     pytest.param(["CREATE ROLE b1_other LOGIN", f"REVOKE {RUNTIME} FROM {MIGRATOR}",
-                  f"GRANT {RUNTIME} TO b1_other {ADMIN_ONLY}"], id="another_role"),
+                  f"GRANT {RUNTIME} TO b1_other {ADMIN_ONLY}", "CREATE SCHEMA b1_other AUTHORIZATION b1_other"],
+                 id="another_role"),
     pytest.param(["ALTER SCHEMA carvis_migrations OWNER TO postgres"], id="member_does_not_own_the_schema"),
 ])
 def test_every_other_member_of_the_login_is_refused(scratch, migrated, managed, setup):

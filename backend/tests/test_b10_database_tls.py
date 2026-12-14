@@ -17,10 +17,12 @@ import time
 
 import psycopg
 import pytest
+from psycopg.conninfo import conninfo_to_dict
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
 from db import retention, runtime_login
+from db.engine import libpq_conninfo
 from settings import (DATABASE_URL_ENV, MIGRATION_DATABASE_URL_ENV, DatabaseConfigurationError, load_database_url,
                       load_settings)
 from tests.test_b1_migrations import ALEMBIC_INI, BACKEND, admin_url, scratch  # noqa: F401
@@ -229,8 +231,6 @@ def test_an_unknown_environment_stops_the_commands(env, no_connection, capsys):
 @pytest.mark.parametrize("rest", ["%2Ftmp/x", "/x?host=db.example.test:1&host=/tmp"])
 def test_the_driver_gets_the_string_that_was_checked(env, rest):
     """SQLAlchemy reads both URLs as a host name to look up; libpq, and so the check, as a Unix socket."""
-    from psycopg.conninfo import conninfo_to_dict
-
     from db.engine import create_app_engine
 
     given = []
@@ -270,6 +270,17 @@ def _pem(certificate) -> str:
     from cryptography.hazmat.primitives.serialization import Encoding
 
     return certificate.public_bytes(Encoding.PEM).decode()
+
+
+@pytest.mark.parametrize("environment", ["local", "production"])
+def test_a_value_reaches_libpq_as_it_was_written(env, environment):
+    """A space, a plus sign and a percent sign: in the options, the root certificate's path and the password."""
+    env.setenv(DATABASE_URL_ENV, "postgresql://user:p+a%20b%3F%2B@db.example.test/x?sslmode=verify-full"
+                                 "&sslrootcert=/tmp/my%20certs/ca%2B1.crt&options=-c%20lock_timeout%3D5s+-c%20jit%3Doff")
+    _, url = load_database_url(DATABASE_URL_ENV, environment)
+    params = conninfo_to_dict(libpq_conninfo(url))
+    assert (params["password"], params["sslrootcert"], params["options"]) == (
+        "p+a b?+", "/tmp/my certs/ca+1.crt", "-c lock_timeout=5s -c jit=off")
 
 
 @pytest.fixture(scope="module")

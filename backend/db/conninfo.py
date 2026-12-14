@@ -37,6 +37,13 @@ SERVICE_VARIABLES = ("PGSERVICE", "PGSERVICEFILE")
 DEFAULT_PORT = "5432"
 
 
+def libpq_string(url) -> str:
+    """A SQLAlchemy URL as libpq reads it. SQLAlchemy leaves a space in the password and writes one in a query value as
+    ``+`` (and a real plus sign there as ``%2B``); libpq refuses the first and takes the second literally."""
+    base, mark, query = url.set(drivername="postgresql").render_as_string(hide_password=False).partition("?")
+    return base.replace(" ", "%20") + mark + query.replace("+", "%20")
+
+
 class ConnectionConfigError(ValueError):
     """The connection settings are not explicit enough for CARVIS. Names the rule, never values."""
 
