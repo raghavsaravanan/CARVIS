@@ -35,7 +35,7 @@ required variable per environment at startup; staging and production refuse to b
 credential. Secrets live in Render environment groups; nothing in the repository (the CI scan stays).
 `scripts/doctor.sh` performs a preflight (versions, variables present, database and Qdrant reachable).
 
-**Database TLS (B10).** Outside local the API, the migrations, `db.runtime_login` and `db.retention` connect to
+**Database TLS (B10).** Outside local the API, the migrations, `db.runtime_login`, `db.retention` and `brain.entries` connect to
 another machine only with `sslmode=verify-full`, so the certificate and the host name are checked, and without GSS
 encryption. Only a Unix socket or a numeric loopback address is exempt. Settings and the root certificate:
 [`configuration.md`](../backend/configuration.md#postgresql-foundation-health-and-request-ids-m2-b1).

@@ -21,10 +21,11 @@ from psycopg.conninfo import conninfo_to_dict
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
+from brain import entries
 from db import retention, runtime_login
 from db.engine import libpq_conninfo
-from settings import (DATABASE_URL_ENV, MIGRATION_DATABASE_URL_ENV, DatabaseConfigurationError, load_database_url,
-                      load_settings)
+from settings import (DATABASE_URL_ENV, LOADER_DATABASE_URL_ENV, MIGRATION_DATABASE_URL_ENV, DatabaseConfigurationError,
+                      load_database_url, load_settings)
 from tests.test_b1_migrations import ALEMBIC_INI, BACKEND, admin_url, scratch  # noqa: F401
 
 SECRET = "Sup3rSecretPw"
@@ -94,8 +95,8 @@ def table(cases):
 @pytest.fixture
 def env(monkeypatch):
     """A complete configuration without a database and without any libpq variable; ``CARVIS_ENV`` is unset."""
-    for name in (*LIBPQ, "CARVIS_ENV", "RENDER", DATABASE_URL_ENV, MIGRATION_DATABASE_URL_ENV, "SPACETIMEDB_URI",
-                 "SPACETIMEDB_TOKEN", "SPACETIMEDB_DB_NAME"):
+    for name in (*LIBPQ, "CARVIS_ENV", "RENDER", DATABASE_URL_ENV, MIGRATION_DATABASE_URL_ENV, LOADER_DATABASE_URL_ENV,
+                 "SPACETIMEDB_URI", "SPACETIMEDB_TOKEN", "SPACETIMEDB_DB_NAME"):
         monkeypatch.delenv(name, raising=False)
     for name, value in {"VAPI_WEBHOOK_SECRET": "s", "CARVIS_DEFAULT_SHOP_ID": "shop",
                         "CARVIS_QDRANT_COLLECTION": "carvis_specs_v2"}.items():
@@ -104,7 +105,7 @@ def env(monkeypatch):
 
 
 def configure(env, rest: str, variables: dict) -> None:
-    for name in (DATABASE_URL_ENV, MIGRATION_DATABASE_URL_ENV):
+    for name in (DATABASE_URL_ENV, MIGRATION_DATABASE_URL_ENV, LOADER_DATABASE_URL_ENV):
         env.setenv(name, URL + rest)
     for name, value in variables.items():
         env.setenv(name, value)
@@ -170,6 +171,15 @@ def no_connection(monkeypatch):
     monkeypatch.setattr(psycopg.AsyncConnection, "connect", attempt)
 
 
+def load_evidence() -> str:
+    """What ``brain.entries load`` and ``workspace`` do first."""
+    try:
+        with entries._loading(entries.new_id()):
+            return ""
+    except entries.UsageError as error:
+        return str(error)
+
+
 def start_api() -> str:
     try:
         load_settings()
@@ -179,7 +189,7 @@ def start_api() -> str:
 
 
 @pytest.mark.parametrize("environment", [None, "staging", "production", "local"])
-def test_the_api_and_the_two_commands(env, no_connection, capsys, environment):
+def test_the_api_and_the_commands(env, no_connection, capsys, environment):
     if environment:
         env.setenv("CARVIS_ENV", environment)
     configure(env, "localhost/x", {})
@@ -187,8 +197,11 @@ def test_the_api_and_the_two_commands(env, no_connection, capsys, environment):
         assert start_api() == ""
         with pytest.raises(Connected):
             runtime_login.run(["check", "login"])
+        with pytest.raises(Connected):
+            load_evidence()
         assert retention.main() == 1 and "Connected" in capsys.readouterr().err
         return
+    assert names_the_rule_only(load_evidence(), LOADER_DATABASE_URL_ENV, TLS)
     assert names_the_rule_only(start_api(), DATABASE_URL_ENV, TLS)
     assert runtime_login.run(["grant", "login"]) == 2
     prefix, _, message = capsys.readouterr().err.partition("runtime login: ")
@@ -224,6 +237,7 @@ def test_an_unknown_environment_stops_the_commands(env, no_connection, capsys):
     env.setenv("CARVIS_ENV", SECRET)
     configure(env, "127.0.0.1/x", {})
     assert runtime_login.run(["check", "login"]) == 2 and retention.main() == 2
+    assert "CARVIS_ENV must be one of" in (refusal := load_evidence()) and SECRET not in refusal
     errors = capsys.readouterr().err
     assert errors.count("CARVIS_ENV must be one of") == 2 and SECRET not in errors
 
@@ -377,7 +391,7 @@ def test_a_server_is_accepted_only_with_the_right_root_and_name(env, admin_url, 
         connect(DATABASE_URL_ENV)
 
 
-def test_the_migrations_and_the_login_command_verify_too(env, scratch, tls_server, capsys):  # noqa: F811
+def test_the_migrations_and_the_two_commands_verify_too(env, scratch, tls_server, capsys):  # noqa: F811
     right, wrong = tls_server
     env.setenv("CARVIS_ENV", "staging")
     env.setenv(MIGRATION_DATABASE_URL_ENV, tls_url(scratch.db_admin, right))
@@ -386,3 +400,8 @@ def test_the_migrations_and_the_login_command_verify_too(env, scratch, tls_serve
     env.setenv(MIGRATION_DATABASE_URL_ENV, tls_url(scratch.db_admin, wrong, pinned=True))
     assert runtime_login.run(["check", "nobody"]) == 2 and "Could not connect" in capsys.readouterr().err
     assert "certificate verify failed" in alembic_current().stderr
+    env.setenv(LOADER_DATABASE_URL_ENV, tls_url(scratch.db_admin, right))
+    with pytest.raises(entries.Refused, match="database: 22023"):  # it connected; without migrations the role is missing
+        load_evidence()
+    env.setenv(LOADER_DATABASE_URL_ENV, tls_url(scratch.db_admin, wrong, pinned=True))
+    assert "Could not connect" in load_evidence()

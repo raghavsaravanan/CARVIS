@@ -118,7 +118,8 @@ def normalize_database_url(raw: str | None,
 
 def load_database_url(name: str, environment: str) -> tuple[DatabaseStatus, DatabaseUrl | None]:
     """The URL in the setting ``name``, ready to connect with. Every CARVIS connection starts here: the API, the
-    migrations, ``db.runtime_login`` and ``db.retention``. Outside local a URL that breaks the TLS rule raises."""
+    migrations, ``db.runtime_login``, ``db.retention`` and ``brain.entries``. Outside local a URL that breaks the TLS rule
+    raises."""
     status, url = normalize_database_url(os.getenv(name))
     if url is None or environment == LOCAL:
         return status, url

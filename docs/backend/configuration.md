@@ -100,12 +100,12 @@ phone-supplied reasons, caller-chosen IDs or exception messages. Uvicorn's own a
 
   The login needs `CREATE` on the database and `CREATEROLE` (or superuser). Nothing runs migrations
   automatically on deploy.
-- **Verified TLS outside `local` (M2 B10).** For both URLs the effective `sslmode` (URL parameter, else
+- **Verified TLS outside `local` (M2 B10).** For every database URL the effective `sslmode` (URL parameter, else
   `PGSSLMODE`) must be `verify-full`. The one exception: every target is this machine, that is, a Unix socket or a
   numeric loopback address. A host name, `localhost` included, counts as this machine only with its own loopback
   `hostaddr`. Where TLS is required, `gssencmode` (else `PGGSSENCMODE`) may only be unset or `disable`, and CARVIS
-  connects with `disable`. Otherwise the API refuses to boot, and the migrations, `db.runtime_login` and
-  `db.retention` refuse to connect; the error names the setting and the rule, never a value. These three commands
+  connects with `disable`. Otherwise the API refuses to boot, and the migrations, `db.runtime_login`,
+  `db.retention` and `brain.entries` refuse to connect; the error names the setting and the rule, never a value. These commands
   read `CARVIS_ENV` too, and unset means production.
 - `verify-full` needs the root certificate of the server's CA: give its file in `sslrootcert` (or `PGSSLROOTCERT`);
   without one libpq refuses to connect. For example:
