@@ -248,10 +248,25 @@ def _write_new(path: Path, value: BaseModel) -> None:
 
 # --- Checks and build ------------------------------------------------------------------------------------------------
 
+# What may stand next to a quoted number: the edge of the text, a table cell's border, or a word (then punctuation).
+_BEFORE_NUMBER = re.compile(r"(?:^|\||[^\W\d_][.,;:!?)]*) ?\(?$")
+_AFTER_NUMBER = re.compile(r"[.,;:!?)]*(?:$| \||(?: [–—-])? [^\W\d_]| \(\w)")
+_ENDS_WITH_NUMBER = re.compile(r"\d\S*(?: \S*[^\s.!?])?$")  # with its unit, if it has one
+_TOLERANCE = re.compile(r" ?(?:[±+/]|[–—−-] ?\d)")  # "88 lb ft ± 5": belongs to what stands before it, whatever that is
+
+
 def _holds(fragment: str, quoted: str) -> bool:
-    """``quoted`` stands in ``fragment``, white space collapsed, and cuts no word, number or sign ("20 N·m" of "120 N·m")."""
+    """``quoted`` stands in ``fragment``, white space collapsed, and cuts no word and no number: not "2 L" of "1/2 L", "20 mm"
+    of "≤ 20 mm" or "120 N·m" of "120 N·m ± 5 N·m". A limit in words ("max. 20 mm", "10 to 20 mm") is for the reviewer."""
     fragment, quoted = " ".join(fragment.split()), " ".join(quoted.split())
-    return re.search(rf"(?<![\w.,+±–—−-]){re.escape(quoted)}(?![.,]?\w)", fragment) is not None
+    if not quoted:
+        return False
+    for found in re.finditer(rf"(?<![^\s(]){re.escape(quoted)}(?=[.,;:!?)]*(?:\s|$))", fragment):
+        before, after = fragment[:found.start()], fragment[found.end():]
+        if (not _TOLERANCE.match(after) and (quoted[0].isalpha() or _BEFORE_NUMBER.search(before))
+                and (not _ENDS_WITH_NUMBER.search(quoted) or _AFTER_NUMBER.match(after))):
+            return True
+    return False
 
 
 def check(entry: Entry, names: dict[UUID, str] | None = None) -> None:

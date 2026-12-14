@@ -157,6 +157,17 @@ def test_a_header_and_every_fragment_must_be_used(files, tmp_path, capsys):
     ("Nut: 120 N·m", "20 N·m", False), ("Nut: 1.20 mm", "20 mm", False), ("Nut: -20 mm", "20 mm", False),
     ("10–20 mm", "20 mm", False), ("Nut: 12.5", "Nut: 12", False), ("Nut: 125", "Nut: 12", False),
     ("wheel nuts", "wheel nut", False), ("Nut: 120 N·m", "nut: 120 N·m", False), ("120 N.m", "120 N·m", False),
+    *((source, "20 mm", False) for source in (
+        "Gap: 1 20 mm", "Gap: 1\u2009020 mm", "Gap: 1'20 mm", "Gap: - 20 mm", "Gap: 10 - 20 mm", "Gap: 10\u201020 mm", "Gap: 10/20 mm",
+        "Gap: ≤20 mm", "Gap: ≤ 20 mm", "Gap: <20 mm", "Gap: ~20 mm", "Gap: ± (20 mm)", "Gap: 20 mm ± 5 mm", "Gap: 20 mm +5", "Gap: 20 mm - 25 mm",
+        "Gap: 20 mm-25 mm", "Gap: 20 mm/m", "Gap: 20 mm / m", "Gap: 20 mm 5")),
+    ("without filter: 1/2 L", "2 L", False), ("with: 1 1/2 L", "1/2 L", False), ("a | 1/20 | b", "20", False), ("a | ≤20 | b", "20", False),
+    ("120 N.m ± 5", "120 N.m", False), ("88 lb ft ± 5", "88 lb ft", False), ("Nut: 120 N·m. ± 5", "Nut: 120 N·m.", False),
+    *((source, "20 mm", True) for source in (
+        "20 mm", "Gap: 20 mm", "a | 20 mm | b", "Gap 20 mm (0.8 in)", "0.8 in (20 mm)", "Gap 20 mm, cold", "Gap 20 mm – cold",
+        "≤ 20 mm, later 20 mm", "Gap max. 20 mm", "Gap 10 to 20 mm")),  # the last two: a limit in words is the reviewer's
+    ("3. Tighten to 20 N·m. 4. Lower the car.", "3. Tighten to 20 N·m.", True), ("Front wheel 1. Lower the car.", "Front wheel", True),
+    ("Lift it. 2. Lower the car.", "2. Lower the car.", True), (" ", " ", False),
 ])
 def test_an_excerpt_is_whole_words_of_its_fragment(fragment, quoted, holds):
     """Cut inside a number it would state another value."""
