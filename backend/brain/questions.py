@@ -3,11 +3,13 @@ section 3, and the completion requirements of ADR-0011).
 
 Every word of a question must be on the reviewed list below, or be the vehicle's own year, make or model. Any other word is
 *not understood*, and the reply names it. So a part that the list does not know ("caliper") is never answered as another one.
-No model decides here: what the voice model proposes, or a word that is one letter away from a listed one, only leads to an
-**offer** ("Do you mean the wheel fastener torque?"), which the user must confirm.
+No model decides here. What the voice model proposes, a word that is one letter away from a listed one, or the question without
+the word that is not understood only leads to an **offer** ("Do you mean the wheel fastener torque?"), which the user must
+confirm.
 
 **Adding a phrase is a reviewed change.** A phrase must not be, or form with its neighbours, the name of a part, a car or a
-quantity that the list does not have. "Plug", "engine", "suspension" and "manifold" alone are missing for that reason.
+quantity that the list does not have. "Plug", "engine", "suspension" and "manifold" alone are missing for that reason, and so
+are "part", "size of", "kind", "type", "socket" and "cost" among the ordinary words: they ask for something else.
 
 A follow-up takes what it does not say from ``topic``: the last understood question of the same call about the same vehicle
 snapshot. The caller keeps it, and drops it when the call or the vehicle changes.
@@ -52,7 +54,7 @@ class Question:
 
 @dataclass(frozen=True)
 class Unclear:
-    """``reason``: ``word`` (``what`` is the word), ``not_covered`` (a part that the Brain does not know), ``missing`` or
+    """``reason``: ``word`` (``what`` is the word), ``not`` (the user seems to say what is not asked), ``not_covered`` (a part that the Brain does not know), ``missing`` or
     ``several`` (``what`` is the part of the question), or ``vehicle`` (about another car or variant: check it in the app).
     ``offer``: the question to confirm, if there is one."""
     reason: str
@@ -70,20 +72,24 @@ def _each(phrases: str, **meaning: str) -> dict[tuple[str, ...], dict[str, str]]
 PHRASES: dict[tuple[str, ...], dict[str, str]] = {
     **_each("""wheel nut, wheel nuts, wheel bolt, wheel bolts, wheel lug, wheel lugs, wheel lug nut, wheel lug nuts, lug, lugs,
         lug nut, lug nuts, lugnut, lugnuts, lug bolt, lug bolts, wheel fastener, wheel fasteners""", component="wheel_fastener"),
-    **_each("""engine oil, motor oil, oil, engine oil fill, oil fill, drain the oil, drain the engine oil, draining the oil,
+    **_each("""engine oil, motor oil, oil, drain the oil, drain the engine oil, draining the oil,
         draining the engine oil""", component="engine_oil"),
-    **_each("oil capacity, engine oil capacity, oil amount, how much oil, how much engine oil, how much motor oil",
+    **_each("oil capacity, engine oil capacity, oil amount, engine oil fill, oil fill, how much oil, how much engine oil, how much motor oil",
             component="engine_oil", property="fluid_capacity"),
     **_each("""drain plug, drain plugs, drain bolt, drain bolts, oil drain plug, oil drain bolt, oil plug, oil pan drain plug,
         oil pan plug, oil pan drain bolt, sump plug, engine oil drain plug, engine drain plug, drain plug bolt, drain plug on the oil pan,
-        drain bolt on the oil pan, plug on the oil pan, drain plug for the oil pan, drain plug on the pan, drain plug in the oil pan""",
+        engine oil drain bolt, engine oil plug, plug in the bottom of the oil pan, plug in the oil pan, plug at the bottom of the oil pan,
+        sump drain plug, sump drain bolt, drain bolt on the oil pan, plug on the oil pan, drain plug for the oil pan, drain plug on the pan, drain plug in the oil pan""",
             component="oil_drain_plug"),
-    **_each("oil filter, oil filters, engine oil filter, spin on filter, spin on oil filter, filter for the oil, filter for the engine oil", component="oil_filter"),
+    **_each("oil filter, oil filters, engine oil filter, spin on filter, spin on oil filter, filter for the oil, filter for the engine oil, oil filter cartridge", component="oil_filter"),
     **_each("""ride height, ride heights, suspension height, suspension ride height, how high should the suspension,
-        how high does the suspension, how high is the suspension, height of the suspension""", component="suspension_height"),
+        how high does the suspension, how high is the suspension, height of the suspension, how high should it sit, sitting height, trim height""", component="suspension_height"),
+    **_each("how high should the front suspension, how high does the front suspension", component="suspension_height", axle="front"),
+    **_each("how high should the rear suspension, how high does the rear suspension", component="suspension_height", axle="rear"),
     **_each("""intake manifold, intake manifold bolt, intake manifold bolts, intake manifold nut, intake manifold nuts,
         intake manifold fastener, intake manifold fasteners, intake bolts, bolts on the intake manifold, intake mani bolts,
-        bolts for the intake manifold, nuts on the intake manifold, intake manifold hardware""",
+        bolts for the intake manifold, nuts on the intake manifold, intake manifold hardware, intake manifold screw,
+        intake manifold screws, inlet manifold, inlet manifold bolt, inlet manifold bolts, inlet manifold nut, inlet manifold nuts""",
             component="intake_manifold_fastener"),
     **_each("""camber bolt, camber bolts, camber fastener, camber fasteners, camber adjustment bolt, camber adjustment bolts,
         camber adjuster bolt, camber adjuster bolts, camber nut, camber nuts, camber adjusting bolt, camber adjusting bolts""",
@@ -92,35 +98,43 @@ PHRASES: dict[tuple[str, ...], dict[str, str]] = {
     **_each("wheel, wheels", soft="wheel"), **_each("engine, motor", soft="engine"), **_each("height, heights", soft="height"),
     **_each("""torque, torques, torqued, torque spec, torque specs, torque specification, torque value, torque figure, tq, how tight,
         tight, tightness, tighten, tightened, tightening, tightening torque, newton meters, newton meter, newton metres, nm,
-        n m, foot pounds, foot pound, foot lbs, ft lbs, ft lb, ftlbs, ft pounds, inch pounds, pound feet, torque wrench, torque down""", property="torque"),
-    **_each("capacity, quarts, quart, liters, liter, litres, litre, how many quarts, how many liters", property="fluid_capacity"),
-    **_each("how much", soft="how_much"),
-    **_each("""tolerance, tolerances, plus or minus, how far off, how much variation, acceptable range, allowable range""", property="tolerance"),
+        n m, newton metre, how hard, torque setting, torque number, right torque, correct torque,
+        tightening spec, foot pounds, foot pound, foot lbs, ft lbs, ft lb, ftlbs, ft pounds, inch pounds, pound feet, torque wrench, torque down""", property="torque"),
+    **_each("""capacity, quarts, quart, liters, liter, litres, litre, how many quarts, how many liters, how many litres, volume,
+            quantity, how much volume, total volume, how full""", property="fluid_capacity"),
+    **_each("how much, the fill", soft="how_much"),
+    **_each("""tolerance, tolerances, plus or minus, how far off, how much variation, acceptable range, allowable range, range, variation,
+        allowed difference, how much difference, how much can it be off, how much can it vary, allowed to be off""", property="tolerance"),
     **_each("""dimension, dimensions, millimeters, millimeter, millimetres, mm, inches, how many inches, thread size, thread pitch,
-        what size""", property="dimension"),
+        what size, what size thread, what thread, diameter, what diameter, how long is, how long are, how tall, how wide, how thick,
+        length""", property="dimension"),
     **_each("""way to, proper way to, right way to, best way to, correct way to, procedure, steps, step by step, walk me through, talk me through, how do i, how do you, how to, how would i,
         how should i, instructions, tightening sequence, tightening order, tightening pattern, torque sequence, star pattern,
-        what order do i, in what order""", kind=PROCEDURE),
+        what order do i, in what order, what sequence, what pattern, what order, sequence, pattern, star pattern, how can i,
+        how would you, how we, how do we""", kind=PROCEDURE),
     **_each("spec, specs, specification, specifications, value, number, figure", kind=SPECIFICATION),
     **_each("""install, installs, installing, installation, installed, reinstall, reinstalling, back on, put on, putting on,
-        putting back on, back in, refit, refitting, going back on, reinstallation""", operation="installation"),
+        putting back on, back in, refit, refitting, going back on, reinstallation, going on now, back in right, going back in, screw on, bolt back up""", operation="installation"),
     **_each("inspection, inspect, inspecting", operation="inspection"),
     **_each("alignment, aligning, align, wheel alignment, doing an alignment, an alignment", operation="alignment"),
     **_each("""with filter, with the filter, with a filter, with new filter, with a new filter, with a fresh filter,
         with the filter change, with filter change, including filter, including the filter, plus filter, and filter,
         and the filter, oil and filter change, with the oil filter, with an oil filter, with oil filter,
-        with a new oil filter, including the oil filter""", operation="oil_and_filter"),
+        with a new oil filter, including the oil filter, oil and filter service, oil and a filter,
+        new filter 's on, new filter is on, new filter on, filter too, filter as well""", operation="oil_and_filter"),
     **_each("""without filter, without the filter, without a filter, no filter, no filter change, without changing the filter,
-        not changing the filter, without the oil filter, oil only, just the oil no filter, without a filter change""",
+        not changing the filter, without the oil filter, oil only, just the oil no filter, without a filter change, not touching the filter, not doing the filter, not replacing the filter,
+        not swapping the filter, leaving the filter, keeping the filter, keeping the old filter, filter is not replaced,
+        filter stays, filter is staying, reusing the filter""",
             operation="oil_only"),
     **_each("""after a rebuild, after an overhaul, after overhaul, after rebuild, after the rebuild, after engine rebuild,
         after an engine rebuild, after the overhaul, freshly rebuilt engine, dry fill, dry engine, rebuilt engine, bone dry, been rebuilt,
         just rebuilt, after a full rebuild, after a full overhaul, after a full engine rebuild, after a full engine overhaul,
-        after an engine overhaul, after engine overhaul""",
+        after an engine overhaul, after engine overhaul, completely dry, totally dry, dry motor, empty engine, rebuilt motor""",
             operation="overhaul_fill"),
-    **_each("front, fronts, front axle, up front", axle="front"), **_each("rear, rears, rear axle, back, out back", axle="rear"),
+    **_each("front, fronts, front axle, up front", axle="front"), **_each("rear, rears, rear axle, back, out back, back end, rear end, in the back, in back", axle="rear"),
     **_each("left, left side, left hand side", side="left"), **_each("right side, right hand side, right", side="right"),
-    **_each("upper", level="upper"), **_each("lower", level="lower"),
+    **_each("upper, top, uppers", level="upper"), **_each("lower, bottom, lowers", level="lower"),
     **_each("inner", depth="inner"), **_each("outer", depth="outer"),
 }
 # Says nothing about the subject.
@@ -135,13 +149,51 @@ FILLER = _each("""a, about, again, ah, all, all five, all four, all right, alrig
     you, your, real, number again, the manual say, for me, i am, 's, 're, 've, 'm, 'd, 'll, correct, per, actually, fill, hold,
     holds, refill, refilling, under, here, today, then, let me, lemme, though, hit, supposed to be, gets, be at, replace,
     replacing, swap, swapping, swapped, new, sit, sitting, sits, do they get, shop, called, calls, call, could you, as, where,
-    whole, go to, crank, cranking, snug, plz, pls, ya, sir, hang on, one sec, right so, right ok, right okay, right then, actual, normal, stock, factory, been, pour, measure,
+    whole, go to, are right, is right, right number, right spec, right value, bottom line, from the top, crank down, crank it, crank them, crank these, crank those, cranking down, cranking it, cranking them, snug, plz, pls, ya, sir, hang on, one sec, right so, right ok, right okay, right then, actual, normal, stock, factory, been, pour, measure,
     measured, measuring, measurement, high, low, anybody, someone, guys, wondering, curious, know what, also what, every, each, quick question, question, got a""", ignore="")
+# Ordinary words that say nothing about a car's parts, so that what is told around a question is no obstacle.
+ORDINARY = frozenset("""allowed filling replacement cold hot 'cause 'em 't able above absolutely across after afternoon ago ahead ain almost along already although always among
+    anymore anything anyways apparently aren around aside ask asked asking away awesome awful bad basically because
+    before begin behind being believe below besides best better between bit blimey bloody book boss both boy bring
+    brought buying came cannot care careful carefully cause certain cheers chief clean cleaned cleaning clear close
+    come comes coming completely confirm cool cos couldn couple coworker crazy customer cuz damn darn day days dear
+    decent definitely did didn different difficult doc doesn don done double doubt drained draining drip dropped
+    during each early easy either else end ended enough especially even evening ever everybody everyone everything
+    exact fellas fellow few figure figured final finally fine finish finished finishing first fixing folks follow
+    following forever forget forgot friend full fully further garage gave getting give given glad gloves god goodness
+    great gun guy hadn half hand hands happen happened happening happy hard hardly hasn hate haven he hear heard her
+    here hers him himself his hit holding honestly hopefully hour hours however huh idea immediately impact inspecting
+    instead into isn jeez jobs keep keeps knew knows lad lads last lately later lazy least leave less lets life little
+    long lord lot lots loud love luck made make makes making many mate matter maybe mean meant mention mentioned mercy
+    mess messed messing middle mind minute minutes miss mister moment more morning most mostly much must myself near
+    nearly neat never next nice night nobody none nope nothing noticed nowhere obviously old once ones only onto or
+    order other otherwise ought our ours out over own partner past perfect perfectly perhaps person piece place plain
+    point poor possible possibly pretty probably problem promise properly quite rather reach read reading ready
+    realize reason reckon remember repeat reset rest roughly round safe said same saw saying sec second seconds see
+    seeing seem seems seen serious seriously several she shoot short shouldn simple simply since sitting slow slowly
+    small somehow someplace something sometime sometimes soon spot staring start started starting stay stick stop
+    stopped straight strip stripped stripping stuck stuff stupid such super suppose sure sweet taking talk talking
+    team telling ten than their theirs themselves think thinking thought through till time times tip today together
+    told tomorrow tonight too took totally touch touched touching tough toward towards tried trouble true truly trust
+    try trying twice typical typically uhh umm understand unless until us usual usually verify very wait waiting walk
+    wants wasn way week weird went were weren whatever whatnot where whereas wherever whether while who whoever whole
+    why wise won wonder wondered word work worked working world worried worry worse worst wouldn write wrong yall yep
+    yes yesterday yet yourself zip""".split())
+# What follows one of these may be what is *not* asked: a part, a place or an operation directly behind it is not understood.
+NOT = frozenset("not no never without except instead isn aren don doesn didn won wasn weren ain".split())
+REACH = 5
+UNITS = frozenset("pounds pound lbs lb ftlbs meters meter metres metre nm quarts quart liters liter litres litre millimeters millimeter "
+                  "millimetres mm inches".split())
+NUMBERS = frozenset("""one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen
+    eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred oh""".split())
+HARDWARE_TORQUE = _each("bolts go to, nuts go to, bolts get, nuts get", hardware="bolts", property="torque")
+NOT_KNOWN = _each("""not sure, not certain, don 't know, dont know, do not know, don 't remember, do not remember, can 't remember, can 't find,
+    don 't have the number, don 't have the spec, don 't have the torque, don 't wanna, don 't want to, not too""", ignore="")
 # Generic hardware: it needs a part that is fastened. "The oil filter bolts" are not the oil filter.
 HARDWARE = _each("bolt, bolts, nut, nuts, fastener, fasteners, hardware", hardware="bolts")
 # Parts, fluids and jobs outside the Brain's subjects, so that the reply can say so and nothing is offered instead.
 NOT_COVERED = frozenset("""abs arm axle ball battery bearing bearings belt brake brakes bracket caliper calipers cam clutch
-    coil converter coolant crank crankshaft cv cylinder diff differential exhaust flywheel fuel gasket gear head hose hub joint
+    coil converter coolant crank cranking crankshaft cv cylinder diff differential exhaust flywheel fuel gasket gear head hose hub joint
     knuckle mount mounts pad pads pan pulley pump radiator rack rotor rotors sensor shaft shock shocks spark stabilizer starter
     strut struts subframe sway thermostat throttle tie timing tire tires transaxle transmission turbo valve water housing cap
     remove removing removal""".split())
@@ -161,10 +213,10 @@ AFTER_THE_CAR = frozenset("'s for on please what how and with when need the my".
 YES = frozenset({"yes", "yeah", "yep", "yup", "correct", "sure", "right", "exactly", "that is right", "that 's right",
                  "yes please", "yeah please", "yes that one", "yes that 's right", "yes it is", "yes i do", "yeah that one"})
 
-_LIST = {**FILLER, **HARDWARE, **PHRASES}
+_LIST = {**{(word,): {"ignore": ""} for word in ORDINARY | (NOT - {"without", "except"})}, **FILLER, **NOT_KNOWN, **HARDWARE, **HARDWARE_TORQUE, **PHRASES}
 _ATTRIBUTE_PHRASES = {tuple(re.findall(r"[a-z]+|[0-9]+", text)): (name, code)
                       for name, table in ATTRIBUTES.items() for text, code in table.items()}
-_WORDS = frozenset(word for phrase in _LIST for word in phrase)
+_WORDS = frozenset(word for phrase in (*HARDWARE, *PHRASES) for word in phrase)
 _TOKEN = re.compile(r"[a-z]+|[0-9]+|'[a-z]+|[^\s]")
 _STRAIGHT = str.maketrans({"’": "'", "‘": "'", "–": "-", "—": "-", "‑": "-", "·": " ", "_": " "})
 _YEAR = re.compile(r"(?:19|20|21)[0-9]{2}")
@@ -192,22 +244,66 @@ def understand(text: str, vehicle: dict[str, Any], topic: Question | None = None
                proposal: dict[str, str] | None = None) -> Question | Unclear:
     """``vehicle``: the confirmed snapshot (year, make, model, attributes). ``proposal``: component, operation and property as
     the voice model read them; used for an offer only."""
-    words = tokens(text)
+    words = _numbers(tokens(text))
     found = _read(words, vehicle, topic)
     if isinstance(found, Question) or found.reason in ("vehicle", "not_covered", "several"):
         return found
-    offers = set()
+    offers: set[Question] = set()
     if found.reason == "word":
         offers = {q for near in _near(found.what) if isinstance(
             q := _read(tuple(near if w == found.what else w for w in words), vehicle, topic), Question)}
+        if not offers and isinstance(q := _read(words, vehicle, topic, skip=True), Question):
+            offers = {q}
     if not offers and proposal:
         offers = {q} if (q := _proposed(proposal)) else set()
     return replace(found, offer=offers.pop()) if len(offers) == 1 else found
 
 
-def _read(words: tuple[str, ...], vehicle: dict[str, Any], topic: Question | None) -> Question | Unclear:
+def _numbers(words: tuple[str, ...]) -> tuple[str, ...]:
+    """A spoken year becomes its number, and a spoken amount before its unit ("eighty or ninety foot pounds") goes away: the
+    user asks whether it is right, and the answer says what is."""
+    value = {word: n for n, word in enumerate("""zero one two three four five six seven eight nine ten eleven twelve thirteen
+        fourteen fifteen sixteen seventeen eighteen nineteen""".split())} | {
+        word: 10 * n for n, word in enumerate("twenty thirty forty fifty sixty seventy eighty ninety".split(), 2)}
+
+    def two(at: int) -> tuple[int, int]:
+        """(The number below 100 that begins here, how many words it has)."""
+        first = value.get(words[at], 0) if at < len(words) else 0
+        last = value.get(words[at + 1], 0) if first >= 20 and at + 1 < len(words) else 0
+        return (first + last, 2) if 1 <= last <= 9 else (first, 1)
+    out: list[str] = []
+    at = 0
+    while at < len(words):
+        length = 0
+        if words[at] in ("nineteen", "twenty"):
+            year, length = two(at + 1)
+            length = length + 1 if year >= 10 else 0
+            year += 100 * value[words[at]]
+        elif words[at:at + 2] == ("two", "thousand"):
+            at_year = at + 2 + (words[at + 2:at + 3] == ("and",))
+            year, length = two(at_year)
+            year, length = 2000 + year, at_year - at + (length if year else 0)
+        if length:
+            out.append(str(year))
+            at += length
+            continue
+        end = at
+        while end < len(words) and (words[end] in NUMBERS or words[end].isdigit() and len(words[end]) < 4
+                                    or end > at and words[end] in ("or", "to", "and", "a", "point", "half")):
+            end += 1
+        if end > at and any("property" in PHRASES.get(words[end:end + n], {}) and words[end + n - 1] in UNITS
+                            for n in (1, 2) if end + n <= len(words)):
+            at = end
+            continue
+        out.append(words[at])
+        at += 1
+    return tuple(out)
+
+
+def _read(words: tuple[str, ...], vehicle: dict[str, Any], topic: Question | None, skip: bool = False) -> Question | Unclear:
+    """``skip``: without the words that are not understood, if the rest names a part by itself. For an offer only."""
     said: dict[str, set[str]] = {}
-    unknown, behind_the_car, at = None, False, 0
+    unknown, behind_the_car, at, negated, part_ended = None, False, 0, -REACH, -1  # part_ended: where a part's name ended
     own = {tokens(str(vehicle[name])) for name in ("make", "model")}
     attributes = {name: attribute_code(name, str(value.get("value"))) for name, value in (vehicle.get("attributes") or {}).items()
                   if value.get("state") == "known"}
@@ -224,20 +320,31 @@ def _read(words: tuple[str, ...], vehicle: dict[str, Any], topic: Question | Non
                     return Unclear("vehicle", " ".join(phrase))
                 behind_the_car = True
                 break
-            if phrase in _LIST and not (behind_the_car and phrase in FILLER and phrase[0] not in AFTER_THE_CAR):
+            if phrase in _LIST and not (behind_the_car and "ignore" in _LIST[phrase] and phrase[0] not in AFTER_THE_CAR):
+                if at - negated < REACH and {"component", "operation", *POSITIONS} & set(_LIST[phrase]):
+                    return Unclear("not", words[negated])
                 for name, value in _LIST[phrase].items():
                     said.setdefault(name, set()).add(value)
+                if phrase[0] in NOT and len(phrase) == 1 and "ignore" in _LIST[phrase] and (at or phrase != ("no",)):  # "no, the front"
+                    negated = at
                 behind_the_car = False
+                if "component" in _LIST[phrase]:
+                    part_ended = at + length
                 break
         else:
             length, word = 1, words[at]
             if word in OTHER_MAKES or _YEAR.fullmatch(word):
                 return Unclear("vehicle", word)
+            if any(word in name for name in own):
+                return Unclear("vehicle", word)  # "the Sim Two"
+            if skip and (behind_the_car or word in _WORDS or len(word) == 1 or word.isdigit() or at and at == part_ended
+                         or any("component" in _LIST.get(words[at + 1:at + 1 + n], {}) for n in range(1, longest + 1))):
+                return Unclear("word", word)  # perhaps another variant, or a part with a longer name: "the oil cooler"
             if unknown is None or (word in NOT_COVERED and unknown not in NOT_COVERED):
                 unknown = word
             behind_the_car = False
         at += length
-    if unknown is not None:
+    if unknown is not None and not (skip and unknown not in NOT_COVERED and "component" in said):
         return Unclear("not_covered" if unknown in NOT_COVERED else "word", unknown)
     return _question(said, topic)
 
@@ -265,6 +372,8 @@ def _question(said: dict[str, set[str]], topic: Question | None) -> Question | U
                 "height" in soft and topic.component != "suspension_height"):
             return Unclear("missing", "component")
         old = {f.name: getattr(topic, f.name) for f in fields(topic)}
+    elif topic and topic.component == q["component"] and len(q) == 1 and not soft:
+        return Unclear("missing", "property")  # "when do I change the oil": nothing new is said that we understand
     else:
         old = {"kind": topic.kind, "property": topic.property} if topic else {}
         if topic and topic.component == q["component"]:
@@ -289,7 +398,7 @@ def _question(said: dict[str, set[str]], topic: Question | None) -> Question | U
 # --- Offers ----------------------------------------------------------------------------------------------------------
 
 def _near(word: str) -> set[str]:
-    """The listed words that are one letter away, for a word that is long enough to be a slip of one."""
+    """The words of the subjects that are one letter away, for a word that is long enough to be a slip of one."""
     if len(word) < 5 or not word.isalpha():
         return set()
     letters = "abcdefghijklmnopqrstuvwxyz"
