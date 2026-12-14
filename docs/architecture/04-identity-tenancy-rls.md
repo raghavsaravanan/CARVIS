@@ -302,8 +302,7 @@ evidence protocol, D-13).
 
 - A reviewer's login is granted `carvis_reviewer`, a publisher's `carvis_publisher`, each `WITH INHERIT TRUE, SET FALSE`. The
   database asks whether the login itself (`session_user`) has the rights of the role, so a membership without them, such as
-  the one that the migration login gets for creating the role, decides nothing; nor does a login that is a member of
-  `carvis_loader`, or a superuser. Never grant either to a runtime login;
+  the one that the migration login gets for creating the role, decides nothing. Never grant either to a runtime login;
   `db.runtime_login` refuses one that has it.
 - Both roles read every knowledge row and every decision of every scope. All they can write is `INSERT (content)` on
   `brain_updates`. Its triggers check the text, wait 30 seconds unless it is an `open`, check it again, and write

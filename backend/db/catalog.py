@@ -574,7 +574,7 @@ DECISION_POLICIES = {
 # As BRAIN_FUNCTIONS, for 0016; and SHA-256 over every column (type, NOT NULL, default or generation expression) and
 # constraint of a table, as PostgreSQL 16 renders them.
 DECISION_FUNCTIONS = {
-    f"{SCHEMA}.brain_update_plan(pg_catalog.text)": "4115f3651b717d32ab918d058ceced550c7eb6f19394b2fc39b7896263e1d636",
+    f"{SCHEMA}.brain_update_plan(pg_catalog.text)": "900bcf9888addc0f7f5c7173f683da029bf5bfb9b404e31cd2884e222966cdbf",
     f"{SCHEMA}.brain_updates_admit()": "01e10eddaf3607dc470e93a8c3d8d121b944378927efbbd5614e20edb177f1c5",
     f"{SCHEMA}.brain_updates_record()": "a5c7479b49769e08815c85041757c27d5eb4e87dc62969396a4a3397a1fcd9f9",
 }

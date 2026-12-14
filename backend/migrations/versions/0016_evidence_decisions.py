@@ -9,8 +9,7 @@ Specification: the accepted evidence protocol D-13, ``docs/architecture/13-evide
 3. **The window.** ``apply`` and ``recover`` need a committed ``open`` as the newest update. The trigger sees it and then
    sleeps 30 seconds, longer than any answer lives. Everything is checked again after the wait.
 4. **Who decides** is the database login (``session_user``), which must have the rights of ``carvis_reviewer`` or
-   ``carvis_publisher`` (a membership WITH INHERIT TRUE), and no membership of ``carvis_loader``: then nothing that decides
-   can also add a record in the same transaction.
+   ``carvis_publisher`` (a membership WITH INHERIT TRUE).
 5. **Exactly one rights row for each document**, at the commit that adds the document.
 
 The upgrade stops if a document has none or two. The downgrade refuses while any update exists. Test hook: forced
@@ -30,7 +29,7 @@ from typing import Iterator
 from alembic import op
 from sqlalchemy import text
 
-from db.roles import (APP_ROLE, DECISION_ROLES, ISSUER_ROLES, KEEPER_ROLE, LOADER_ROLE, MARKER_0016, METADATA_SCHEMA, OWNER_ROLE, PUBLISHER_ROLE,
+from db.roles import (APP_ROLE, DECISION_ROLES, ISSUER_ROLES, KEEPER_ROLE, MARKER_0016, METADATA_SCHEMA, OWNER_ROLE, PUBLISHER_ROLE,
                       REVIEWER_ROLE, SCHEMA, as_owner, as_role)
 
 revision = "0016_evidence_decisions"
@@ -136,8 +135,7 @@ BEGIN
   -- 2. Who: the login itself must have the rights of the role.
   v_reviewer := pg_catalog.pg_has_role(session_user, '{REVIEWER_ROLE}', 'USAGE');
   v_publisher := pg_catalog.pg_has_role(session_user, '{PUBLISHER_ROLE}', 'USAGE');
-  IF NOT (v_reviewer OR (v_publisher AND v_kind <> 'recover'))
-     OR pg_catalog.pg_has_role(session_user, '{LOADER_ROLE}', 'MEMBER') THEN
+  IF NOT (v_reviewer OR (v_publisher AND v_kind <> 'recover')) THEN
     {_refuse("brain_updates_role", "this login may not make it", "42501")}
   END IF;
 
