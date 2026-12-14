@@ -251,7 +251,7 @@ def _write_new(path: Path, value: BaseModel) -> None:
 # What may stand next to a quoted number: the edge of the text, a table cell's border, or a word (then punctuation).
 _BEFORE_NUMBER = re.compile(r"(?:^|\||[^\W\d_][.,;:!?)]*) ?\(?$")
 _AFTER_NUMBER = re.compile(r"[.,;:!?)]*(?:$| \||(?: [–—-])? [^\W\d_]| \(\w)")
-_ENDS_WITH_NUMBER = re.compile(r"\d\S*(?: \S*[^\s.!?])?$")  # with its unit, if it has one
+_ENDS_WITH_NUMBER = re.compile(r"\d\S*(?: \S*[^\s.!?]){0,2}$")  # with its unit, if it has one ("88 lb ft")
 _TOLERANCE = re.compile(r" ?(?:[±+/]|[–—−-] ?\d)")  # "88 lb ft ± 5": belongs to what stands before it, whatever that is
 
 

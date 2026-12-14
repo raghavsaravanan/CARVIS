@@ -163,7 +163,8 @@ def test_a_header_and_every_fragment_must_be_used(files, tmp_path, capsys):
         "Gap: 20 mm-25 mm", "Gap: 20 mm/m", "Gap: 20 mm / m", "Gap: 20 mm 5")),
     ("without filter: 1/2 L", "2 L", False), ("with: 1 1/2 L", "1/2 L", False), ("a | 1/20 | b", "20", False), ("a | ≤20 | b", "20", False),
     ("Oil: 4 ½ L", "Oil: 4", False), ("Gap: 1½ 20 mm", "20 mm", False), ("Gap: 20 mm ²", "20 mm", False),
-    ("120 N.m ± 5", "120 N.m", False), ("88 lb ft ± 5", "88 lb ft", False), ("Nut: 120 N·m. ± 5", "Nut: 120 N·m.", False),
+    ("120 N.m ± 5", "120 N.m", False), ("88 lb ft ± 5", "88 lb ft", False), ("88 lb ft (±5)", "88 lb ft", False),
+    ("4 US qt 6 oz", "4 US qt", False), ("88 lb ft (119 N·m)", "88 lb ft", True), ("Nut: 120 N·m. ± 5", "Nut: 120 N·m.", False),
     *((source, "20 mm", True) for source in (
         "20 mm", "Gap: 20 mm", "a | 20 mm | b", "Gap 20 mm (0.8 in)", "0.8 in (20 mm)", "Gap 20 mm, cold", "Gap 20 mm – cold",
         "≤ 20 mm, later 20 mm", "Gap max. 20 mm", "Gap 10 to 20 mm")),  # the last two: a limit in words is the reviewer's
