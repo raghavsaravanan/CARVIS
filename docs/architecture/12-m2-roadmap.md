@@ -77,7 +77,8 @@ changes outside its package and authorization.
   sub-processors, reconciled with D-4 (observed under G-V4 in the D-9 call); turn text stored for D-4 expiry (the expiry job is B8a).
 - **B8:** deletion behaviour reconciled with the 30-day grace, including provider-side call records; privacy
   disclosure text stating the D-4 periods and the processors involved, for the iOS surface (M4). ADR-0009's other
-  mechanics (soft delete, anonymization, export, purge schedules, ownership transfer) were accepted on 2026-12-13.
+  mechanics (soft delete, anonymization, export, purge schedules) were accepted on 2026-12-13; the
+  definition of the ownership transfer stays proposed until the owner confirms it with B8's design.
 - **B10:** Supabase backup and log retention, the nightly dump's retention and the error tracker's retention
   reconciled with D-4, including how long purged data persists in backups.
 
