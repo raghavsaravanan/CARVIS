@@ -15,6 +15,7 @@ import time
 import httpx
 import pytest
 from qdrant_client import QdrantClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 import main
 from api_v1.auth import TOOL_CALLS_PER_MINUTE, TOOL_REQUESTS_PER_SECOND, V1Runtime
@@ -969,6 +970,29 @@ def test_a_change_before_the_answer_is_sent(scratch, head, login, people, server
     kept = [[(1,)], [(2,)]] if when == "after the release" else [[(0,)], [(0,)]]
     assert each(scratch, login, people, OVER, one) == dict.fromkeys(OVER, ([{"status": "stale_call"}] * 2, kept))
     assert server.count == len(OVER)
+
+
+@pytest.mark.parametrize("change", OVER)
+def test_a_change_during_the_read_back_never_mixes_the_results(scratch, head, login, people, server, monkeypatch, change):
+    """T-REL-1: one snapshot decides for every result of the request. The change commits after each statement of the read-back."""
+    c, execute, read = job(scratch, people), AsyncSession.execute, []
+
+    async def then_change(self, statement, *args, **kwargs):
+        result = await execute(self, statement, *args, **kwargs)
+        if "webhook_events AS e" in statement.text and server.count and await in_thread(
+                admin, scratch, f"SELECT count(*) FROM carvis.webhook_events WHERE call_id = '{c['call']}'") == [(2,)]:
+            read.append(statement.text)
+            if len(read) == 1:
+                await in_thread(OVER[change], scratch, people, c)
+        return result
+    monkeypatch.setattr(AsyncSession, "execute", then_change)
+
+    async def scenario(phone, provider):
+        return await ask(phone, tool("t-1", query=TORQUE), tool("t-2", "confirm_vehicle"))
+    entries = talking(scratch, login, people, scenario, c)
+    # All of it was read before the change (R-13: what is on its way cannot be called back).
+    assert read == [cs.READ_BACK] and statuses(entries) == ["answered", "confirm_in_app"]
+    assert "clock_timestamp" not in cs.READ_BACK and "k.live_until > statement_timestamp()" in cs.READ_BACK
 
 
 def test_a_failed_commit_sends_nothing(scratch, head, login, people):

@@ -120,11 +120,12 @@ can give it before B5e. Legacy and version 2 share no handler and no fallback.
 | The call is bound, confirmed, and its user is active and a member. Waits up to 3 s, without a connection, at most 8 requests at once | `call_not_ready` (`retryable`) |
 | Vapi's last "live" still counts for 15 s; else Vapi is asked again | `stale_call` if it has ended; `call_not_ready` if the answer is unclear |
 | Each tool call in turn: stored event, or work and one committed event. 12 s for the whole request | `unavailable` |
-| **Read back:** the response is rendered from the stored rows, in a new transaction, only while the call is current | `stale_call` |
+| **Read back:** the response is rendered from the stored rows, read by one statement in a new transaction, only while the call is current: all results or none | `stale_call` |
 
 **A result** is a JSON string with only `status`, `source_grounded`, `answer`, `source`, `reason` and `retryable`. Every
 tool-call ID that is worked on leaves one event with its tool, so it means one thing for the whole call: the same ID with
-another tool is `invalid_request`, with other arguments it is the first answer again. The answer's text is stored only in
+another tool is `invalid_request`, with other arguments it is the first answer again (from B7e only after a new
+evaluation of the first question). The answer's text is stored only in
 its turn; once purged, a replay is `unavailable`.
 
 | Tool | Result |

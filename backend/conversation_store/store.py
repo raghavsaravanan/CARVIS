@@ -159,6 +159,10 @@ REPLAY = ("SELECT e.response, t.answer_text FROM carvis.webhook_events AS e "
           "WHERE e.call_id = :call AND e.event_key = :event_key AND c.user_id = :u AND e.workspace_id = ANY(:ws) "
           f"AND {CURRENT_CALL} AND c.ended_at IS NULL AND v.archived_at IS NULL "
           "AND v.version = s.vehicle_version")
+# The same for several keys: one statement, so one snapshot and one time decide whether all of them may still be sent.
+READ_BACK = (REPLAY.replace("SELECT ", "SELECT e.event_key, ", 1)
+             .replace("e.event_key = :event_key", "e.event_key = ANY(:event_keys)")
+             .replace("clock_timestamp()", "statement_timestamp()"))
 # update_state's locks, in the global order (vehicle, conversation, call); then a conditional update.
 LOCK_VEHICLE = ("SELECT v.archived_at, v.version FROM carvis.vehicles AS v "
                 "WHERE v.id = :vehicle AND v.workspace_id = :wsid FOR SHARE")
@@ -761,13 +765,10 @@ class DurableConversationStore:
 
     async def read_back(self, user: ProvisionedUser, call_id: uuid.UUID, event_keys: list[str], *,
                         deadline: float | None = None) -> dict[str, tuple[dict, str | None]]:
-        """What may be sent now (M2 B5d): the stored response and the answer's text for each key, read in one new
-        transaction; a key is missing unless the call is still current."""
-        found = {}
+        """What may be sent now (M2 B5d): the stored response and the answer's text for each key, read by one statement
+        in a new transaction, so there is something for every key or, unless the call is still current, for none."""
         async with self._transaction(user, deadline) as session:
-            params = {"call": _uuid(call_id), "u": user.user_id, "ws": self._workspaces(session)}
-            for key in dict.fromkeys(event_keys):
-                row = (await session.execute(text(REPLAY), {**params, "event_key": _key(key)})).first()
-                if row is not None:
-                    found[key] = (row[0], row[1])
-        return found
+            rows = await session.execute(text(READ_BACK), {
+                "call": _uuid(call_id), "event_keys": [_key(key) for key in event_keys], "u": user.user_id,
+                "ws": self._workspaces(session)})
+            return {key: (response, answer) for key, response, answer in rows}
