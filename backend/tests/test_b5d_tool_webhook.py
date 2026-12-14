@@ -244,6 +244,8 @@ KNOWN = {"transmission": "6-Speed Manual", "wheel_size": '18"'}
     ("What torque is required for the wheel nuts", {}, None), ("my Zorvane's wheel nut torque", {}, None),
     ("What torque should I use on the 2031 Quell Nine with 18-inch wheels for the lug nuts?", {}, None),
     ("2031 Zorvane Quell Nine 6MT engine oil capacity with a filter", {}, None), ("oil drain plug torque", {}, None),
+    ("On my Zorvane, what is the wheel nut torque?", {}, None), ("For a 2031 Quell Nine, how much oil with the filter?", {}, None),
+    ("I need the wheel nut torque", {}, None),
     ("rear ride height", {"component": "suspension_height_rear"}, None),
     # another vehicle in listed words (the last word of each is missing from the list, or not in its place)
     ("What is the wheel nut torque on the Zorvane IS?", {}, "clarification"), ("wheel nut torque for that IS", {}, "clarification"),
@@ -255,6 +257,8 @@ KNOWN = {"transmission": "6-Speed Manual", "wheel_size": '18"'}
     ("wheel nut torque on the Quell Nine A-Spec", {}, "clarification"), ("wheel nut torque, the A-Spec", {}, "clarification"),
     ("wheel nut torque on the Zorvane A", {}, "clarification"), ("wheel nut torque on the Zorvane i", {}, "clarification"),
     ("New Quell Nine wheel nut torque", {}, "clarification"), ("wheel nut torque on the i", {}, "clarification"),
+    ("the A wheel nut torque", {}, "clarification"), ("wheel nut torque on the A", {}, "clarification"),
+    ("wheel nut torque IS", {}, "clarification"),
     # both axles
     ("front and rear suspension height", {}, "clarification"), ("front and back ride height", {}, "clarification"),
     ("what is the rear ride spec", {"component": "suspension_height_front"}, "clarification"),

@@ -48,9 +48,9 @@ WORDS = EXTRACTOR_WORDS | ORDINARY_WORDS
 # (Corolla iM), "new" (New Beetle). What may follow the car's own name, year or variant is a list of its own: nothing that
 # could make it another car ("Prius Plug-in", "BMW i", "TLX A-Spec").
 AFTER_THE_CAR = frozenset("""
-    alignment bolt bolts camber drain engine fastener fasteners for front height intake lug need nut nuts oil please rear
-    ride should specification specifications specs suspension take tightening torque use vehicle wheel wheels when with
-    without 's""".split()) & WORDS
+    alignment bolt bolts camber drain engine fastener fasteners for front height how intake lug need nut nuts oil please rear
+    ride should specification specifications specs suspension take tightening torque use vehicle what wheel wheels when
+    with without 's""".split()) & WORDS
 _MEASURED = ("amount", "capacity", "height", "oil", "spec", "tolerance", "torque")
 _ASKING = ("can", "could", "do", "should", "would", "when", "how")
 
@@ -60,8 +60,8 @@ def _in_its_place(word: str, before: str, after: str) -> bool:
     Plug-in", "the i", "the A-Spec", "Out back", "I on" (Saturn)."""
     if word == "is":
         return before in ("what", "much") or (before in _MEASURED and after in ("required", "recommended", "specified"))
-    return {"out": after == "of", "on": before != "i", "plug": before == "drain", "i": before in _ASKING,
-            "a": after not in ("spec", "")}.get(word, True)
+    return {"out": after == "of", "on": before != "i", "plug": before == "drain", "i": before in _ASKING or after in ("have", "need"),
+            "a": after not in ("spec", "") and before not in ("the", "my", "this", "that")}.get(word, True)
 
 
 def _one_axle(words: tuple[str, ...], component: str) -> bool:
