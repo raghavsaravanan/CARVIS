@@ -26,7 +26,8 @@
 
 - **G1** All tests above pass in CI on real PostgreSQL, including the RLS-only variant.
 - **G2** The existing verification suites (`test_specs_v2.py`, `test_ride_height.py`,
-  `test_conversation.py`, `test_main.py`, `test_vapi_assistant.py`) are unchanged and green.
+  `test_conversation.py`, `test_main.py`, `test_vapi_assistant.py`) are unchanged and green, apart from the
+  owner-approved replacement of the WRX data ([12](12-m2-roadmap.md), B7 carry-forwards).
 - **G3** The promoted image on staging, with the real identity provider and database, completes a
   live Vapi call from a physical iPhone (labelled live-provider validation).
 - **G4** Timed restore drill: Supabase backup and nightly dump.

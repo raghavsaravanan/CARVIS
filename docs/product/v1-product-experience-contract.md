@@ -36,7 +36,7 @@
 | D-09 | Brain dashboard is internal/read-only and optional before the technician pilot | **Approved by the owner on 2026-12-11** (roadmap D-10) | Coverage can initially be inspected with CLI/report |
 | D-10 | Pilot sources must be specifically authorized for CARVIS's intended processing and presentation | **Required by PRD** | ALLDATA subscription is not permission to copy/index |
 | D-11 | Provider-agnostic auth contracts; OIDC and database vendors | **Resolved:** database store PostgreSQL (ADR-0001, owner 2026-11-22); OIDC issuer Supabase Auth (ADR-0002, owner 2026-11-23, roadmap D-2); auth contracts stay provider-agnostic | Define experience before implementation |
-| D-12 | Duration of conversation history, transcripts, feedback and raw audio retention | **Partly resolved** by roadmap D-4 (owner, 2026-12-11; ADR-0009 accepted for these values only): transcript text 90 days then metadata only, no raw audio storage, audit logs one year, 30-day deletion grace. Feedback retention and ADR-0009's other defaults stay proposed | Consent, deletion and vendor settings required |
+| D-12 | Duration of conversation history, transcripts, feedback and raw audio retention | **Resolved** by roadmap D-4 and accepted ADR-0009 (owner, 2026-12-11 and 2026-12-13): transcript text 90 days then metadata only, no raw audio storage, audit logs one year, 30-day deletion grace. Feedback is kept until the user deletes it or the account | Consent, deletion and vendor settings required |
 
 **Change-control rule:** If a proposed default is rejected, change this contract and its entity/API implications **before** asking Claude to implement the database. Do not silently expand V1.
 
@@ -360,7 +360,7 @@ These gates restate PRD §15 for the V1 field test. They are the completion test
 | Identity provider and transactional store | Conventional secure OIDC/JWT plus transactional relational DB preferred; compare SpacetimeDB fairly. **Resolved** by accepted ADR-0001 (PostgreSQL) and ADR-0002 (Supabase Auth as OIDC issuer) |
 | Owner access in V1 | No owner login; show observed pilot report |
 | Internal Brain dashboard | Minimal read-only optional; CLI/report sufficient if time-critical. **Resolved** by D-09, approved by the owner on 2026-12-11 (roadmap D-10) |
-| Transcript/audio retention | Store only approved minimal history; no CARVIS raw audio by default. **Partly resolved** by roadmap D-4 (owner, 2026-12-11; ADR-0009 accepted for these values only); feedback retention stays proposed |
+| Transcript/audio retention | Store only approved minimal history; no CARVIS raw audio by default. **Resolved** by roadmap D-4 and accepted ADR-0009 (owner, 2026-12-11 and 2026-12-13) |
 | Operator-provisioned shop association | Yes, for initial test; manager invitations later. **Resolved** by D-07, approved by the owner on 2026-12-11 (roadmap D-10) |
 | Phone camera photo input | Defer unless it materially improves supported pilot tasks |
 | AirPods custom wake | Exclude from TestFlight V1; ordinary headset during call supported where tested |

@@ -38,13 +38,13 @@ credential. Secrets live in Render environment groups; nothing in the repository
 ## Backups and recovery
 
 - Supabase daily backups (RPO up to 24 h) **plus** a nightly independent `pg_dump` (encrypted, stored
-  in a separate account or bucket, 30-day retention) to remove single-vendor dependence.
+  in a separate account or bucket, 14-day retention, owner, 2026-12-13) to remove single-vendor dependence.
 - PITR add-on: off for the initial pilot (owner D-5, approved in principle 2026-12-11, subject to documented
   recovery objectives and successful restore validation): history and feedback are low-loss data and the Brain is rebuildable from PostgreSQL plus stored revisions.
 - Mandatory before the pilot: a timed restore into staging (gate G4) and the Brain restore drill in
   [07-brain.md](07-brain.md) (gate G14).
 - Qdrant: weekly snapshot and a documented rebuild from PostgreSQL plus stored revisions.
-- Targets for the pilot: RPO ≤ 24 h (≤ minutes only if PITR is approved), RTO ≤ 2 h.
+- Targets for the pilot (owner, 2026-12-13): RPO ≤ 24 h (≤ minutes only if PITR is approved), RTO ≤ 2 h.
 
 ## Observability
 

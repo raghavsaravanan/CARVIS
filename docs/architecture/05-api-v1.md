@@ -3,7 +3,8 @@
 Status: **proposed until M2 B2c merges with the iOS side's explicit agreement recorded by the owner**
 ([ADR-0004](../decisions/0004-api-versioning-and-error-envelope.md)); from then on it is frozen as marked
 below. Each part is **frozen** (changes only additively, as in "Conventions") or **provisional** (may still
-change; a provisional endpoint freezes when its own package merges with iOS agreement recorded by the owner).
+change). Owner, 2026-12-13: an endpoint freezes when the iOS checks decode its shared fixtures in CI; this replaces a separate agreement
+per endpoint. A breaking change to a frozen endpoint still needs explicit reconciliation.
 The iOS and platform worktrees agree on this document before either side implements against it
 ([`../development-workflow.md`](../development-workflow.md)).
 
@@ -157,8 +158,8 @@ POST /v1/calls/01JD…/bind
 `/vapi-tool`, `/upload`, `/vision-query`, `/health`, `/conversation/sessions…` keep their status
 codes and shapes until a versioned migration is approved. Planned changes: `/vapi-tool` fails closed
 (Track A1); `/upload` becomes operator-gated (A2); `/conversation/sessions…` gets interim abuse
-limits (A3); `/vision-query`, `/upload` and session creation require authentication in Track B9, on a
-date agreed with the iOS worktree (decision D-3).
+limits (A3); `/vision-query`, `/upload` and session creation require authentication in Track B9, at the
+cutover inside M4 (decision D-3); until then [12](12-m2-roadmap.md) "Legacy containment" applies.
 
 ## Compatibility and testing
 

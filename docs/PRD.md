@@ -907,7 +907,7 @@ The following decisions, except those marked resolved, remain unresolved and sho
 | Initial vehicle data coverage | Select specific supported configurations based on the pilot technician's work | Pilot preparation |
 | Repair-information licensing | Contact ALLDATA and alternative authorized providers | Business / external |
 | First shop integration | Defer until a supported authorization route exists | Post-V1 or earlier if available |
-| Audio/transcript retention | Minimal retention with clear consent and deletion rules. **Partly resolved:** roadmap D-4 (owner, 2026-12-11; [ADR-0009](decisions/0009-retention-and-privacy.md) accepted for these values only): transcript text 90 days then metadata only, no raw audio storage, audit logs one year, 30-day deletion grace; consent wording and ADR-0009's other defaults stay open | Security / legal review |
+| Audio/transcript retention | Minimal retention with clear consent and deletion rules. **Resolved except the consent wording:** roadmap D-4 and [ADR-0009](decisions/0009-retention-and-privacy.md) (owner, 2026-12-11 and 2026-12-13): transcript text 90 days then metadata only, no raw audio storage, audit logs one year, 30-day deletion grace; consent wording stays open | Security / legal review |
 | Team ownership and contributions | Confirm responsibilities and IP arrangements | Before major development |
 | Public App Store release | Decide after TestFlight evidence and compliance review | Post-V1 |
 | Pricing and commercial packaging | Base on measured value, provider costs, and customer willingness to pay | Post-V1 |
