@@ -18,7 +18,7 @@ third-party summaries; verify on the vendors' pricing pages before ADR-0008 is a
 
 ## Environments
 
-| Env | Compute | Database | Qdrant | Vapi |
+| Env | Compute | Database | Qdrant (prototype's path, until B7f) | Vapi |
 | --- | --- | --- | --- | --- |
 | local | docker-compose PostgreSQL and Qdrant | local | local | mocks |
 | staging | Render paid instance (not Free) | Supabase project (Free tolerated: pause and no backups) or Pro | separate collection or cluster | separate assistant and credential |
@@ -38,28 +38,31 @@ credential. Secrets live in Render environment groups; nothing in the repository
 ## Backups and recovery
 
 - Supabase daily backups (RPO up to 24 h) **plus** a nightly independent `pg_dump` (encrypted, stored
-  in a separate account or bucket, 30-day retention) to remove single-vendor dependence.
+  in a separate account or bucket, 14-day retention, owner, 2026-12-13) to remove single-vendor dependence.
 - PITR add-on: off for the initial pilot (owner D-5, approved in principle 2026-12-11, subject to documented
-  recovery objectives and successful restore validation): history and feedback are low-loss data and the Brain is rebuildable from PostgreSQL plus stored revisions.
-- Mandatory before the pilot: a timed restore into staging (gate G4) and the Brain restore drill in
-  [07-brain.md](07-brain.md) (gate G14).
-- Qdrant: weekly snapshot and a documented rebuild from PostgreSQL plus stored revisions.
-- Targets for the pilot: RPO ≤ 24 h (≤ minutes only if PITR is approved), RTO ≤ 2 h.
+  recovery objectives and successful restore validation): history and feedback are low-loss data,
+  and Brain updates that a restore loses are applied again from the operators' register ([13](13-evidence-protocol.md) §7).
+- Mandatory before the pilot: a timed restore into staging (gate G4) and the Brain restore drill
+  (gate G14).
+- The register ([13](13-evidence-protocol.md) §1: every update and entry file): private, backed up, outside the database
+  and outside Git. If it is lost together with a restore that lost updates, technical answers stay off.
+- Qdrant: weekly snapshot while the prototype's path serves from it (until B7f). No V1 answer needs it.
+- Targets for the pilot (owner, 2026-12-13): RPO ≤ 24 h (≤ minutes only if PITR is approved), RTO ≤ 2 h.
 
 ## Observability
 
 Structured JSON logs with `request_id`, `call_id`, generation; counters and histograms for ask
-latency, refusal reasons, webhook 401 and duplicates, bind failures, projection lag, reconciliation
-discrepancies; a hosted uptime check on `/readyz`; an error tracker (vendor to confirm); alerts to one
+latency, refusal reasons, webhook 401 and duplicates, bind failures, technical answers off
+(no pin, or the newest head is not the pin); a hosted uptime check on `/readyz`; an error tracker (vendor to confirm); alerts to one
 channel. Transcripts, tokens and secrets are never logged (CI log-capture test). OpenTelemetry is
 deferred.
 
 ## Abuse controls and degradation
 
-Per-user and per-IP rate limits on `/v1`, strict limits on `/internal`; body caps (8 MiB images,
+Per-user and per-IP rate limits on `/v1`, strict limits on the operator route `/upload`; body caps (8 MiB images,
 50 MiB PDFs with `%PDF-` magic check); bounded in-process maps. Qdrant down ⇒ explicit "cannot verify
-right now" refusal; PostgreSQL down ⇒ 503 retryable and technical refusal; Vapi errors ⇒ the existing
-tool error shape; quarantine ⇒ `brain_unavailable`.
+right now" refusal on the prototype's path (until B7f), no effect on V1 answers; PostgreSQL down ⇒ 503 retryable and technical refusal; Vapi errors ⇒ the existing
+tool error shape; no pin, another head than the pin or an open update window ⇒ `brain_unavailable`.
 
 ## Retention
 
@@ -92,6 +95,8 @@ deploy; no HA or multi-region; Supabase maintenance windows [?]; provider timeou
 
 ## Runbooks to write in M2 (PR B10)
 
-Webhook credential and operator token rotation; restore from Supabase backup and from the nightly dump
-(including mandatory Brain quarantine); alias rollback; reconciliation discrepancy; Qdrant outage;
+Webhook credential, operator token and operator database login rotation; an update window; restore from Supabase backup and
+from the nightly dump (the Brain pin is removed first, then [13](13-evidence-protocol.md) §7: `check`, `replay`, `recover`);
+failover (restart the API before the next window); loss of the register; withdrawal of safety-critical evidence as an
+incident (tried out before real technician use, ADR-0011); Qdrant outage and alias rollback (until B7f);
 account-deletion failure; incident communication to the pilot tester.

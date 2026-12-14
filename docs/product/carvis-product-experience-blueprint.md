@@ -155,7 +155,7 @@ These rules restate the direction of the PRD (§5, §12) and `AGENTS.md` for des
 4. **Voice is central but controllable.** The phone is the default. Expose ready, connecting, listening, processing, speaking, reconnecting, failed and ended states; keep End Call available. Let users read citations and history even when microphone permission is denied, subject to implemented fallback.
 5. **Separate fact, observation, hypothesis, simulation, and action.** A technician-entered measurement is a dated observation; a camera model output is a visual hypothesis; a source-backed fact is reviewed evidence. A repair is completed only when a technician confirms it. Every simulation is unmistakably labeled and cannot look like a verified real repair answer.
 6. **Preserve professional workflow.** Large, glove-friendly controls; simple navigation; readable text, Dynamic Type, VoiceOver, low-distraction motion, and real workshop noise tests. Do not require a mechanic to administer documents or understand AI infrastructure.
-7. **Minimize and isolate data.** Authenticate and authorize every protected read/write from server-derived identity and membership. Collect only task-relevant customer and vehicle fields; no raw audio or continuous image capture by default. Disclose provider handling, consent, retention, export/deletion, and incident paths before field use. Contract D-12 is partly resolved by roadmap D-4 (owner, 2026-12-11); ADR-0009's other defaults, including feedback retention, remain proposed.
+7. **Minimize and isolate data.** Authenticate and authorize every protected read/write from server-derived identity and membership. Collect only task-relevant customer and vehicle fields; no raw audio or continuous image capture by default. Disclose provider handling, consent, retention, export/deletion, and incident paths before field use. Contract D-12 is resolved by roadmap D-4 and accepted ADR-0009 (owner, 2026-12-11 and 2026-12-13).
 8. **Keep systems of record authoritative.** CARVIS may read authorized shop data and draft updates; write-back needs explicit user approval, proper scope, idempotency and audit. Avoid claiming shop records prove actual physical work.
 9. **Graceful recovery is part of quality.** On network/provider loss, expired login, denied permission, source withdrawal, or interrupted audio, preserve safe state, explain what happened, and offer an honest retry or exit. Do not replay an answer from an ended call or a different vehicle.
 
@@ -263,14 +263,14 @@ This section describes dependency logic only. It carries no dates or deadlines; 
 
 | Decision or evidence | Needed for | State at baseline |
 | --- | --- | --- |
-| D-19 inclusion of the conditional conversational proposal (CAR-019) | Any CAR-019 implementation | Owner direction recorded 2026-11-24: manual Garage/VIN plus in-app confirmation is the mandatory baseline; inclusion of the proposal form remains open. |
+| D-19 inclusion of the conditional conversational proposal (CAR-019) | Any CAR-019 implementation | Owner direction recorded 2026-11-24: manual Garage/VIN plus in-app confirmation is the mandatory baseline; inclusion of the proposal form is deferred until after M4 (owner, 2026-12-13). |
 | D-20 synthetic serving mechanism and partition gate | B7a/B7c design acceptance and Stage S serving | Requirement approved by the owner on 2026-11-24; mechanism direction approved 2026-12-11, finalized in B7a design review; no synthetic real repair advice. |
-| D-4 / contract D-12 / ADR-0009 retention | B5, B8, B10, privacy disclosures, V1 release | D-4 values approved (owner, 2026-12-11); ADR-0009's other defaults proposed. |
-| D-8 and D-13 Brain protocol, rights owner and qualified reviewer/publisher (D-17) | B7 and real corpus publication | D-8 architecture accepted (owner, 2026-12-11); D-13 detailed protocol awaits owner acceptance after B7a's design review; real-source acquisition and D-17 reviewer still outstanding; no real-scope publication without approval and records. |
-| D-9 Vapi provider validation, G-V1 to G-V6, D-14 spoken-output integrity | B5 and M5 technical voice | Direction recorded; live provider call and release validation still require their gates. |
+| D-4 / contract D-12 / ADR-0009 retention | B5, B8, B10, privacy disclosures, V1 release | Accepted (owner, 2026-12-11 and 2026-12-13). |
+| D-8 and D-13 Brain protocol, rights owner and qualified reviewer/publisher (D-17) | B7 and real corpus publication | D-8 architecture accepted (owner, 2026-12-11); D-13 detailed protocol accepted (owner, 2026-12-13, ADR-0011; remaining risks for Stage S only); real-source acquisition and D-17 reviewer still outstanding; no real-scope publication without approval and records. |
+| D-9 Vapi provider validation, G-V1 to G-V6, D-14 spoken-output integrity | B5 and M5 technical voice | Limits for the staging calls approved (owner, 2026-12-13); the owner sees the exact steps first; release validation still requires its gates. |
 | D-16 confirmed tasks/configurations and pilot/shop consent | M3 coverage plan and real V1 field test | Proposed targets, not confirmed. |
-| D-18 conditional TSB/recall inclusion | CAR-042 | Open; not a V1 release gate. |
-| Apple account, hosting/backups/ops decisions D-5/D-7, naming clearance, incident owner | M5/TestFlight | D-5 and D-7 approved in principle (owner, 2026-12-11; no provisioning without authorization); the rest outstanding. |
+| D-18 conditional TSB/recall inclusion | CAR-042 | Deferred until after M4 (owner, 2026-12-13); not a V1 release gate. |
+| Apple account, hosting/backups/ops decisions D-5/D-7, naming clearance, incident owner | M5/TestFlight | D-5 and D-7 approved in principle (owner, 2026-12-11); recovery targets and a staging limit of $40 a month approved (2026-12-13; the owner sees the exact steps first); the rest outstanding. |
 | Real connector agreements and buyer evidence | Post-V1 themes | Unverified; no approved post-V1 version plan. |
 
 Roadmap D-numbers and contract D-numbers are separate series; verify the current state of each in the roadmap and contract before relying on this table.
@@ -289,7 +289,7 @@ Roadmap D-numbers and contract D-numbers are separate series; verify the current
 | --- | --- | --- |
 | E01–E09 inventory and meaningful variants | Drafted | Product owner review of taxonomy and priorities. |
 | Concrete journeys, failures and recovery | Drafted | Technician observation and design prototype validation. |
-| Cross-experience UX/safety/privacy rules | Drafted against merged V1 contract | Reconcile with D-4 (approved 2026-12-11); ADR-0009's other defaults stay proposed. |
+| Cross-experience UX/safety/privacy rules | Drafted against merged V1 contract | Reconcile with accepted ADR-0009 (2026-12-13). |
 | Real/simulated dependency map | Drafted | D-20 mechanism finalization (B7a) and rights/access evidence. |
 | V1 release acceptance/measurable validation | Mapped to authoritative gates | Execute gates; do not mark targets achieved before data. |
 | Future product directions | Proposed only | Owner prioritization after V1 evidence; no committed releases, versions or dates. |

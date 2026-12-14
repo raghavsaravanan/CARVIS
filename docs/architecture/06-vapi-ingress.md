@@ -84,7 +84,9 @@ requirements; what is not validated stays disabled and inaccessible outside the 
    added only if G-V1 confirms signed timestamps. A replay needs the credential and writes nothing. It
    returns the stored response only while its call is still the conversation's active, current generation;
    a replay for an ended or superseded call (for example after a vehicle switch ended the conversation)
-   returns no technical content.
+   returns no technical content. A stored technical answer is sent again only after its question has been evaluated again
+   and gives the same answer; otherwise the reply is the new refusal, or `unverified`
+   ([13-evidence-protocol.md](13-evidence-protocol.md) §5 "Repeats"; B5d, B7e, B7f).
 7. **Tool scope.** The V1 tool set is `lookup_spec` and `set_work_context`; `look_at_part` is preserved but not
    offered in V1 (camera input is deferred, PRD CAR-062). No tool accepts tenant fields, and no tool creates or changes confirmed vehicle context: the legacy `confirm_vehicle`
    ("confirmed aloud") has no authority in v2 and is removed from the V1 tool set or returns a nonconfirming
@@ -108,7 +110,7 @@ window is the victim; JWT theft is outside the binding design.
 - Vapi API down or metadata unavailable ⇒ bind fails closed.
 - Webhook with attacker-chosen `carvis_*` metadata or session ID for an unbound or other call ⇒ ignored.
 - Tool arguments naming another tenant's `shop_id` or vehicle ⇒ ignored or `vehicle_conflict`.
-- Replayed `toolCallId` on the current call ⇒ identical response, one `turns` row; `X-Call-Id` ≠ `call.id` ⇒ 400.
+- Replayed `toolCallId` on the current call ⇒ identical response, or a refusal if the evidence behind a technical answer has changed; one `turns` row; `X-Call-Id` ≠ `call.id` ⇒ 400.
 - Vehicle switch between a tool call and its response, or a replay after the switch ⇒ no technical content
   released for the old vehicle; the old call is ended.
 - A tool claiming the technician confirmed a vehicle aloud ⇒ no snapshot created, context unchanged.

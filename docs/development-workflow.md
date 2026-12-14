@@ -423,14 +423,9 @@ rows the owner has already authorized and starts none.
 - **What still stops for the owner:** every other stopping condition above, and every decision reserved
   to the owner, including merging, live provider calls and changes (D-9), purchases, and changes to
   live databases.
-- **D-13.** The "Protocol gate" in [`architecture/07-brain.md`](architecture/07-brain.md) applies in
-  full. Nothing that depends on the evidence protocol is implemented before the owner accepts it
-  explicitly; approving or merging a pull request is not that acceptance. The protocol is presented
-  only after both reviewer classes approve it, with a plain-language explanation of its core
-  invariants, concurrency model, locking strategy, recovery behavior, failure scenarios,
-  alternatives and trade-offs.
-- **While D-13 waits,** B7a-1, B5 and other eligible rows that do not depend on it continue, under
-  "Concurrency, serial M2, and recovery" unchanged.
+- **D-13.** The owner accepted the evidence protocol explicitly on 2026-12-13 (ADR-0011), so the packages that depend on
+  it may be implemented, within the limits recorded there: its remaining risks for isolated Stage S testing only, and no
+  real source, activation or external action. Approving or merging a pull request is never such an acceptance.
 - The authorization ends when M3 is complete or the owner withdraws it. Other work keeps the rules above.
 
 ### Handoff and workflow record

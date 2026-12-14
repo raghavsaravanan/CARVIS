@@ -26,8 +26,8 @@ live database is the owner's action, never part of a PR.
    data-destroying DDL without a preflight query and a verified backup.
 4. Every expand revision has a tested `downgrade()`; contract revisions are forward-only and require a
    pre-contract backup and explicit owner approval.
-5. `vehicle_snapshots`, `document_revisions`, `review_decisions`, `audit_events` reject UPDATE/DELETE
-   through the application role.
+5. `vehicle_snapshots`, `audit_events` and every Brain table (B7a-1; the update and decision tables of B7a-2) reject
+   UPDATE/DELETE through the application role.
 6. Every table with `workspace_id` has RLS enabled and forced (catalog check).
 7. The Alembic history is linear (CI check).
 
@@ -58,5 +58,5 @@ No dual write is needed; nothing authoritative lives in SpacetimeDB.
 | --- | --- | --- |
 | In-memory `ConversationStore`, `_calls` | `conversations`, `calls`, `turns`, `webhook_events` behind the same store interface | Track B4 then B5 |
 | iOS `account.json`, car, history, job JSON | Identity provider, `/v1/me`, `/v1/vehicles`, `/v1/conversations` | iOS M4 against B2–B6 contracts |
-| Qdrant-only review state | PostgreSQL decisions plus Qdrant projection | Track B7 |
+| Qdrant-only review state | Evidence and decisions in PostgreSQL only ([13](13-evidence-protocol.md)) | Track B7 |
 | SpacetimeDB telemetry | `turns`, `audit_events` | Track B9 |

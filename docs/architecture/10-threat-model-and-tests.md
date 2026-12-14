@@ -9,18 +9,18 @@
 | RLS context leak (pool/worker) | `SET LOCAL` in `after_begin`, `FORCE RLS` | Tests 1–10 in [04](04-identity-tenancy-rls.md) |
 | Webhook forgery | Credential, fail-closed boot, constant-time compare | None/wrong credential ⇒ 401; no boot without credential |
 | Call hijack, echoed-token abuse | JWT-owned row ∧ Vapi-confirmed nonce ∧ unique unbound mapping | Adversarial tests in [06](06-vapi-ingress.md) |
-| Webhook replay | `webhook_events`, generation fence | Replay ⇒ stored response, one turn |
-| Unauthorized ingestion | `/internal` with `brain_reviewer` ≠ `brain_publisher`; size and magic checks | Non-operator ⇒ 403 |
-| Stale, withdrawn or tampered evidence spoken | Four-condition invariant in both stores (status, digest, equal `state_version`, no blocking tombstone); alias-independent control collection | Acceptance cases 1–12 in [07](07-brain.md#serve-time-invariant-tombstone-and-alias-swap-acceptance-cases) |
-| Withdrawal lost to a failed PostgreSQL transaction or an alias swap | Tombstone-first with intent/commit markers; tombstones and counters outside swapped collections; activation guards | Cases 4, 6, 7, 11 in [07](07-brain.md#serve-time-invariant-tombstone-and-alias-swap-acceptance-cases) |
+| Webhook replay | `webhook_events`, generation fence, a new evaluation before a stored technical answer is sent | Replay ⇒ stored response, one turn; evidence changed since ⇒ refusal (case 29 of [13](13-evidence-protocol.md) §8) |
+| Unauthorized ingestion or review | Own database login per operator; `carvis_loader`, `carvis_reviewer`, `carvis_publisher`; nobody publishes what that login reviewed. Prototype's `/upload`: operator token, size and magic checks | Cases 13 and 14 of 13 §8; `/upload` without the token ⇒ 401 |
+| Stale, withdrawn or tampered evidence spoken | Answers only while the newest head is the pin, checked first and last; changes only in an update window; digest, contract and column checks on every record read ([07](07-brain.md) "Mandatory serve-time requirements") | Cases 1 to 8 and 30 of 13 §8 |
+| Withdrawal lost to a failed transaction, a stopped command or a restore | All decisions of an update or none; every update in the register before it goes to the database; no pin while one is missing | Cases 7 and 9 to 12 of 13 §8 |
 | Cross-tenant evidence | Server-derived `brain_scopes` | Shop A evidence never returned to shop B or global users |
-| Source-rights leakage | `rights_basis` gate, scope | Activation blocked without rights basis |
+| Source-rights leakage | One rights row per document, required for review and publication; `end_rights` is final; scope | Cases 15 and 31 of 13 §8 |
 | LLM hallucination or vision injection | Verification unchanged; measurement scrub | Existing grounding and `test_vision_guesses_*` tests stay green |
-| Token theft or account takeover | Short JWT TTL, Keychain, operator MFA | Expired, wrong-audience or deleted-user token ⇒ 401 |
+| Token theft or account takeover | Short JWT TTL, Keychain; operators: own database credential, known addresses where the host allows it | Expired, wrong-audience or deleted-user token ⇒ 401 |
 | Retention and privacy | Purge jobs, deletion endpoint | Deletion verified in staging |
 | DoS and session eviction | Durable sessions, rate limits | Unauthenticated floods ⇒ 429, no eviction |
 | Secrets in logs | Redaction | Log-capture test |
-| Silent double rollback of Brain state | Mandatory quarantine on restore; operator ops-log record | Restore drill (G14) |
+| Old database answers with an old pin (13 §7, "What software does not detect") | Pins only from the command; the pin is removed before any restore; the register shows a missing update to the next command | Cases 10 and 10a of 13 §8; restore drill (G14) |
 
 ## Release gates (objective; passing unit tests alone does not declare readiness)
 
@@ -34,16 +34,24 @@
 - **G6** Secret rotation drill (webhook credential, operator token).
 - **G7** A synthetic alert fires end to end.
 - **G8** Account deletion verified in staging.
-- **G9** Reconciliation reports zero unresolved discrepancies.
+- **G9** `brain check` reports no difference between the register, the database and the deployed pin, and no update window is open.
 - **G10** Independent review (`/carvis-pr-review`) and security review recorded for each PR.
-- **G11** `rights_basis` recorded for every active source.
+- **G11** A documented rights basis (`source_rights`) recorded for every source with published evidence, and not ended.
 - **G12** SpacetimeDB removed: suite green with its variables unset.
 - **G13** Production memory and latency measured under scripted call load.
-- **G14** Brain restore drill: restore to before a withdrawal in staging ⇒ quarantine → reconcile →
-  rebuild → exit; the "no continuity proof" variant forces reapproval. Also passes the 12 serve-time,
-  tombstone and alias-swap acceptance cases in [07](07-brain.md#serve-time-invariant-tombstone-and-alias-swap-acceptance-cases),
-  including a withdrawal whose PostgreSQL transaction is forced to fail and an alias swap after a withdrawal.
+- **G14** Brain restore drill in staging, by the runbook: the database is restored to before a withdrawal that was in force.
+  Technical answers are `brain_unavailable`, with the pin removed and also with the deployed pin; `brain check` names the missing
+  withdrawal and shows no pin; `brain replay` gives the same heads; the withdrawn evidence still refuses. A second run with a
+  missing entry file forces `brain recover`: every record is quarantined until a reviewer has decided again, and every lost one
+  is accounted for. Also, every acceptance case of [13](13-evidence-protocol.md) §8 passes on real PostgreSQL, with each guard
+  switched off once; they include a command killed between its commit and its answer, followed by a restore (case 9), and
+  a restore during an open window (case 10a).
 - **G15** Vapi gates G-V1…G-V6 validated with a real staging call; adversarial bind tests pass
   against the captured response shapes.
+- **G16** Before real technician use, besides every gate above, the conditions of
+  [ADR-0011](../decisions/0011-evidence-protocol-update-windows.md): successful live Vapi validation with late replies discarded,
+  withdrawal incident procedures that were tried out, documented rights, a qualified reviewer, and the owner's explicit
+  approval. Until then the remaining risks of 13 §5, §7 and §11 are accepted for isolated Stage S testing with synthetic
+  evidence only.
 
 Mocked, simulator, physical-device and live-provider results are always reported separately.

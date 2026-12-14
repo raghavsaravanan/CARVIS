@@ -5,10 +5,10 @@
 ```text
 iPhone ──HTTPS, Bearer JWT──► FastAPI (one container, modular monolith)
   │  └─ Vapi SDK ─► Vapi ──webhook (credential-authenticated)──► api/vapi
-  │                              ├─ api/v1   api/internal   domain   verification (UNCHANGED)   infra   jobs
+  │                              ├─ api/v1   brain          domain   verification (UNCHANGED)   infra   jobs
   └── Identity provider (OIDC/JWKS) ◄──────┘          │                      │
-                                          PostgreSQL (authority, RLS)   Qdrant (evidence projection,
-                                                                         gated at serve time by PostgreSQL)
+                                          PostgreSQL (authority, RLS;   Qdrant (prototype's path
+                                           all evidence of V1 answers)  until B7f; not in V1 answers)
 ```
 
 Trust boundaries:
@@ -17,7 +17,8 @@ Trust boundaries:
 2. Vapi ↔ API: provider authenticated by credential; the call is additionally verified server-side
    ([06-vapi-ingress.md](06-vapi-ingress.md)).
 3. API ↔ PostgreSQL/Qdrant: least-privilege database roles, RLS enforced.
-4. Operator ↔ `/internal/v1`: privileged, separate roles for review and publish.
+4. Operator ↔ PostgreSQL: commands with a personal database login, separate roles for loading, review and publishing
+   ([13-evidence-protocol.md](13-evidence-protocol.md) §6.1).
 5. LLM output and tool arguments: untrusted; never authority for tenant, user or vehicle.
 
 ## Modular monolith
@@ -28,11 +29,11 @@ incrementally behind it, never as a big-bang rewrite:
 ```text
 api/v1/        routers, request/response DTOs, error envelope
 api/vapi/      webhook ingress, call resolution, deduplication
-api/internal/  operator endpoints (ingest, review, publish, coverage, reconcile)
-domain/        identity, garage, conversation, brain, feedback services
+brain/         evidence contract, serve-time gate, operator commands (13 §6 and §7)
+domain/        identity, garage, conversation, feedback services
 verification/  existing spec_retrieval / spec_schema logic (unchanged)
-infra/         db session + RLS context, qdrant, vapi client, vision, settings, logging
-jobs/          retention and Brain projection loop (same image, FOR UPDATE SKIP LOCKED)
+infra/         db session + RLS context, qdrant (until B7f), vapi client, vision, settings, logging
+jobs/          retention (same image, FOR UPDATE SKIP LOCKED)
 ```
 
 ## Ask flow
@@ -45,7 +46,7 @@ jobs/          retention and Brain projection loop (same image, FOR UPDATE SKIP 
 5. Vapi tool call → credential check → `resolve_call` → tenant, vehicle and snapshot read **from the
    bound row**, never from arguments.
 6. Existing verification runs; the Brain serve-time gate in [07-brain.md](07-brain.md) is applied.
-7. `turns` and `evidence_references` are written in one transaction; the spoken answer returns.
+7. `turns` and `evidence_references` are written in the transaction that read the evidence (13 §5); the spoken answer returns.
 
 Restart recovery: calls, turns and state live in PostgreSQL. Only camera long-poll requests (30 s
 deadline) stay process-local; a deploy mid-call drops that request and nothing else.

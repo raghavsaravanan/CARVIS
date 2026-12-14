@@ -19,7 +19,7 @@ independent dump; one environment versus staging plus production.
 
 Local, staging and production environments. One container image built once and promoted. Render paid
 instance (2 GB for production until measured); Supabase Pro for production; nightly independent
-encrypted `pg_dump` in a separate account with 30-day retention; PITR off unless the owner approves
+encrypted `pg_dump` in a separate account with 14-day retention (owner, 2026-12-13); PITR off unless the owner approves
 (D-5). Typed settings, boot refusal for missing credentials, `/healthz` and `/readyz`, structured
 logs, a few counters, hosted uptime check, error tracker. Estimated $70–150/month before provider
 usage. Details: [`../architecture/09-deployment-operations.md`](../architecture/09-deployment-operations.md).
@@ -44,5 +44,8 @@ validation."
 Roadmap D-7, approved in principle. The owner's words: "Proceed with deployment planning using the proposed
 $70–150/month operating budget. Verify actual provider pricing and variable costs. No purchases or provisioning
 without explicit authorization."
+
+Owner, 2026-12-13: RPO 24 hours, RTO 2 hours and 14-day external backups accepted, subject to successful restore validation; staging
+approved within $40 a month after the owner has seen the exact steps and prices.
 
 Recorder's note: the record stays proposed until those conditions are met and the owner accepts it.
