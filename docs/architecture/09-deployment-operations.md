@@ -61,6 +61,23 @@ Per-user and per-IP rate limits on `/v1`, strict limits on `/internal`; body cap
 right now" refusal; PostgreSQL down ⇒ 503 retryable and technical refusal; Vapi errors ⇒ the existing
 tool error shape; quarantine ⇒ `brain_unavailable`.
 
+## Retention
+
+The API process clears expired turn text itself (B8a): one pass when it starts and one every hour,
+whenever `CARVIS_DATABASE_URL` is valid. There is no worker or scheduler. A pass runs `carvis.purge_expired()` in
+committed batches of 1000 until one returns 0. It never delays or stops the start of the server. (B5e adds the v2 mode, and
+with it the rule that a v2 server does not start before its first pass has succeeded.)
+
+- **What is seen.** Each batch adds a `retention_purge` audit event, so each complete pass adds one with a count of 0.
+  The alert (B10) fires when there is no such event for three hours; a pass that hangs or fails fires it too. The log
+  entry `retention_purge` has `outcome` `complete` (with the number of rows), `failed` (with the error's type) or
+  `not_shipped` (the database is older than `0013_retention`). Neither has content.
+- **By hand.** `python -m db.retention` runs one pass with the same code and needs only `CARVIS_DATABASE_URL`. It prints
+  the number of turns cleared, or ends with a non-zero exit code.
+- **Limits.** Text goes at 88 days, so a server may be down, or its passes may fail, for up to two days before the 90
+  days of D-4 are passed. A server that is switched off for longer clears nothing: run the command. Backups keep cleared
+  text until they expire themselves (B10).
+
 ## Privacy
 
 No raw audio stored by CARVIS; Vapi recording and transcript settings reviewed and set to the minimum

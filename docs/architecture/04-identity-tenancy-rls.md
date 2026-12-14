@@ -42,7 +42,7 @@ JWKS path, claims), which B2 tests only against a fake JWKS.
 | `carvis_provisioner` | Owner of `ensure_principal` (B2a) | `NOLOGIN`; owns no tables; no permanent member with `SET` or `INHERIT`, and no runtime login is a member in any form; the only permanent membership is the migration login's automatic ADMIN-only grant (see "Function ownership and migration membership"); `USAGE` on `carvis` plus only the column grants and policies in "Provisioning" (`CREATE` on `carvis` only inside the migration that creates its function, revoked in the same migration) |
 | `carvis_cascade` | Owner of `vehicles_end_conversations` (B5a) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Sees only what the current transaction archived, and may only end it ("Policy scope") |
 | deployment login | Runtime connection | `LOGIN`, created at provisioning with a credential outside the repository; member of `carvis_app` and `carvis_bootstrap` **`WITH INHERIT FALSE, SET TRUE`** and of nothing else; not superuser, `CREATEROLE`, `CREATEDB`, `REPLICATION` or `BYPASSRLS`; owns nothing, no role settings or ACL entries. Granted by an owner-run command at provisioning, never on deploy |
-| `carvis_maintenance` | Cross-tenant jobs (retention purge, reconciliation) | Granted only needed tables; named policies; **not** `BYPASSRLS` |
+| `carvis_maintenance` | Owner of `purge_expired` (B8a); later cross-tenant jobs get their own named policies | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`; **not** `BYPASSRLS`. Sees only the ID and the age of turns older than 2112 hours, may only set their two texts to NULL, and may add one `retention_purge` audit event ("Retention purge") |
 | `carvis_resolver` | Owner of `resolve_call` (B5b) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Reads five columns of `calls` and three of `conversations`, only open, bound calls and open conversations ("Webhook path and `resolve_call`") |
 
 Because the login inherits nothing, it can read or change no CARVIS object until a transaction runs
@@ -59,7 +59,7 @@ bypass RLS [?]; custom roles are created by Alembic and the app never connects a
 PostgreSQL grants `EXECUTE` on every new function to `PUBLIC` by default, and that default is global:
 `ALTER DEFAULT PRIVILEGES … IN SCHEMA` cannot remove it. Migrations therefore run
 `ALTER DEFAULT PRIVILEGES FOR ROLE carvis_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC` (and the same
-for `carvis_provisioner`, `carvis_cascade` and `carvis_resolver`, in the migration that creates that role)
+for `carvis_provisioner`, `carvis_cascade`, `carvis_resolver` and `carvis_maintenance`, in the migration that creates that role)
 **without** `IN SCHEMA`, and every sensitive function
 additionally gets an explicit `REVOKE ALL ON FUNCTION … FROM PUBLIC`, a revoke from `anon`,
 `authenticated` and `service_role` where those roles exist, and then only its intended grant
@@ -80,6 +80,7 @@ creation (a later owner change keeps the ACL). Ownership and creating role per f
 | `carvis.ensure_principal` (B2b) | `carvis_provisioner` | `carvis_provisioner` (`SET LOCAL ROLE`) | `carvis_provisioner`'s |
 | `carvis.vehicles_end_conversations` (trigger function; B5a) | `carvis_cascade` | `carvis_cascade` (`SET LOCAL ROLE`) | `carvis_cascade`'s |
 | `carvis.resolve_call` (B5b) | `carvis_resolver` | `carvis_resolver` | `carvis_resolver`'s |
+| `carvis.purge_expired` (B8a) | `carvis_maintenance` | `carvis_maintenance` | `carvis_maintenance`'s |
 | Invoker helpers and trigger functions (for example the UUID v7 helper and the membership trigger) | `carvis_owner` | `carvis_owner` (B1's `as_owner`) | `carvis_owner`'s |
 
 Definer owners have **no permanent member with `SET` or `INHERIT`**. A non-superuser migration login (Supabase's
@@ -109,7 +110,7 @@ gives a non-superuser `CREATEROLE` login on a role it creates (`ADMIN OPTION`, `
 - Any temporary `SET` or `INHERIT` membership a migration needs is granted and revoked inside that
   migration's transaction, as in steps 2 and 5.
 - No application runtime login receives `ADMIN`, `INHERIT` or `SET` membership in
-  `carvis_provisioner`, `carvis_cascade` or `carvis_resolver`. The runtime login's only memberships are
+  `carvis_provisioner`, `carvis_cascade`, `carvis_resolver` or `carvis_maintenance`. The runtime login's only memberships are
   `carvis_app` and `carvis_bootstrap` (see "Roles").
 - The migration login (`CARVIS_MIGRATION_DATABASE_URL`, read only by the Alembic environment) is
   never used by request-path application code.
@@ -120,7 +121,8 @@ ACL drift. Downgrade uses the same temporary grant to drop the function. A catal
 upgrade and downgrade asserts that a definer owner has no member other than the migration login's
 ADMIN-only grant (no `SET`, no `INHERIT`), that no runtime login is a member of it, and that it holds
 no `CREATE` on `carvis`.
-`carvis_resolver` follows the same procedure (B5b, `0012_conversation_start`).
+`carvis_resolver` (B5b, `0012_conversation_start`) and `carvis_maintenance` (B8a, `0013_retention`) follow the same
+procedure.
 
 This procedure is specified, not yet executed. B2a and B2b must validate it on real PostgreSQL 16
 with a non-superuser `CREATEROLE` migration login, including forced failure at each step.
@@ -255,6 +257,22 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
   after that runs under RLS.
 - CI catalog check: every `SECURITY DEFINER` function must have a pinned `search_path`, a
   non-superuser definer that owns no tenant tables, explicit EXECUTE grants, and an allow-list entry.
+
+### Retention purge
+
+`carvis.purge_expired()` (B8a, migration `0013_retention`) is the one write that crosses tenants without a user.
+
+- It takes no argument and returns a count. One call sets both texts of at most 1000 turns older than 2112 hours (88
+  days) to NULL and adds one `retention_purge` audit event with the number. `carvis_app` may call it at any time, with
+  or without a tenant context: it can only do what is due.
+- It waits for a turn that another transaction holds and never skips one, so 0 means that nothing was due. If the wait
+  ends in an error, so does the call.
+- `carvis_maintenance` has `SELECT (id, created_at)` and `UPDATE (question_text, answer_text)` on `turns`. Its two
+  policies show it only turns that are due and refuse an update that leaves any text.
+- `carvis_app` may add one other audit event, `call_bind_conflict`, only for a call of the current user. Nobody reads,
+  changes or deletes an event as a runtime role, and forced row security shows `carvis_owner` none: reading them (B10's
+  alert) needs its own role and policy.
+- The API process calls it ([09](09-deployment-operations.md), "Retention").
 
 ### Policy scope
 

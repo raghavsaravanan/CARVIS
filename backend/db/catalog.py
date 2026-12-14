@@ -62,6 +62,8 @@ it the only violation is a role that a later revision creates:
   these tables, constraints and triggers is unexpected;
 - while ``carvis_resolver`` or a ``carvis.resolve_call`` exists (M2 B5b, revision 0012 on), both do: the role with exactly
   its column grants and its two policies, the function as its one definer routine, executable only by ``carvis_app``;
+- while ``carvis_maintenance``, ``carvis.purge_expired`` or ``carvis.audit_events`` exists (M2 B8a, revision 0013 on), all
+  three do, with exact grants, policies, triggers and function ACL;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, and with the resolver also ``create_conversation``, so a later migration that rewrites the
   list fails instead of breaking keyed requests.
@@ -82,8 +84,8 @@ from typing import Iterator
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, CASCADE_ROLE, ISSUER_ROLES, METADATA_SCHEMA, OWNER_ROLE, PROVISIONER_ROLE,
-                      RESOLVER_ROLE, SCHEMA, VERSION_TABLE, WORKER_ROLE)
+from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, CASCADE_ROLE, ISSUER_ROLES, MAINTENANCE_ROLE, METADATA_SCHEMA, OWNER_ROLE,
+                      PROVISIONER_ROLE, RESOLVER_ROLE, SCHEMA, VERSION_TABLE, WORKER_ROLE)
 
 # The revisions before 0010_transcript_isolation, exactly (M2 B5a): the only ones at which a workspace's members may
 # read each other's conversations. A revision that is inserted before 0010 joins this list; a later one never does.
@@ -93,7 +95,7 @@ BEFORE_N8 = ("0001_baseline", "0002_roles", "0003_runtime_roles", "0004_identity
 IDENTITY_TABLES = ("users", "workspaces", "memberships")
 # Tenant tables with exact privileges (M2 B3a). Every table with workspace_id needs forced RLS regardless.
 TENANT_TABLES = ("vehicles", "vehicle_snapshots", "idempotency_keys", "conversations", "calls", "turns",
-                 "webhook_events", "evidence_references", "feedback")
+                 "webhook_events", "evidence_references", "feedback", "audit_events")
 # The knowledge tables (M2 B7a-1). They exist together or not at all.
 BRAIN_TABLES = ("brain_scopes", "source_documents", "source_rights", "document_revisions", "source_fragments",
                 "vocabulary", "evidence_records", "evidence_dependencies")
@@ -116,6 +118,11 @@ RESOLVE_CALL = f"{SCHEMA}.resolve_call(pg_catalog.text)"
 RESOLVER_DEFINER_ALLOW_LIST = {
     RESOLVER_ROLE: {RESOLVE_CALL: {f"{RESOLVER_ROLE}=X/{RESOLVER_ROLE}", f"{APP_ROLE}=X/{RESOLVER_ROLE}"}},
 }
+# From 0013 (M2 B8a), while ``purge_expired``, its role or ``audit_events`` exists: the retention purge.
+PURGE_EXPIRED = f"{SCHEMA}.purge_expired()"
+RETENTION_DEFINER_ALLOW_LIST = {
+    MAINTENANCE_ROLE: {PURGE_EXPIRED: {f"{MAINTENANCE_ROLE}=X/{MAINTENANCE_ROLE}", f"{APP_ROLE}=X/{MAINTENANCE_ROLE}"}},
+}
 # Invoker routines whose ACL is fixed exactly (other invoker routines only need no PUBLIC/issuer entry).
 EXACT_ROUTINE_ACLS = {
     f"{SCHEMA}.uuid_v7()": {f"{OWNER_ROLE}=X/{OWNER_ROLE}", f"{PROVISIONER_ROLE}=X/{OWNER_ROLE}"},
@@ -123,6 +130,9 @@ EXACT_ROUTINE_ACLS = {
 # From 0005_garage (carvis.vehicles present), carvis_app inserts rows whose id defaults to uuid_v7() (doc 04).
 GARAGE_ROUTINE_ACLS = {
     f"{SCHEMA}.uuid_v7()": EXACT_ROUTINE_ACLS[f"{SCHEMA}.uuid_v7()"] | {f"{APP_ROLE}=X/{OWNER_ROLE}"},
+}
+RETENTION_ROUTINE_ACLS = {
+    f"{SCHEMA}.uuid_v7()": GARAGE_ROUTINE_ACLS[f"{SCHEMA}.uuid_v7()"] | {f"{MAINTENANCE_ROLE}=X/{OWNER_ROLE}"},
 }
 # From 0011_knowledge (carvis.brain_scopes present).
 BRAIN_ROUTINE_ACLS = {
@@ -159,6 +169,10 @@ OTHER_ALLOWED_TRIGGERS = {("vehicles", "vehicles_guard")}
 HISTORY_TRIGGERS = (
     ("evidence_references", "evidence_references_admit", "evidence_references_admit", 1 | 2 | 4, (), None),
     ("feedback", "feedback_admit", "feedback_admit", 1 | 2 | 4, (), None),
+    # M2 B8a: append-only.
+    ("audit_events", "audit_events_admit", "audit_events_admit", 1 | 2 | 4, (), None),
+    ("audit_events", "audit_events_immutable", "audit_events_immutable", 1 | 2 | 8 | 16, (), None),
+    ("audit_events", "audit_events_no_truncate", "audit_events_immutable", 2 | 32, (), None),
     # M2 B7a-1: no Brain row is ever changed, and its checks run at INSERT.
     *((table, f"{table}_immutable", "brain_immutable", 1 | 2 | 8 | 16, (), None) for table in BRAIN_TABLES),
     *((table, f"{table}_no_truncate", "brain_immutable", 2 | 32, (), None) for table in BRAIN_TABLES),
@@ -254,6 +268,13 @@ RESOLVER_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     (RESOLVER_ROLE, "calls"): {("SELECT", c) for c in (
         "id", "workspace_id", "conversation_id", "generation", "vapi_call_id")},
     (RESOLVER_ROLE, "conversations"): {("SELECT", c) for c in ("id", "workspace_id", "user_id")},
+}
+# While the retention purge exists (M2 B8a). No text column may be read, and nobody reads an audit event.
+RETENTION_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    (MAINTENANCE_ROLE, "turns"): {("SELECT", "id"), ("SELECT", "created_at"), ("UPDATE", "question_text"),
+                                  ("UPDATE", "answer_text")},
+    (MAINTENANCE_ROLE, "audit_events"): {("INSERT", "action"), ("INSERT", "row_count")},
+    (APP_ROLE, "audit_events"): {("INSERT", c) for c in ("workspace_id", "action", "target_id", "request_id")},
 }
 # (role, table) -> (other table, privileges): held exactly while the other table exists, on top of the above.
 # M2 B6b: deleting a report also deletes its Idempotency-Key row.
@@ -405,6 +426,18 @@ RESOLVER_POLICIES = {
          "((status = ANY (ARRAY['bound'::text, 'active'::text])) AND (vapi_call_id IS NOT NULL))", None),
     ("conversations", "conversations_resolver_read"): ("SELECT", True, (RESOLVER_ROLE,), "(ended_at IS NULL)", None),
 }
+# M2 B8a: turns older than 2112 hours, for the purge alone; and who may add which audit event.
+_DUE = "(created_at < (now() - '2112:00:00'::interval))"
+RETENTION_POLICIES = {
+    ("turns", "turns_purge_read"): ("SELECT", True, (MAINTENANCE_ROLE,), _DUE, None),
+    ("turns", "turns_purge_clear"):
+        ("UPDATE", True, (MAINTENANCE_ROLE,), f"({_DUE} AND ((question_text IS NOT NULL) OR (answer_text IS NOT NULL)))",
+         "((question_text IS NULL) AND (answer_text IS NULL))"),
+    ("audit_events", "audit_events_conflict_insert"):
+        ("INSERT", True, (APP_ROLE,), None, f"((action = 'call_bind_conflict'::text) AND {_TENANT_EXPR})"),
+    ("audit_events", "audit_events_purge_insert"):
+        ("INSERT", True, (MAINTENANCE_ROLE,), None, "(action = 'retention_purge'::text)"),
+}
 _POLICY_COMMANDS = {"*": "ALL", "r": "SELECT", "a": "INSERT", "w": "UPDATE", "d": "DELETE"}
 OPERATION_CHECK = "idempotency_keys_operation"
 _OPERATION_VALUE = re.compile(r"'([a-z0-9_]+)'::text")
@@ -493,18 +526,23 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     if revisions and revisions <= set(BEFORE_MODEL):  # no model to check yet, only that nothing of it is there
         return [f"unexpected_role:{row[0]}" for row in _rows(
             connection, "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(:r) ORDER BY 1",
-            r=[BOOTSTRAP_ROLE, PROVISIONER_ROLE, CASCADE_ROLE, RESOLVER_ROLE])]
-    resolver = isolated and _resolver_present(connection)
-    checked_roles = (*CHECKED_ROLES, *((CASCADE_ROLE,) if isolated else ()), *((RESOLVER_ROLE,) if resolver else ()))
+            r=[BOOTSTRAP_ROLE, PROVISIONER_ROLE, CASCADE_ROLE, RESOLVER_ROLE, MAINTENANCE_ROLE])]
+    resolver = isolated and _any_of(connection, RESOLVER_ROLE, "resolve_call")
+    retention = isolated and _any_of(connection, MAINTENANCE_ROLE, "purge_expired", "audit_events")
+    # The definer owners whose whole access is checked below, and the roles that must exist.
+    limited_roles = tuple(role for role, there in (
+        (CASCADE_ROLE, isolated), (RESOLVER_ROLE, resolver), (MAINTENANCE_ROLE, retention)) if there)
+    checked_roles = (*CHECKED_ROLES, *limited_roles)
     definer_owners = {**DEFINER_ALLOW_LIST, **(N8_DEFINER_ALLOW_LIST if isolated else {}),
-                      **(RESOLVER_DEFINER_ALLOW_LIST if resolver else {})}
+                      **(RESOLVER_DEFINER_ALLOW_LIST if resolver else {}),
+                      **(RETENTION_DEFINER_ALLOW_LIST if retention else {})}
     definers = {signature: (owner, acl) for owner, routines in definer_owners.items()
                 for signature, acl in routines.items()}
     found: list[str] = []
     if not isolated:
         found.extend(f"unexpected_role:{row[0]}" for row in _rows(
             connection, "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(:r)",
-            r=[CASCADE_ROLE, RESOLVER_ROLE]))
+            r=[CASCADE_ROLE, RESOLVER_ROLE, MAINTENANCE_ROLE]))
     schemas = [SCHEMA, METADATA_SCHEMA]
     issuers = list(ISSUER_ROLES)
 
@@ -663,7 +701,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
             WHERE n.nspname = :schema AND c.relname = 'vehicles' AND c.relkind = 'r'""", schema=SCHEMA))
     brain = _tables(connection, BRAIN_TABLES)
     routine_acls = {**EXACT_ROUTINE_ACLS, **(GARAGE_ROUTINE_ACLS if garage_present else {}),
-                    **(BRAIN_ROUTINE_ACLS if "brain_scopes" in brain else {})}
+                    **(BRAIN_ROUTINE_ACLS if "brain_scopes" in brain else {}),
+                    **(RETENTION_ROUTINE_ACLS if retention else {})}
     for signature, expected in routine_acls.items():
         # Matched through the catalog (to_regprocedure needs USAGE on the schema).
         rows = _rows(connection, "SELECT ARRAY(SELECT pg_catalog.unnest(p.proacl)::text ORDER BY 1) "
@@ -716,10 +755,14 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES]) | brain
     found.extend(_policy_violations(connection, present, {**EXACT_POLICIES,
                                                           **(N8_POLICIES if isolated else BEFORE_N8_POLICIES),
-                                                          **(RESOLVER_POLICIES if resolver else {})}))
+                                                          **(RESOLVER_POLICIES if resolver else {}),
+                                                          **(RETENTION_POLICIES if retention else {})}))
+    if retention and "audit_events" not in present:
+        found.append("audit_events_missing")
     privileges = {**EXACT_TABLE_PRIVILEGES, **({} if isolated else BEFORE_N8_TABLE_PRIVILEGES),
-                  **(RESOLVER_TABLE_PRIVILEGES if resolver else {})}
-    for role in ((CASCADE_ROLE,) if isolated else ()) + ((RESOLVER_ROLE,) if resolver else ()):
+                  **(RESOLVER_TABLE_PRIVILEGES if resolver else {}),
+                  **(RETENTION_TABLE_PRIVILEGES if retention else {})}
+    for role in limited_roles:
         found.extend(_definer_role_violations(connection, role, {table for r, table in privileges if r == role}))
     required = ({"create_feedback"} if "feedback" in present else set()) | (
         {"create_conversation"} if resolver else set())
@@ -752,16 +795,18 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     return sorted(set(found))
 
 
-def _resolver_present(connection: Connection) -> bool:
-    """Whether ``carvis_resolver`` or a ``carvis.resolve_call`` of any signature exists; then everything of it must."""
-    return bool(_rows(connection, "SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = :r", r=RESOLVER_ROLE) or _rows(
+def _any_of(connection: Connection, role: str, function: str, table: str | None = None) -> bool:
+    """Whether a role, a ``carvis`` function of this name (any signature) or a table exists; then all of them must."""
+    return bool(_rows(connection, "SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = :r", r=role) or _rows(
         connection, "SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
-                    "WHERE n.nspname = :schema AND p.proname = 'resolve_call'", schema=SCHEMA))
+                    "WHERE n.nspname = :schema AND p.proname = :f", schema=SCHEMA, f=function)
+                or (table and _tables(connection, [table])))
 
 
 def _definer_role_violations(connection: Connection, role: str, allowed: set[str]) -> list[str]:
-    """A definer owner outside the tables it is for (``carvis_cascade``, M2 B5a; ``carvis_resolver``, B5b): USAGE on
-    ``carvis`` and nothing else on either schema, and no privilege on or policy for any relation but ``allowed``."""
+    """A definer owner outside the tables it is for (``carvis_cascade``, ``carvis_resolver``, ``carvis_maintenance``):
+    USAGE on ``carvis`` and nothing else on either schema, and no privilege on or policy for any relation but
+    ``allowed``."""
     where = "WHERE n.nspname = ANY(:schemas) AND r.rolname = :role"
     parameters = {"schemas": [SCHEMA, METADATA_SCHEMA], "role": role}
     held = {tuple(row) for row in _rows(connection, "SELECT n.nspname, a.privilege_type FROM pg_catalog.pg_namespace n, "

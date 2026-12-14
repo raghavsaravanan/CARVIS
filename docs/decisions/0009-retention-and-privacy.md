@@ -46,5 +46,8 @@ Roadmap D-4, approved. The owner's words:
 > Ensure external processor retention settings, privacy disclosures and deletion behavior are reconciled with this
 > policy. Record D-4 as a B5 dependency.
 
+Implementation note (B8a, 2026-12-13): turn text is cleared at 88 days, by the API process itself. The audit events' year is
+not enforced yet; the rest of B8 does it before the first event is a year old.
+
 Recorder's note (scope): only those four values are accepted; every other default in this record remains proposed. Reconciliation
 work is assigned in [`12-m2-roadmap.md`](../architecture/12-m2-roadmap.md) (B5, B8, B10).
