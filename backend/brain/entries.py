@@ -35,7 +35,7 @@ from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
-from brain.contracts import BODIES, Evidence, EvidenceError, Key, Kind, Role, parse, serialize
+from brain.contracts import BODIES, Evidence, EvidenceError, Key, Kind, Role, parse, serialize, table_cells
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 
@@ -255,6 +255,18 @@ _ENDS_WITH_NUMBER = re.compile(r"\d\S*(?: \S*[^\s.!?])?$")  # with its unit, if 
 _TOLERANCE = re.compile(r" ?(?:[±+/]|[–—−-] ?\d)")  # "88 lb ft ± 5": belongs to what stands before it, whatever that is
 
 
+def _beside(text: str) -> str:
+    """``½`` and ``²`` are letters for ``re``, and parts of a number here."""
+    return re.sub(r"[^\W\d_]", lambda letter: letter[0] if letter[0].isalpha() else "0", text)
+
+
+def _has_row(fragment: str, row: str) -> bool:
+    """``row`` is one whole line of ``fragment``, cell for cell: not "Bolt | 106" of "Bolt | 106 in-lb"."""
+    def cells(line: str) -> list[str]:
+        return [" ".join(cell.split()) for cell in table_cells(line)]
+    return any(cells(line) == cells(row) for line in fragment.splitlines())
+
+
 def _holds(fragment: str, quoted: str) -> bool:
     """``quoted`` stands in ``fragment``, white space collapsed, and cuts no word and no number: not "2 L" of "1/2 L", "20 mm"
     of "≤ 20 mm" or "120 N·m" of "120 N·m ± 5 N·m". A limit in words ("max. 20 mm", "10 to 20 mm") is for the reviewer."""
@@ -262,7 +274,8 @@ def _holds(fragment: str, quoted: str) -> bool:
     if not quoted:
         return False
     for found in re.finditer(rf"(?<![^\s(]){re.escape(quoted)}(?=[.,;:!?)]*(?:\s|$))", fragment):
-        before, after = fragment[:found.start()], fragment[found.end():]
+        before, after = (_beside(text) for text in (  # a few characters decide
+            fragment[max(0, found.start() - 20):found.start()], fragment[found.end():found.end() + 20]))
         if (not _TOLERANCE.match(after) and (quoted[0].isalpha() or _BEFORE_NUMBER.search(before))
                 and (not _ENDS_WITH_NUMBER.search(quoted) or _AFTER_NUMBER.match(after))):
             return True
@@ -291,9 +304,10 @@ def check(entry: Entry, names: dict[UUID, str] | None = None) -> None:
         if not {entry_.evidence_id for entry_ in evidence.requires} <= earlier:
             raise refuse("a record that it requires does not stand before it")
         own = [fragments[fragment] for fragment in source.fragment_ids]
+        holds = _holds if source.header is None else _has_row  # a header: a table's row
         for field, quoted in (("excerpt", source.excerpt), ("header", source.header)):
             if quoted is not None and not any(
-                    fragment.page in (None, source.page) and _holds(fragment.original_text, quoted) for fragment in own):
+                    fragment.page in (None, source.page) and holds(fragment.original_text, quoted) for fragment in own):
                 raise refuse(f"its {field} is not in a fragment of its page")
         cited.update(source.fragment_ids)
         earlier.add(record.id)

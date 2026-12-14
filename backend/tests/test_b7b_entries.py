@@ -13,7 +13,7 @@ import pytest
 
 from brain import entries
 from brain.contracts import digest, parse
-from brain.entries import Draft, Entry, Refused, _holds, build, check, main, new_id, read
+from brain.entries import Draft, Entry, Refused, _has_row, _holds, build, check, main, new_id, read
 
 FIXTURES = Path(entries.__file__).parent / "fixtures"
 FIRST, SECOND = FIXTURES / "sim-one.draft.json", FIXTURES / "sim-one-2.draft.json"
@@ -162,6 +162,7 @@ def test_a_header_and_every_fragment_must_be_used(files, tmp_path, capsys):
         "Gap: ≤20 mm", "Gap: ≤ 20 mm", "Gap: <20 mm", "Gap: ~20 mm", "Gap: ± (20 mm)", "Gap: 20 mm ± 5 mm", "Gap: 20 mm +5", "Gap: 20 mm - 25 mm",
         "Gap: 20 mm-25 mm", "Gap: 20 mm/m", "Gap: 20 mm / m", "Gap: 20 mm 5")),
     ("without filter: 1/2 L", "2 L", False), ("with: 1 1/2 L", "1/2 L", False), ("a | 1/20 | b", "20", False), ("a | ≤20 | b", "20", False),
+    ("Oil: 4 ½ L", "Oil: 4", False), ("Gap: 1½ 20 mm", "20 mm", False), ("Gap: 20 mm ²", "20 mm", False),
     ("120 N.m ± 5", "120 N.m", False), ("88 lb ft ± 5", "88 lb ft", False), ("Nut: 120 N·m. ± 5", "Nut: 120 N·m.", False),
     *((source, "20 mm", True) for source in (
         "20 mm", "Gap: 20 mm", "a | 20 mm | b", "Gap 20 mm (0.8 in)", "0.8 in (20 mm)", "Gap 20 mm, cold", "Gap 20 mm – cold",
@@ -172,6 +173,21 @@ def test_a_header_and_every_fragment_must_be_used(files, tmp_path, capsys):
 def test_an_excerpt_is_whole_words_of_its_fragment(fragment, quoted, holds):
     """Cut inside a number it would state another value."""
     assert _holds(fragment, quoted) is holds
+
+
+@pytest.mark.parametrize("fragment,row,holds", [
+    ("Item | Torque (ft-lb)\nPan bolt | 106 in-lb", "Pan bolt | 106", False), ("Item | Capacity (L)\nOil | 4 ½", "Oil | 4", False),
+    ("a | 1 | 2", "a | 1", False), ("a | 1 | 2", "1 | 2", False), ("a | 1\n2 | b", "1 2", False), ("x a | 1", "a | 1", False),
+    ("1 | 20\n2 | 30", "1 | 20", True), ("10 mm bolt | 20\n12 mm bolt | 30", "12 mm bolt | 30", True),
+    ("| Pan  bolt|106 |", "Pan bolt | 106", True),
+])
+def test_a_table_row_is_quoted_whole(fragment, row, holds):
+    """A cell that lost its own unit would get the header's."""
+    assert _has_row(fragment, row) is holds
+    table = json.loads(FIRST.read_bytes())
+    table["fragments"][0]["original_text"] = table["fragments"][0]["original_text"].replace("| 143 |", "| 143 ft-lb |")
+    with pytest.raises(Refused, match="excerpt is not"):
+        build(Draft.model_validate_json(dumped(table)), b"", SCOPE)
 
 
 # --- entry files -----------------------------------------------------------------------------------------------------
