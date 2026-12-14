@@ -18,7 +18,7 @@ import pytest
 from db.roles import LOADER_ROLE, PUBLISHER_ROLE, REVIEWER_ROLE
 from tests.test_b1_migrations import _sql, admin_url, scratch_database  # noqa: F401
 from tests.test_b2a_migrations import MIGRATOR, ok, run_alembic
-from tests.test_b7a_knowledge import GLOBAL, RIGHTS, add, add_source, as_app
+from tests.test_b7a_knowledge import DOCUMENT, GLOBAL, RIGHTS, add, add_source, as_app
 
 HEAD = "0016_evidence_decisions"
 ROLES = {"b7_reviewer": (REVIEWER_ROLE,), "b7_publisher": (PUBLISHER_ROLE,), "b7_both": (REVIEWER_ROLE, PUBLISHER_ROLE),
@@ -499,6 +499,28 @@ def test_case_15_one_rights_row(brain):
     with psycopg.connect(brain.url) as conn, pytest.raises(psycopg.errors.UniqueViolation) as exc:
         conn.execute(RIGHTS, (document, "synthetic", True, True))
     assert exc.value.diag.constraint_name == "source_rights_one_row"
+    with psycopg.connect(brain.url) as conn:  # and none is refused at the commit
+        conn.execute(DOCUMENT.replace(" RETURNING id", ""), (brain.world["scope"]["sim"], True))
+        with pytest.raises(psycopg.errors.ForeignKeyViolation) as exc:
+            conn.commit()
+    assert exc.value.diag.constraint_name == "source_documents_rights"
+
+
+@pytest.mark.parametrize("commits", ["during the wait", "after the wait"])
+def test_case_15_a_load_under_way(brain, commits):
+    """A record whose load began before the right ended is withdrawn with the others."""
+    source = brain.source()
+    brain.open()
+    text = brain.text("apply", decisions=[{"decision": "end_rights", "document": source["document"]}])
+    brain.wait(1)
+    with ThreadPoolExecutor(1) as pool, psycopg.connect(brain.url) as load:
+        record = add(load, {**brain.world, "source": {"sim": source}})
+        sending = pool.submit(brain.send, REVIEWER, text)
+        time.sleep(0.4 if commits == "during the wait" else 2.5)
+        assert not sending.done()
+        load.commit()
+        sending.result(timeout=30)
+    assert brain.state(record) == (1, "withdrawn", "rights")
 
 
 def test_case_15_excerpts(brain):

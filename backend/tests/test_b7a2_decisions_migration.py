@@ -123,17 +123,25 @@ def test_the_upgrade_adopts_nothing(scratch, previous):
     ok(run_alembic(previous, "upgrade", HEAD))
 
 
-def test_two_rights_rows_stop_the_upgrade(scratch, previous):
+@pytest.mark.parametrize("rows", [0, 2])
+def test_none_or_two_rights_rows_stop_the_upgrade(scratch, previous, rows):
     document = a_source(scratch)["document"]
     with psycopg.connect(scratch.db_admin) as conn:
-        conn.execute(RIGHTS, (document, "synthetic", True, True))
+        if rows:
+            conn.execute(RIGHTS, (document, "synthetic", True, True))
+        else:
+            conn.execute("SET LOCAL session_replication_role = replica")
+            conn.execute("DELETE FROM carvis.source_rights")
     before = schema(scratch.db_admin)
     result = run_alembic(previous, "upgrade", HEAD)
-    assert result.returncode != 0 and "more than one rights row" in result.stderr
+    assert result.returncode != 0 and "exactly one rights row" in result.stderr
     assert schema(scratch.db_admin) == before
     with psycopg.connect(scratch.db_admin) as conn:
         conn.execute("SET LOCAL session_replication_role = replica")
         conn.execute("DELETE FROM carvis.source_rights WHERE ordinal = 2")
+    if not rows:
+        with psycopg.connect(scratch.db_admin) as conn:
+            conn.execute(RIGHTS, (document, "synthetic", True, True))
     ok(run_alembic(previous, "upgrade", HEAD))
 
 
@@ -193,8 +201,10 @@ def test_every_drift_is_reported(scratch, head):
             ("brain_decisions", "DROP CONSTRAINT brain_decisions_reason"),
             ("brain_decisions", "ALTER COLUMN state DROP EXPRESSION"),
             ("brain_ended_documents", "DROP CONSTRAINT brain_ended_documents_update_number_fkey"),
-            ("source_rights", "DROP CONSTRAINT source_rights_one_row")):
+            ("source_documents", "DROP CONSTRAINT source_documents_rights")):
         cases.append(([f"ALTER TABLE carvis.{table} {change}"], [f"decision_table:{table}"]))
+    cases.append((["ALTER TABLE carvis.source_rights DROP CONSTRAINT source_rights_one_row CASCADE"],
+                  ["decision_table:source_documents", "decision_table:source_rights"]))
     for table in DECISION_TABLES:
         cases += [([f"ALTER TABLE carvis.{table} NO FORCE ROW LEVEL SECURITY"], [f"rls_not_forced:{table}"]),
                   ([f"DROP TRIGGER {table}_immutable ON carvis.{table}"],

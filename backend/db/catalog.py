@@ -576,13 +576,14 @@ DECISION_POLICIES = {
 DECISION_FUNCTIONS = {
     f"{SCHEMA}.brain_update_plan(pg_catalog.text)": "900bcf9888addc0f7f5c7173f683da029bf5bfb9b404e31cd2884e222966cdbf",
     f"{SCHEMA}.brain_updates_admit()": "01e10eddaf3607dc470e93a8c3d8d121b944378927efbbd5614e20edb177f1c5",
-    f"{SCHEMA}.brain_updates_record()": "21d2a1d328c507fe46bc35d2455c9cde53d64b3665999df9c0c4c1c137dd955c",
+    f"{SCHEMA}.brain_updates_record()": "eb896ebf2cab17c1941761a0c74c86ffed4274ad2346e74a0d5877bf1e4a0eb8",
 }
 DECISION_SHAPES = {
     "brain_updates": "8a5a48914864bc35dea475ae4a6d5d3ebaed6ca31af13e11cfbfc26a07bfb9e2",
     "brain_decisions": "9752938b953020bb8f493448a0a4ad06ce376e512e9e32bdd2341c731b738d31",
     "brain_ended_documents": "75f907a1aa964b57b930c986eee7602758848de3aeb6b704941319c8a3d8df36",
     "source_rights": "d6461d92ea2d8d1c9349b183f88964be8e03de1165105b25ce9ed92f1724fdfd",  # with ``source_rights_one_row``
+    "source_documents": "7c2ec268907c5c02801fdc3d9097512ffd91742199e432940f1ced2167905a2d",  # with ``source_documents_rights``
 }
 # table -> ``pg_get_triggerdef`` of its deferred owner check, and the one function (as in BRAIN_FUNCTIONS).
 OWNER_TRIGGERS = {

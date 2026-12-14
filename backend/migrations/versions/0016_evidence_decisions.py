@@ -10,9 +10,9 @@ Specification: the accepted evidence protocol D-13, ``docs/architecture/13-evide
    sleeps 30 seconds, longer than any answer lives. Everything is checked again after the wait.
 4. **Who decides** is the database login (``session_user``), which must have the rights of ``carvis_reviewer`` or
    ``carvis_publisher`` (a membership WITH INHERIT TRUE).
-5. **One rights row for each document.**
+5. **Exactly one rights row for each document**, at the commit that adds the document.
 
-The upgrade stops if a document has two rights rows. The downgrade refuses while any update exists. Test hook: forced
+The upgrade stops if a document has none or two. The downgrade refuses while any update exists. Test hook: forced
 failures are honored only when ``CARVIS_ENV`` is ``local``.
 
 Revision ID: 0016_evidence_decisions
@@ -86,6 +86,8 @@ TABLE_DDL = (
   update_number integer NOT NULL REFERENCES {S}.brain_updates (number) ON DELETE RESTRICT
 )""",
     f"ALTER TABLE {S}.source_rights ADD CONSTRAINT source_rights_one_row UNIQUE (document_id)",
+    f"ALTER TABLE {S}.source_documents ADD CONSTRAINT source_documents_rights FOREIGN KEY (id) "
+    f"REFERENCES {S}.source_rights (document_id) DEFERRABLE INITIALLY DEFERRED",
 )
 
 _UUID = "^[0123456789abcdef]{8}(-[0123456789abcdef]{4}){3}-[0123456789abcdef]{12}$"
@@ -314,8 +316,9 @@ END $fn$""",
     RECORD: f"""CREATE FUNCTION {RECORD} RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
 BEGIN
-  IF NEW.kind = 'recover' THEN
-    -- Waits for every load that is under way and stops new ones, so "every record" is true at the commit.
+  IF NEW.kind <> 'open' THEN
+    -- Waits for every load that is under way and stops new ones, so "every record", of the database (recover) or of a
+    -- document (end_rights), is true at the commit.
     LOCK TABLE {S}.evidence_records IN SHARE MODE;
   END IF;
   -- Checked again, after the wait.
@@ -427,8 +430,8 @@ def _preflight() -> None:
     # Also refuses a table or function of this revision that is already there.
     _check_catalog(down_revision, f"The catalog is not that of {down_revision}; stop and review it before migrating")
     with as_owner(op.get_bind()):
-        if _count("source_rights", "count(*) - count(DISTINCT document_id)"):
-            raise DecisionsMigrationError("A document has more than one rights row; stop and review it before migrating.")
+        if len({_count("source_documents"), _count("source_rights"), _count("source_rights", "count(DISTINCT document_id)")}) > 1:
+            raise DecisionsMigrationError("A document does not have exactly one rights row; stop and review it before migrating.")
 
 
 def upgrade() -> None:
@@ -503,6 +506,7 @@ def downgrade() -> None:
                 _exec(f"DROP POLICY {name} ON {S}.{table}")
         for table in KNOWLEDGE:
             _exec(f"REVOKE ALL ON {S}.{table} FROM {', '.join(NEW_ROLES)}")
+        _exec(f"ALTER TABLE {S}.source_documents DROP CONSTRAINT source_documents_rights")
         _exec(f"ALTER TABLE {S}.source_rights DROP CONSTRAINT source_rights_one_row")
         _exec(f"REVOKE USAGE ON SCHEMA {S} FROM {', '.join(NEW_ROLES)}")
     for role in NEW_ROLES:
