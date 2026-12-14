@@ -295,6 +295,25 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
   ([03](03-data-model.md), `memberships`).
 - The catalog check pins the role's grants and policies, and from 0015 on every policy of `workspaces` and `memberships`.
 
+### Deciding about evidence
+
+Operators decide with their own logins (B7a-2, migration `0016_evidence_decisions`; the rules are those of the accepted
+evidence protocol, D-13).
+
+- A reviewer's login is granted `carvis_reviewer`, a publisher's `carvis_publisher`, each `WITH INHERIT TRUE, SET FALSE`. The
+  database asks whether the login itself (`session_user`) has the rights of the role, so a membership without them, such as
+  the one that the migration login gets for creating the role, decides nothing. Never grant either to a runtime login;
+  `db.runtime_login` refuses one that has it.
+- Both roles read every knowledge row and every decision of every scope. All they can write is `INSERT (content)` on
+  `brain_updates`. Its triggers check the text, wait 30 seconds unless it is an `open`, check it again, and write
+  `brain_decisions` and `brain_ended_documents`.
+- `brain_update_plan(content)` returns the decisions that a text would make, or the refusal, without adding it.
+- `carvis_keeper` owns these three functions and nothing else, and no login is a member. It reads what the checks need.
+  It has `UPDATE` on `evidence_records` only because `LOCK TABLE` asks for it: no policy lets it change a row.
+- `carvis_app` reads the number, kind and head of an update, and the decisions about the records that it can see. The
+  worker and the loader read none of it.
+- A role that only exists to sign in an operator is created and granted by hand, with the migration login.
+
 ### Policy scope
 
 Policies implement tenant isolation: the tenant-table shape, the identity-table shapes in
