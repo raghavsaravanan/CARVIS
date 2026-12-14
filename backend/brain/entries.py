@@ -282,8 +282,9 @@ def _holds(fragment: str, quoted: str) -> bool:
     """``quoted`` stands in ``fragment``, white space collapsed, and cuts no word and no number: not "2 L" of "1/2 L", "20 mm"
     of "≤ 20 mm" or "120 N·m" of "120 N·m ± 5 N·m". A limit in words ("max. 20 mm", "10 to 20 mm") is for the reviewer."""
     lines = fragment.splitlines()
-    if "|" in fragment and len(lines) > 1:  # the end of a table's line ends its last cell: not "143 N·m" of "143" and "N·m | ft-lb"
-        return any(_holds(line, quoted) for line in lines)
+    # The end of a table's line ends its last cell: not "143 N·m" of "143" and "N·m | ft-lb". The whole text is checked too.
+    if "|" in fragment and len(lines) > 1 and not any(_holds(line, quoted) for line in lines):
+        return False
     fragment, quoted = " ".join(fragment.split()), " ".join(quoted.split())
     if not quoted:
         return False
