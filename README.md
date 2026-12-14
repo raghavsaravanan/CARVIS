@@ -43,7 +43,7 @@ flowchart LR
     I -- HTTPS, bearer JWT --> A[FastAPI backend]
     V -- authenticated tool webhook --> A
     A --> P[(PostgreSQL<br/>authoritative transactional store)]
-    A --> Q[(Qdrant<br/>evidence index)]
+    A -. prototype path, until B7f .-> Q[(Qdrant<br/>evidence index)]
     A -. optional visual context .-> N[NVIDIA Nemotron]
     I -. optional wearable adapter .-> M[Meta Wearables]
 ```
@@ -52,10 +52,10 @@ flowchart LR
 | --- | --- | --- |
 | Native SwiftUI app (`ios/`) | The only user-facing client: voice session, Garage, history, evidence display, feedback | [PRD](docs/PRD.md) |
 | FastAPI backend (`backend/`) | The single application API and policy enforcement point: authentication, tenant authorization, conversation orchestration, verification and refusals | [ADR-0002](docs/decisions/0002-identity-provider-and-token-model.md), [ADR-0004](docs/decisions/0004-api-versioning-and-error-envelope.md) (accepted) |
-| PostgreSQL | The single transactional store for users, workspaces, vehicles, conversations and audit data, with forced row-level security as a second isolation layer | [ADR-0001](docs/decisions/0001-single-store-postgresql.md), [ADR-0003](docs/decisions/0003-tenancy-and-row-level-security.md) (accepted) |
+| PostgreSQL | The single transactional store for users, workspaces, vehicles, conversations, audit data and reviewed knowledge, with forced row-level security as a second isolation layer | [ADR-0001](docs/decisions/0001-single-store-postgresql.md), [ADR-0003](docs/decisions/0003-tenancy-and-row-level-security.md) (accepted) |
 | Supabase | Hosts PostgreSQL and acts only as the OIDC token issuer; the app never talks to the database | [ADR-0002](docs/decisions/0002-identity-provider-and-token-model.md) (accepted) |
-| Qdrant | Evidence index for reviewed knowledge; never holds identity or transactions | [ADR-0001](docs/decisions/0001-single-store-postgresql.md) (accepted); its role as a rebuildable projection of PostgreSQL knowledge is part of the Brain architecture below |
-| CARVIS Brain | Operator-reviewed knowledge with PostgreSQL as its authority and Qdrant as a rebuildable projection, checked at serve time; whether a discovery layer beyond exact retrieval is adopted is decided by benchmark | [ADR-0006](docs/decisions/0006-brain-ownership-and-restore-safety.md), [ADR-0010](docs/decisions/0010-brain-knowledge-model-and-retrieval.md) (accepted at the architectural level; detailed evidence protocol proposed) |
+| Qdrant | Evidence index of today's prototype, which keeps serving from it until the Brain's activation (roadmap B7f). V1 answers do not read it. Never holds identity or transactions | [ADR-0001](docs/decisions/0001-single-store-postgresql.md), [ADR-0011](docs/decisions/0011-evidence-protocol-update-windows.md) (accepted) |
+| CARVIS Brain | Operator-reviewed knowledge in PostgreSQL, checked on every answer and changed only in short update windows; whether a discovery layer beyond exact retrieval is adopted is decided by a benchmark after M4 | [ADR-0006](docs/decisions/0006-brain-ownership-and-restore-safety.md), [ADR-0010](docs/decisions/0010-brain-knowledge-model-and-retrieval.md) (accepted at the architectural level), amended by [ADR-0011](docs/decisions/0011-evidence-protocol-update-windows.md) (accepted: the [evidence protocol](docs/architecture/13-evidence-protocol.md); its remaining risks for isolated synthetic testing only) |
 | Vapi | Conversational voice transport; it calls FastAPI tools and is never an authority for tenant, vehicle or facts | [PRD](docs/PRD.md); webhook authentication and call binding in [ADR-0005](docs/decisions/0005-vapi-ingress-and-call-binding.md) (proposed) |
 | NVIDIA Nemotron, Meta Wearables | Optional visual context and an optional wearable adapter; neither is a V1 prerequisite or a source of repair facts | [PRD](docs/PRD.md) |
 

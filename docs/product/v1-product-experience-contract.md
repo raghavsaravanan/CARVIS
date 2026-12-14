@@ -1,6 +1,6 @@
 # CARVIS — V1 Product Experience Contract
 
-**Document revision:** 1.6 · Approved V1 scope; items marked Proposed or Open remain unresolved (1.2, 2026-11-22: §6.5 and gate additions; 1.3, 2026-11-23: the pilot participant is named by role, and D-11 and the matching §7 and §12 entries record their resolution by accepted ADR-0001 and ADR-0002; no decision ID, journey, acceptance criterion, or scope item changed; 1.4, 2026-11-24: owner direction of that date adds the conditional CAR-019 note to J-02 and the validation-stage labels to §6.5; no decision ID, acceptance criterion or scope item changed; 1.5, 2026-12-11: D-12 and the matching §12 entry record their partial resolution by roadmap D-4, accepted in ADR-0009 for those values only; no other decision, acceptance criterion or scope item changed; 1.6, 2026-12-12: D-06, D-07 and D-09, and the matching §12 entries for D-07 and D-09, record their approval by the owner on 2026-12-11 (roadmap D-10); their text, the acceptance criteria and the scope are unchanged)  
+**Document revision:** 1.7 · Approved V1 scope; items marked Proposed or Open remain unresolved (1.2, 2026-11-22: §6.5 and gate additions; 1.3, 2026-11-23: the pilot participant is named by role, and D-11 and the matching §7 and §12 entries record their resolution by accepted ADR-0001 and ADR-0002; no decision ID, journey, acceptance criterion, or scope item changed; 1.4, 2026-11-24: owner direction of that date adds the conditional CAR-019 note to J-02 and the validation-stage labels to §6.5; no decision ID, acceptance criterion or scope item changed; 1.5, 2026-12-11: D-12 and the matching §12 entry record their partial resolution by roadmap D-4, accepted in ADR-0009 for those values only; no other decision, acceptance criterion or scope item changed; 1.6, 2026-12-12: D-06, D-07 and D-09, and the matching §12 entries for D-07 and D-09, record their approval by the owner on 2026-12-11 (roadmap D-10); their text, the acceptance criteria and the scope are unchanged; 1.7, 2026-12-13: D-12 resolved by accepted ADR-0009; evidence for V1 answers comes from PostgreSQL only, and the Brain gate in §10 names the cases and the real-use conditions of accepted ADR-0011; no decision ID, journey or scope item changed)  
 **Date:** November 15, 2026 (terminology revised November 15, 2026)  
 **Purpose:** Define the exact experience to validate whether CARVIS is useful to working automotive technicians before Claude Max designs the canonical multi-tenant platform and before the pilot technician receives an independent TestFlight build.  
 **Authority:** CARVIS PRD (document revision 1.1; first drafted Nov 14, 2026); CARVIS P0 Readiness Audit (Nov 15, 2026); historical architecture/consolidation reports; verified phone-to-knowledge demonstration.  
@@ -48,7 +48,7 @@ Can sign in, maintain their permitted Garage, select/confirm a vehicle, ask CARV
 
 ### 2.2 CARVIS pilot operator (internal role, not technician UI)
 
-Can configure pilot user/workspace access, upload **authorized** documents through existing controlled operational tooling, check document rights, stage data, review evidence, activate approved Qdrant records, define supported vehicles and question categories, investigate feedback, and generate evaluation reports. Must have distinct privileges for review and publishing. Internal functions cannot be exposed by unauthenticated public endpoints.
+Can configure pilot user/workspace access, upload **authorized** documents through existing controlled operational tooling, check document rights, stage data, review evidence, publish approved evidence, define supported vehicles and question categories, investigate feedback, and generate evaluation reports. Must have distinct privileges for review and publishing. Internal functions cannot be exposed by unauthenticated public endpoints.
 
 ### 2.3 Shop owner / evaluator (buyer, not required to log into V1)
 
@@ -235,7 +235,7 @@ an owner decision. No scraping, restricted subscriptions, employer data or web-s
 
 ## 7. Platform and data contract — schema-independent
 
-Design one canonical domain with additive V1 tables and planned post-V1 migrations. **Do not create two unrelated databases.** Qdrant remains a reviewed evidence index, not a source of truth for identity or transactions. FastAPI remains the policy enforcement point. Pick the canonical transactional store only after evaluating migrations, auth integration, backup/recovery, transaction guarantees, operational overhead, and multi-tenant constraints. (Resolved: that evaluation selected PostgreSQL in accepted ADR-0001.)
+Design one canonical domain with additive V1 tables and planned post-V1 migrations. **Do not create two unrelated databases.** Qdrant is never a source of truth for identity or transactions, and V1 answers read their evidence from PostgreSQL only ([ADR-0011](../decisions/0011-evidence-protocol-update-windows.md)); the prototype keeps its Qdrant index until the Brain's activation (B7f). FastAPI remains the policy enforcement point. Pick the canonical transactional store only after evaluating migrations, auth integration, backup/recovery, transaction guarantees, operational overhead, and multi-tenant constraints. (Resolved: that evaluation selected PostgreSQL in accepted ADR-0001.)
 
 ### 7.1 V1 domain entities and retention responsibilities
 
@@ -252,7 +252,7 @@ Design one canonical domain with additive V1 tables and planned post-V1 migratio
 | EvidenceReference | answer outcome | source ID, revision, page/location, review digest |
 | Feedback | user + answer outcome | category, optional text, triage status |
 | SourceDocument | Brain internal | rights, owner, hash, revision, validity |
-| EvidenceRecord | reviewed knowledge / Qdrant | exact applicability, approved state, provenance |
+| EvidenceRecord | reviewed knowledge (PostgreSQL) | exact applicability, approved state, provenance |
 | ReviewDecision | reviewer + evidence version | identity, decision, time, reason; immutable audit |
 | CoverageManifest | internal publication | precise vehicle/categories and revision date |
 | UsageEvent | limited internal evaluation | latency/outcome only, no unnecessary audio/text |
@@ -297,7 +297,7 @@ Design one canonical domain with additive V1 tables and planned post-V1 migratio
 | History/feedback | user scoped, supported source history | shared records, detailed quality investigations |
 | Owner value | manually prepared pilot report | authenticated adoption and ROI dashboards |
 | Wearables | “Coming Soon,” code preserved | Meta and future devices after physical/privacy verification |
-| Platform | one secure modular monolith + transactional DB + Qdrant | scale features justified by measured load |
+| Platform | one secure modular monolith + transactional DB (Qdrant for the prototype until B7f) | scale features justified by measured load |
 
 **Product sequencing:** lock V1 journeys (this contract) → choose auth/store and API contracts (**M1 — Production Architecture**) → build secure durable vertical slice (**M2 — Backend and Database**) → preconfigure Brain and evaluate coverage (**M3 — CARVIS Brain Pilot Configuration**) → wire clean 5-tab interface (**M4 — Native iOS V1**) → run real-device and TestFlight gates (**M5 — Deployment and TestFlight Validation**) → **V1 — Technician Field Test** → decide post-V1 priorities from evidence. M3 may proceed in parallel with M2 once M1 settles the shared contracts; PRD §6.5 is the authoritative milestone definition.
 
@@ -330,7 +330,7 @@ These gates restate PRD §15 for the V1 field test. They are the completion test
 
 **Backend/security:** authenticated principal and tenant authorization for every protected route; durable data and migrations; signed/bound Vapi tools; secure upload/review boundary; cross-tenant negative tests; restart resilience; secrets and retention policies; monitoring.
 
-**Brain:** documented authorized rights for all active sources; exact scope disclosure; reviewer records; positive and adversarial evaluation; zero unsupported numerical answers on required suite; revision invalidation and recall plan; authoritative-scope acceptance cases ([07-brain.md](../architecture/07-brain.md)).
+**Brain:** documented authorized rights for all active sources; exact scope disclosure; reviewer records; positive and adversarial evaluation; zero unsupported numerical answers on required suite; revision invalidation and recall plan; authoritative-scope acceptance cases ([13-evidence-protocol.md](../architecture/13-evidence-protocol.md) §8, [07-brain.md](../architecture/07-brain.md)); the conditions of [ADR-0011](../decisions/0011-evidence-protocol-update-windows.md) for real technician use, with the owner's explicit approval.
 
 **Device/release:** actual spoken technical output preserves server-approved facts, units, qualifications and refusals (CAR-041, D-14), or a controlled delivery path is added, or technical voice release is blocked; physical iPhone mic/Bluetooth/interruption/network tests; stable HTTPS host (not Mac+ngrok); app signing/TestFlight install; crash reporting; rollback and incident owner.
 
@@ -350,7 +350,7 @@ These gates restate PRD §15 for the V1 field test. They are the completion test
 6. Threat model: tenant spoofing, IDOR, webhook replay, unauthorized ingestion, source rights leakage, privacy retention.
 7. Phased implementation plan with separate acceptance gates; no big-bang rewrite of voice/retrieval.
 
-**Engineering constraints:** Preserve the validated Vapi → FastAPI → Qdrant verifier, sources/refusal behavior and optional Meta modules. Every change is staged, tested, reversible and measured. No production alias, provider config, credentials or cloud service mutations without separate explicit approval. Do not assume existing screenshots mean backend functionality exists. Do not solve speculative post-V1 needs by expanding the V1 pilot.
+**Engineering constraints:** Preserve the validated Vapi → FastAPI → Qdrant verifier (until the reviewed switch of B7f), sources/refusal behavior and optional Meta modules. Every change is staged, tested, reversible and measured. No production alias, provider config, credentials or cloud service mutations without separate explicit approval. Do not assume existing screenshots mean backend functionality exists. Do not solve speculative post-V1 needs by expanding the V1 pilot.
 
 ## 12. Questions to close before implementation (not blockers to drafting)
 

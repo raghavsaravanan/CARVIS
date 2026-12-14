@@ -15,7 +15,7 @@
 
 **Revision 1.3** (November 24, 2026) records the owner's product direction of that date: CARVIS's positioning as a conversational intelligence layer (§2.2), development principle P-09 (§5), validation stages S, R and C as provenance labels (§14.0), and conversational vehicle identification as a conditional V1 enhancement (CAR-019, §7.2, §8.2). V1 scope, existing requirement IDs, priorities, acceptance criteria and §14.3 targets are unchanged.
 
-**Revision 1.4** (December 11, 2026) marks the §18 audio/transcript retention decision partly resolved by the owner's roadmap D-4 decision of that date (ADR-0009 accepted for those values only). All requirement IDs, priorities, acceptance criteria, and scope are unchanged.
+**Revision 1.4** (December 11, 2026) marks the §18 audio/transcript retention decision partly resolved by the owner's roadmap D-4 decision of that date (ADR-0009 accepted for those values at that time; its other defaults followed on 2026-12-13). All requirement IDs, priorities, acceptance criteria, and scope are unchanged.
 
 ---
 
