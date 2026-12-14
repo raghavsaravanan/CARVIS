@@ -456,6 +456,18 @@ def test_an_unresolved_record_is_not_verified(brain):
     record = brain.record(unresolved=["which bolt"])
     assert brain.tries(REVIEWER, brain.decide("verify", record)) == "brain_decisions_unresolved"
     assert brain.tries(REVIEWER, brain.decide("reject", record)) is None
+    brain.open()  # a recovery puts it into quarantine, from where it is not approved again either
+    brain.send(REVIEWER, brain.text("recover", **brain.recovery()))
+    assert brain.state(record)[1] == "quarantined"
+    assert brain.tries(REVIEWER, brain.decide("reapprove", record)) == "brain_decisions_unresolved"
+
+
+def test_reapprove_needs_the_confirmations(brain):
+    record = brain.record(state="withdrawn")
+    for confirmed in (["source"], ["prose", "source"], True):
+        assert brain.tries(REVIEWER, brain.decide("reapprove", record, confirmed=confirmed)) == "brain_decisions_confirmed"
+    assert brain.tries(REVIEWER, brain.decide("reapprove", record, confirmed=...)) == "brain_decisions_form"
+    assert brain.tries(REVIEWER, brain.decide("reapprove", record)) is None
 
 
 # --- requirements (case 15a) -----------------------------------------------------------------------------------------
@@ -529,17 +541,19 @@ def test_case_15_excerpts(brain):
     record = brain.record(source, "verified")
     withdrawn = brain.record(source, "withdrawn")
     with psycopg.connect(brain.url, autocommit=True) as conn:  # no shipped path changes a right; the rule is tested alone
-        def allow(value):
+        def allow(store, excerpt):
             with conn.transaction():
                 conn.execute("SET LOCAL session_replication_role = replica")
-                conn.execute("UPDATE carvis.source_rights SET allow_excerpt = %s WHERE document_id = %s",
-                             (value, source["document"]))
-        allow(False)
-        for login, decision in ((REVIEWER, brain.decide("verify", brain.record(source))),
-                                (REVIEWER, brain.decide("reapprove", withdrawn)), (PUBLISHER, brain.decide("publish", record))):
-            assert brain.tries(login, decision) == "brain_decisions_rights"
-        assert brain.tries(REVIEWER, brain.decide("withdraw", record)) is None
-        allow(True)
+                conn.execute("UPDATE carvis.source_rights SET allow_store = %s, allow_excerpt = %s WHERE document_id = %s",
+                             (store, excerpt, source["document"]))
+        pending = brain.record(source)
+        for store, excerpt in ((True, False), (False, True)):
+            allow(store, excerpt)
+            for login, decision in ((REVIEWER, brain.decide("verify", pending)), (REVIEWER, brain.decide("reapprove", withdrawn)),
+                                    (PUBLISHER, brain.decide("publish", record))):
+                assert brain.tries(login, decision) == "brain_decisions_rights", (store, excerpt)
+            assert brain.tries(REVIEWER, brain.decide("withdraw", record)) is None
+        allow(True, True)
         assert brain.tries(PUBLISHER, brain.decide("publish", record)) is None
 
 

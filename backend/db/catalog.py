@@ -576,7 +576,7 @@ DECISION_POLICIES = {
 DECISION_FUNCTIONS = {
     f"{SCHEMA}.brain_update_plan(pg_catalog.text)": "900bcf9888addc0f7f5c7173f683da029bf5bfb9b404e31cd2884e222966cdbf",
     f"{SCHEMA}.brain_updates_admit()": "01e10eddaf3607dc470e93a8c3d8d121b944378927efbbd5614e20edb177f1c5",
-    f"{SCHEMA}.brain_updates_record()": "eb896ebf2cab17c1941761a0c74c86ffed4274ad2346e74a0d5877bf1e4a0eb8",
+    f"{SCHEMA}.brain_updates_record()": "a5c7479b49769e08815c85041757c27d5eb4e87dc62969396a4a3397a1fcd9f9",
 }
 DECISION_SHAPES = {
     "brain_updates": "8a5a48914864bc35dea475ae4a6d5d3ebaed6ca31af13e11cfbfc26a07bfb9e2",

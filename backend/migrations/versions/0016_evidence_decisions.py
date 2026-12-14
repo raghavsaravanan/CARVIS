@@ -317,8 +317,8 @@ END $fn$""",
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
 BEGIN
   IF NEW.kind <> 'open' THEN
-    -- Waits for every load that is under way and stops new ones, so "every record", of the database (recover) or of a
-    -- document (end_rights), is true at the commit.
+    -- Waits for every load of another transaction and stops new ones until the commit, so "every record" (recover) and
+    -- "every record of the document" (end_rights) hold then. A record that this transaction adds itself stays pending.
     LOCK TABLE {S}.evidence_records IN SHARE MODE;
   END IF;
   -- Checked again, after the wait.
