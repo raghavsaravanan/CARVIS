@@ -129,8 +129,8 @@ runbook must keep:
   Without a pin technical questions get `brain_unavailable`; sign-in, Garage, history and feedback keep working.
 - **Trust never comes back by itself.** After a restore either the heads prove that the whole history is there, or
   every record is quarantined until a reviewer has decided again and every lost one is accounted for, or answers stay off.
-- **A withdrawal reason never turns a conflict into a confident answer:** only a reviewer withdraws, and `suspect_conflict`
-  still blocks.
+- **The reason of a withdrawal is a safety decision.** `incorrect_extraction` and `superseded` remove a contradiction, so the
+  other record may be spoken; `suspect_conflict` keeps blocking. So only a reviewer withdraws.
 
 ## Scope schema generation
 
