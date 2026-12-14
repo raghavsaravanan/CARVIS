@@ -38,6 +38,8 @@ LOGIN_CHECK_DEADLINE_SECONDS = 2.0
 CONVERSATIONS_PER_MINUTE = 20  # per user, new conversations (M2 B5b) and calls (B5c) together
 BINDS_PER_MINUTE = 10  # per user (M2 B5c)
 BINDS_PER_SECOND = 5  # all users together
+TOOL_CALLS_PER_MINUTE = 60  # per Vapi call (M2 B5d)
+TOOL_REQUESTS_PER_SECOND = 20  # all Vapi calls together
 GATE_STATEMENT_TIMEOUT_MS = 1500
 GATE_LOCK_TIMEOUT_MS = 500
 
@@ -159,8 +161,11 @@ class V1Runtime:
     conversation_limit: PerMinute = field(default_factory=lambda: PerMinute(CONVERSATIONS_PER_MINUTE))  # M2 B5b
     bind_limit: PerMinute = field(default_factory=lambda: PerMinute(BINDS_PER_MINUTE))
     bind_total: PerSecond = field(default_factory=lambda: PerSecond(BINDS_PER_SECOND))
+    tool_limit: PerMinute = field(default_factory=lambda: PerMinute(TOOL_CALLS_PER_MINUTE))
+    tool_total: PerSecond = field(default_factory=lambda: PerSecond(TOOL_REQUESTS_PER_SECOND))
+    tool_waiting: set[str] = field(default_factory=set)  # Vapi calls with a webhook request that waits for their bind
     # The version 2 ingress: a vapi.client.VapiClient. No setting builds one before live validation (M2 B5e); until then
-    # only tests set it, and without it a call can be neither started nor bound.
+    # only tests set it. Without it a call can be neither started nor bound, and /vapi-tool is the legacy handler.
     vapi: object | None = None
 
     async def close(self) -> None:

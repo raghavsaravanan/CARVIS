@@ -62,7 +62,8 @@ requirements; what is not validated stays disabled and inaccessible outside the 
    bind. So a call whose end Vapi did not report stays usable for at most 60 s (ADR-0005).
 
    **Nothing of this runs yet.** No setting turns it on before the live validation (B5e): starting and
-   binding a call answer 503, and only tests give the code a provider, an in-memory one.
+   binding a call answer 503, `/vapi-tool` is the legacy handler, and only tests give the code a provider, an in-memory
+   one.
 
    Preferred stronger variant if G-V5 passes: the **server creates the Vapi call** and learns
    `vapi_call_id` first-hand, so no client assertion exists.
@@ -100,6 +101,48 @@ requirements; what is not validated stays disabled and inaccessible outside the 
 
 Accepted residual risk: an attacker holding both the victim's JWT and the live nonce within its 60 s
 window is the victim; JWT theft is outside the binding design.
+
+## Version 2 of the tool webhook (B5d)
+
+`vapi/ingress.py` and `vapi/question.py`. The route runs it only where the app holds the version 2 ingress, which no setting
+can give it before B5e. Legacy and version 2 share no handler and no fallback.
+
+**One request.** The steps run in this order; a 4xx answer has no result entries.
+
+| Step | Otherwise |
+| --- | --- |
+| `X-Vapi-Secret` equals `VAPI_WEBHOOK_SECRET` or the optional `VAPI_WEBHOOK_SECRET_PREVIOUS` | 401, body not read |
+| A JSON object with a `message`, at most 256 KiB | 413; 400 |
+| `tool-calls`, `status-update` with `ended`, `end-of-call-report` | Any other type: 200 `{}` |
+| `message.call.id` has the syntax of a Vapi call ID; `X-Call-Id` is absent or equal | `invalid_request`; 400 |
+| At most 8 tool calls, each with an ID of at most 128 printable ASCII characters | `invalid_request` for the others |
+| At most 60 tool calls per call and minute, 20 requests per second, and one waiting request per call | `busy` |
+| The call is bound, confirmed, and its user is active and a member. Waits up to 3 s, without a connection, at most 8 requests at once | `call_not_ready` (`retryable`) |
+| Vapi's last "live" still counts for 15 s; else Vapi is asked again | `stale_call` if it has ended; `call_not_ready` if the answer is unclear |
+| Each tool call in turn: stored event, or work and one committed event. 12 s for the whole request | `unavailable` |
+| **Read back:** the response is rendered from the stored rows, in a new transaction, only while the call is current | `stale_call` |
+
+**A result** is a JSON string with only `status`, `source_grounded`, `answer`, `source`, `reason` and `retryable`. Every
+tool-call ID that is worked on leaves one event with its tool, so it means one thing for the whole call: the same ID with
+another tool is `invalid_request`, with other arguments it is the first answer again. The answer's text is stored only in
+its turn; once purged, a replay is `unavailable`.
+
+| Tool | Result |
+| --- | --- |
+| `lookup_spec` | `answered`, or a refusal with its code; a turn and the work context |
+| `set_work_context` | `remembered`; known component and operation codes only |
+| `confirm_vehicle` | `confirm_in_app`, always |
+| `look_at_part` | `not_available` |
+| Any other | `unknown_tool` |
+
+**The vehicle of an answer is the snapshot's.** Year, make and model are compared as stored. A transmission or wheel size
+counts only in a spelling of a closed table; trim, market and engine have no reviewed codes yet. Whatever the table does not
+know is absent, never a guess and never a filter, so a record that depends on it asks for clarification. Every word of the
+question must be on a closed list: another year, or a variant that is not the snapshot's, is `vehicle_conflict`; any other
+word or number is `clarification`. Then today's lookup runs unchanged, and all its refusals stand.
+
+Not decided here: whether Vapi resends an ID, what its timeouts are and where the IDs are in a payload (G-V3, G-V6). Every
+wrong assumption refuses.
 
 ## Adversarial tests (must pass, with real provider response shapes pinned by G-V1…G-V6)
 

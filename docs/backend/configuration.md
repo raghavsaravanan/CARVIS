@@ -120,6 +120,8 @@ phone-supplied reasons, caller-chosen IDs or exception messages. Uvicorn's own a
 - `CARVIS_VAPI_INGRESS`: `legacy` (default), the only value this build accepts. Any other value, `v2` included, refuses
   boot in every environment until the live validation (B5e). In `legacy`, `POST /v1/conversations/{id}/calls` and
   `POST /v1/calls/{id}/bind` answer 503; `/vapi-tool` is unchanged.
+- `VAPI_WEBHOOK_SECRET_PREVIOUS` (optional, M2 B5d): a second secret that version 2 of `/vapi-tool` also accepts, for a
+  rotation. `legacy` never reads it.
 
 ## Runtime roles, runtime login and JWT verification (M2 B2a)
 

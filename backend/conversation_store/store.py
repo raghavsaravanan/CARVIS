@@ -1,7 +1,7 @@
 """The PostgreSQL-backed conversation store (M2 B4; design note sections 3–6; doc 03 "Vehicle context rules").
 
-Non-serving in B4: nothing at runtime calls this store yet (B5 wires ``/vapi-tool`` and the call routes; the legacy
-in-memory ``conversation.ConversationStore`` keeps serving the protected routes until then).
+Its request-path caller is version 2 of ``/vapi-tool`` (``vapi.ingress``, M2 B5d), which no server can run before B5e; the
+legacy in-memory ``conversation.ConversationStore`` keeps serving the protected routes until then.
 
 **Transaction ownership.** Every method takes the verified principal (:class:`db.context.ProvisionedUser`), never a
 session, and opens, runs and commits its own tenant transaction (:func:`db.context.tenant_session`). It returns only
@@ -147,8 +147,11 @@ INSERT_EVIDENCE = ("INSERT INTO carvis.evidence_references (turn_id, evidence_id
 INSERT_EVENT = ("INSERT INTO carvis.webhook_events (call_id, event_key, response) "
                 "VALUES (:call, :event_key, CAST(:response AS jsonb))")
 # A replay answers only while the call is current: CURRENT_CALL, conversation open, vehicle not archived and still at the
-# snapshot's version. A plain read; it writes nothing.
-REPLAY = ("SELECT e.response FROM carvis.webhook_events AS e "
+# snapshot's version. A plain read; it writes nothing. The answer's text is only in its turn (M2 B5d; NULL for a tool
+# without one, and once it has been purged).
+REPLAY = ("SELECT e.response, t.answer_text FROM carvis.webhook_events AS e "
+          "LEFT JOIN carvis.turns AS t ON t.call_id = e.call_id AND t.tool_call_id = e.event_key "
+          "AND t.workspace_id = e.workspace_id "
           "JOIN carvis.calls AS k ON k.id = e.call_id AND k.workspace_id = e.workspace_id "
           "JOIN carvis.conversations AS c ON c.id = k.conversation_id AND c.workspace_id = k.workspace_id "
           "JOIN carvis.vehicle_snapshots AS s ON s.id = c.vehicle_snapshot_id AND s.workspace_id = c.workspace_id "
@@ -195,6 +198,11 @@ CONFIRM_CALL = ("UPDATE carvis.calls AS k SET status = 'active' "
                 f"{_OWN_OPEN_CONVERSATION}AND k.status IN ('bound', 'active') AND k.vapi_call_id = :vapi_call_id "
                 "AND k.bound_at > clock_timestamp() - interval '1 hour' RETURNING k.id")
 VAPI_CALL_TAKEN = "calls_vapi_call_id_key"
+# Before a tool call is worked on (M2 B5d). 15 seconds is more than the webhook's whole deadline.
+CALL_LEASE = ("SELECT k.status, COALESCE(k.live_until > clock_timestamp() + interval '15 seconds', false) "
+              "FROM carvis.calls AS k "
+              "JOIN carvis.conversations AS c ON c.id = k.conversation_id AND c.workspace_id = k.workspace_id "
+              "WHERE k.id = :call AND c.user_id = :u AND k.workspace_id = ANY(:ws)")
 # The actor, the time and the proof that the call is the caller's are the database's (0013).
 INSERT_BIND_CONFLICT = ("INSERT INTO carvis.audit_events (workspace_id, action, target_id, request_id) "
                         "VALUES (:wsid, 'call_bind_conflict', :call, :request_id)")
@@ -571,6 +579,31 @@ class DurableConversationStore:
         log_event(logger, logging.INFO, "call_ended", generation=generation, outcome=reason if row else "not_current")
         return row is not None
 
+    async def lease(self, user: ProvisionedUser, call_id: uuid.UUID, *,
+                    deadline: float | None = None) -> tuple[str, bool] | None:
+        """The status of the caller's own call, and whether Vapi's last answer "live" still counts for a whole request."""
+        async with self._transaction(user, deadline) as session:
+            row = (await session.execute(text(CALL_LEASE), {
+                "call": _uuid(call_id), "u": user.user_id, "ws": self._workspaces(session)})).first()
+        return (row[0], row[1]) if row is not None else None
+
+    async def confirm_live(self, user: ProvisionedUser, call_id: uuid.UUID, vapi_call_id: str, *,
+                           deadline: float | None = None) -> bool:
+        """Only right after Vapi said that this call is live: count that answer for another minute. ``False`` when the
+        call, its conversation or its vehicle is no longer current. The locks come first, in the global order: without
+        them the statement could read the version before an edit and commit after it."""
+        async with self._transaction(user, deadline) as session:
+            params = {"call": _uuid(call_id), "u": user.user_id, "ws": self._workspaces(session)}
+            row = (await session.execute(text(BIND_READ), params)).first()
+            if row is None:
+                return False
+            await session.execute(text(LOCK_VEHICLE), {"vehicle": row.vehicle_id, "wsid": row.workspace_id})
+            await session.execute(text(LOCK_CONVERSATION), {**params, "conversation": row.conversation_id})
+            result, error = await self._write(session, CONFIRM_CALL, {**params, "vapi_call_id": vapi_call_id})
+            if error is not None and _refusal(error) is None:
+                raise error
+            return error is None and result.first() is not None
+
     # -- the request path -----------------------------------------------------------------------------
 
     async def capture(self, user: ProvisionedUser, call_id: uuid.UUID, *,
@@ -725,3 +758,16 @@ class DurableConversationStore:
             row = (await session.execute(text(REPLAY), {
                 "call": call_id, "event_key": event_key, "u": user.user_id, "ws": self._workspaces(session)})).first()
         return row[0] if row is not None else None
+
+    async def read_back(self, user: ProvisionedUser, call_id: uuid.UUID, event_keys: list[str], *,
+                        deadline: float | None = None) -> dict[str, tuple[dict, str | None]]:
+        """What may be sent now (M2 B5d): the stored response and the answer's text for each key, read in one new
+        transaction; a key is missing unless the call is still current."""
+        found = {}
+        async with self._transaction(user, deadline) as session:
+            params = {"call": _uuid(call_id), "u": user.user_id, "ws": self._workspaces(session)}
+            for key in dict.fromkeys(event_keys):
+                row = (await session.execute(text(REPLAY), {**params, "event_key": _key(key)})).first()
+                if row is not None:
+                    found[key] = (row[0], row[1])
+        return found

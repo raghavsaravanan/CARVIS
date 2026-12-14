@@ -93,7 +93,8 @@ def test_no_store_method_takes_a_session_or_vehicle_fields(scratch, login, peopl
     methods = [m for name, m in inspect.getmembers(cs.DurableConversationStore, inspect.iscoroutinefunction)
                if not name.startswith("_")]
     assert {m.__name__ for m in methods} == {"create", "get", "end", "start_call", "end_call", "capture", "release",
-                                            "record_event", "update_state", "replay"}
+                                            "record_event", "update_state", "replay", "lease", "confirm_live",
+                                            "read_back"}
     for method in methods:
         parameters = list(inspect.signature(method).parameters)
         assert parameters[:2] == ["self", "user"], method.__name__
