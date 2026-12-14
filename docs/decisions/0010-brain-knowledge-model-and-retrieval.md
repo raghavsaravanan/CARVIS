@@ -31,6 +31,11 @@ accepted by the owner on 2026-11-22; PostgreSQL authority for Brain knowledge is
 
 ## Decision
 
+> **Note (2026-12-13).** [ADR-0011](0011-evidence-protocol-update-windows.md) replaces, for V1, the Qdrant projection, the control collection, the
+> comparison in both directions and the final witness in the first two points below, with
+> [`13-evidence-protocol.md`](../architecture/13-evidence-protocol.md) §3 to §5. PostgreSQL authority for knowledge is accepted (D-8). The reviewed term list of
+> 13 §3 belongs to exact retrieval and needs no R3 comparison.
+
 - One Python/FastAPI modular monolith; PostgreSQL canonical for transactions (ADR-0001, accepted) and for
   knowledge (ADR-0006, proposed); Qdrant a rebuildable projection plus the alias-independent control collection
   (ADR-0006); Vapi as conversational transport; Swift/SwiftUI on iOS. No new graph database,
@@ -60,6 +65,8 @@ accepted by the owner on 2026-11-22; PostgreSQL authority for Brain knowledge is
 
 - B7 splits into B7a–f ([`12-m2-roadmap.md`](../architecture/12-m2-roadmap.md)); no intermediate
   package serves new evidence.
+- **Note (2026-12-13), ADR-0011:** for the next points, evidence is read from PostgreSQL only, without projection or control
+  read, and rolling back after B7f means removing the pin.
 - Retrieval cost: one snapshot query, one projection read and one control read per query; the
   256-record scope limit refuses rather than truncates.
 - Untested targets (R3 thresholds, latency) stay labeled proposed until measured.
@@ -67,6 +74,8 @@ accepted by the owner on 2026-11-22; PostgreSQL authority for Brain knowledge is
   After B7f, rolling back means quarantine (`brain_unavailable`), never serving without the gate.
 
 ## Verification
+
+> **Note (2026-12-13).** The tombstone, alias-swap and restore cases are replaced by `13-evidence-protocol.md` §8, on PostgreSQL alone (ADR-0011).
 
 The authoritative-scope, tombstone, alias-swap and restore acceptance cases in
 [`07-brain.md`](../architecture/07-brain.md) ("Tests") against real PostgreSQL and a Qdrant test

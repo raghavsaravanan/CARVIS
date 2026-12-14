@@ -24,19 +24,21 @@ database restore. Evidence changes a few times a week, by hand.
 ## Decision
 
 The protocol is [`13-evidence-protocol.md`](../architecture/13-evidence-protocol.md), revision 16.1, with every changed requirement in
-its section 9 and every point in its section 11. Where 03, 04, 05, 07, 09 or 10 still say otherwise, it prevails; each package
-corrects the text that it implements.
+its section 9 and every point in its section 11. Where any architecture document, ADR-0006 or ADR-0010 still says otherwise, it
+prevails.
 
 **Limits of the acceptance (owner).**
 
 - The remaining safety risks (sections 5, 7 and 11) are accepted **only for isolated Stage S testing with synthetic evidence**.
-- Real technician use needs the separate release gate and the owner's explicit approval. The gate includes the live Vapi validation
-  with a test that late replies are discarded, tried-out incident steps for a withdrawn safety value, documented rights and a
-  qualified reviewer.
+- Real technician use needs the separate release gate and the owner's explicit approval. The gate includes successful live Vapi
+  validation, withdrawal incident procedures and the real-evidence conditions (documented rights, a qualified reviewer).
+  Recorder's detail, not the owner's words: the validation includes a test that late replies are discarded, and the incident
+  procedures are tried out.
+- The acceptance authorizes no real source, no activation and no external action.
 - The three corrections of 16.1 after the reviewed revision 16 (one update per number in the register; `load` checks before it stores; one
   wording) had no design review of their own. Their implementation is independently reviewed and tested.
 
-**Completion requirements for B7d and B7e (owner).**
+**Completion requirements for B7d (owner).** Recorder's detail: B7e's compiler carries number 3.
 
 1. Common technician shorthand, plurals and conversational filler are understood.
 2. An unclear question gets a natural clarification, and a confirmation continues it.
@@ -44,8 +46,9 @@ corrects the text that it implements.
 4. Contextual follow-ups work, and a vehicle change resets them.
 5. Understanding is measured on an evaluation suite of natural questions, with zero answers about a wrong part.
 
-The voice model may propose a meaning; only the server's reviewed list decides it. The existing targets stay (PRD: first feedback within
-2 s and a verified answer within 8 s, both at p95, on the warm path) and are not lowered because Qdrant is deferred.
+The voice model may propose a meaning; only the server's reviewed list decides it. The existing targets stay (PRD §13:
+first feedback within 2 s at p95 under defined test conditions; a verified answer within 8 s at p95 for supported warm-path
+queries) and are not lowered because Qdrant is deferred.
 
 ## Consequences
 
