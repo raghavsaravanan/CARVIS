@@ -35,6 +35,11 @@ required variable per environment at startup; staging and production refuse to b
 credential. Secrets live in Render environment groups; nothing in the repository (the CI scan stays).
 `scripts/doctor.sh` performs a preflight (versions, variables present, database and Qdrant reachable).
 
+**Database TLS (B10).** Outside local the API, the migrations, `db.runtime_login` and `db.retention` connect to
+another machine only with `sslmode=verify-full`, so the certificate and the host name are checked, and without GSS
+encryption. Only a Unix socket or a numeric loopback address is exempt. Settings and the root certificate:
+[`configuration.md`](../backend/configuration.md#postgresql-foundation-health-and-request-ids-m2-b1).
+
 ## Backups and recovery
 
 - Supabase daily backups (RPO up to 24 h) **plus** a nightly independent `pg_dump` (encrypted, stored
@@ -75,8 +80,8 @@ with it the rule that a v2 server does not start before its first pass has succe
   The alert (B10) fires when there is no such event for three hours; a pass that hangs or fails fires it too. The log
   entry `retention_purge` has `outcome` `complete` (with the number of rows), `failed` (with the error's type) or
   `not_shipped` (the database is older than `0013_retention`). Neither has content.
-- **By hand.** `python -m db.retention` runs one pass with the same code and needs only `CARVIS_DATABASE_URL`. It prints
-  the number of turns cleared, or ends with a non-zero exit code.
+- **By hand.** `python -m db.retention` runs one pass with the same code and needs only `CARVIS_DATABASE_URL` and the server's
+  `CARVIS_ENV` (unset means production). It prints the number of turns cleared, or ends with a non-zero exit code.
 - **Limits.** Text goes at 88 days, so a server may be down, or its passes may fail, for up to two days before the 90
   days of D-4 are passed. A server that is switched off for longer clears nothing: run the command. Backups keep cleared
   text until they expire themselves (B10).

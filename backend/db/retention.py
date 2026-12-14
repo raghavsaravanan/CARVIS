@@ -10,8 +10,9 @@ transaction, so a later failure never undoes it. A batch is bounded by PostgreSQ
 Each batch writes one ``retention_purge`` audit event with its count. So a complete pass always writes one with 0, and
 "no 0 for three hours" is what the alert looks for (B10). Logs carry counts and exception type names only.
 
-By hand, without a server: ``python -m db.retention`` (needs ``CARVIS_DATABASE_URL``). It prints the number of turns
-cleared, and fails with a non-zero exit code if a batch fails or the database has no ``purge_expired()``.
+By hand, without a server: ``python -m db.retention`` (needs ``CARVIS_DATABASE_URL``, and ``CARVIS_ENV`` as the server
+has it: unset means production, which requires verified TLS, :mod:`db.conninfo`). It prints the number of turns cleared,
+and fails with a non-zero exit code if a batch fails or the database has no ``purge_expired()``.
 """
 from __future__ import annotations
 
@@ -136,11 +137,14 @@ async def _command(url: DatabaseUrl) -> int:
 
 
 def main() -> int:
-    import os
+    from settings import DATABASE_URL_ENV, DatabaseConfigurationError, load_database_url
+    from webhook_auth import WebhookConfigurationError, deployment_environment
 
-    from settings import DATABASE_URL_ENV, normalize_database_url
-
-    _, url = normalize_database_url(os.getenv(DATABASE_URL_ENV))
+    try:
+        _, url = load_database_url(DATABASE_URL_ENV, deployment_environment())
+    except (DatabaseConfigurationError, WebhookConfigurationError) as error:  # these name settings and rules only
+        print(error, file=sys.stderr)
+        return 2
     if url is None:
         print(f"{DATABASE_URL_ENV} is not a supported PostgreSQL URL.", file=sys.stderr)
         return 2

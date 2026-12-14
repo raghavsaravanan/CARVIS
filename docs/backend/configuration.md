@@ -100,6 +100,16 @@ phone-supplied reasons, caller-chosen IDs or exception messages. Uvicorn's own a
 
   The login needs `CREATE` on the database and `CREATEROLE` (or superuser). Nothing runs migrations
   automatically on deploy.
+- **Verified TLS outside `local` (M2 B10).** For both URLs the effective `sslmode` (URL parameter, else
+  `PGSSLMODE`) must be `verify-full`. The one exception: every target is this machine, that is, a Unix socket or a
+  numeric loopback address. A host name, `localhost` included, counts as this machine only with its own loopback
+  `hostaddr`. Where TLS is required, `gssencmode` (else `PGGSSENCMODE`) may only be unset or `disable`, and CARVIS
+  connects with `disable`. Otherwise the API refuses to boot, and the migrations, `db.runtime_login` and
+  `db.retention` refuse to connect; the error names the setting and the rule, never a value. These three commands
+  read `CARVIS_ENV` too, and unset means production.
+- `verify-full` needs the root certificate of the server's CA: give its file in `sslrootcert` (or `PGSSLROOTCERT`);
+  without one libpq refuses to connect. For example:
+  `postgresql://…@db.example.com/postgres?sslmode=verify-full&sslrootcert=/etc/carvis/db-ca.crt`.
 - Every response carries exactly one `X-Request-ID`: a caller's value if it is a single UUID
   (normalized to 32 lowercase hex), otherwise a new one.
 - Real-PostgreSQL tests (`backend/tests/test_b1_migrations.py`) need a throwaway PostgreSQL 16+ server's
@@ -197,8 +207,9 @@ about 30,000 records by the 4 MB size of an update.
 
   Both refuse an unsafe login (superuser, `BYPASSRLS`, `CREATEROLE`, `CREATEDB`, replication, owning
   any object or the database, holding any ACL or default ACL, role settings, other memberships or
-  members) and name the failed conditions only. The login's credential is created by the deployment
-  and never enters the repository.
+  members) and name the failed conditions only. One member is accepted: the migration login, with the
+  automatic ADMIN-only membership it has when it created the runtime login itself, as on Supabase (doc 04,
+  "Roles"). The login's credential is created by the deployment and never enters the repository.
 - `/readyz` now reads the version table as `carvis_app` (`SET LOCAL ROLE`). Outside `local` it also
   runs the same runtime-login check on the connected login, so a superuser, `BYPASSRLS` or otherwise
   unsafe login, or one that may not switch to `carvis_app`, reports `database_misconfigured`. Runtime

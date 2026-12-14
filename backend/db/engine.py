@@ -11,6 +11,7 @@ server and behind any pooler mode. ``hide_parameters`` keeps bound values out of
 
 from __future__ import annotations
 
+import psycopg
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session, sessionmaker
@@ -23,27 +24,36 @@ APP_POOL_TIMEOUT_SECONDS = 5
 CONNECT_TIMEOUT_SECONDS = 2
 
 
+def libpq_conninfo(url: DatabaseUrl) -> str:
+    """The URL as a plain libpq ``postgresql://`` connection string for psycopg."""
+    return make_url(url.reveal()).set(drivername="postgresql").render_as_string(hide_password=False)
+
+
+def connect(url: DatabaseUrl, **options) -> psycopg.Connection:
+    """One synchronous connection: the API engine, the migrations and the login command all use this.
+
+    libpq gets the very string that :mod:`db.conninfo` checked. SQLAlchemy would read the URL in its own way (it keeps
+    ``%2F`` in a host, and every one of several ``host`` parameters) and could reach a server that was not checked.
+    """
+    return psycopg.connect(libpq_conninfo(url), prepare_threshold=None, **options)
+
+
 def create_app_engine(url: DatabaseUrl) -> Engine:
     return create_engine(
-        url.reveal(),
+        "postgresql+psycopg://",
+        creator=lambda: connect(url, connect_timeout=CONNECT_TIMEOUT_SECONDS),
         pool_size=APP_POOL_SIZE,
         max_overflow=APP_MAX_OVERFLOW,
         pool_timeout=APP_POOL_TIMEOUT_SECONDS,
         pool_pre_ping=True,
         pool_reset_on_return="rollback",
         hide_parameters=True,
-        connect_args={"connect_timeout": CONNECT_TIMEOUT_SECONDS, "prepare_threshold": None},
     )
 
 
 def create_session_factory(engine: Engine) -> sessionmaker[Session]:
     """One unit of work per session; no autocommit sessions (doc 04, "Pooling")."""
     return sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
-
-
-def libpq_conninfo(url: DatabaseUrl) -> str:
-    """The URL as a plain libpq ``postgresql://`` connection string for psycopg."""
-    return make_url(url.reveal()).set(drivername="postgresql").render_as_string(hide_password=False)
 
 
 # --- Request-path async engine (M2 B2a) ----------------------------------------------------------

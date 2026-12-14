@@ -10,7 +10,8 @@ source those guards read, so settings and guards can never see different environ
 local would refuse boot on the current deployment. A missing or invalid URL never produces
 readiness (``/readyz`` answers 503). Outside local an invalid URL refuses boot. Supported schemes
 (``postgresql``, ``postgres``, ``postgresql+psycopg``) are normalized to the psycopg 3 driver;
-nothing about hosts, ports, TLS, poolers or issuers is assumed, and query parameters pass through.
+nothing about hosts, ports, poolers or issuers is assumed, and query parameters pass through. Outside
+local, :func:`load_database_url` requires verified TLS to any other machine (M2 B10; :mod:`db.conninfo`).
 
 No setting value is ever logged or placed in an exception: errors name the setting only, and the
 URL is held in :class:`DatabaseUrl`, whose ``repr`` and ``str`` are redacted.
@@ -113,6 +114,25 @@ def normalize_database_url(raw: str | None,
     if normalized is None:
         return "invalid", None
     return "configured", DatabaseUrl(normalized)
+
+
+def load_database_url(name: str, environment: str) -> tuple[DatabaseStatus, DatabaseUrl | None]:
+    """The URL in the setting ``name``, ready to connect with. Every CARVIS connection starts here: the API, the
+    migrations, ``db.runtime_login`` and ``db.retention``. Outside local a URL that breaks the TLS rule raises."""
+    status, url = normalize_database_url(os.getenv(name))
+    if url is None or environment == LOCAL:
+        return status, url
+    from sqlalchemy.engine import make_url
+
+    from db.conninfo import ConnectionConfigError, verified_tls_parameters
+    from db.engine import libpq_conninfo
+
+    try:
+        parameters = verified_tls_parameters(libpq_conninfo(url))
+    except ConnectionConfigError as exc:
+        raise DatabaseConfigurationError(f"{name}: {exc}") from None
+    secured = make_url(url.reveal()).update_query_dict(parameters)
+    return status, DatabaseUrl(secured.render_as_string(hide_password=False))
 
 
 @dataclass(frozen=True)
@@ -226,7 +246,7 @@ def load_settings() -> Settings:
     environment = require_webhook_secret_at_boot()
     require_legacy_ingress()
     local_defaults = tuple(require_explicit_configuration_at_boot(environment))
-    status, url = normalize_database_url(os.getenv(DATABASE_URL_ENV))
+    status, url = load_database_url(DATABASE_URL_ENV, environment)
     if status == "invalid" and environment != LOCAL:
         raise DatabaseConfigurationError(f"{DATABASE_URL_ENV} is not a supported PostgreSQL URL.")
     auth = load_auth_settings(environment)
