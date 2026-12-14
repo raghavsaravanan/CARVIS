@@ -156,7 +156,7 @@ Physical tables are those of B7a-1 (`0011_knowledge`, [03](03-data-model.md)) an
 - **Specification:** subject, operation, property, position, raw and decimal value, unit, range,
   limit, tolerance or ordered torque-angle sequence, conditions and warnings, at source precision. In a table the raw
   value is the whole cell of a named column, with the one unit that its cell, header or unit column gives. The row stands
-  directly under that header in one cited fragment, so a fragment serves one row until B7b-2 keeps a table's structure. A form that the contract does not know is refused.
+  directly under that header (Markdown's one rule line may stand between) in one cited fragment, so a fragment serves one row until B7b-2 keeps a table's structure. A form that the contract does not know is refused.
   Only deterministic, explicitly supported unit conversions.
 - **Procedure:** prerequisites, tools, warnings, ordered steps, conditional branches, dependencies
   and linked specifications; completeness is checked as a group.

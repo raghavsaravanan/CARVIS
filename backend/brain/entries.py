@@ -273,9 +273,12 @@ def _has_row(fragment: str, row: str) -> bool:
 
 def _has_table_row(fragment: str, header: str, row: str) -> bool:
     """``row`` stands directly under ``header``, on the first lines of ``fragment``, so the header's names and units are the
-    row's. Any line between them could be the header of another table, so each cited row has its own fragment."""
+    row's. Any line between them could be the header of another table, so each cited row has its own fragment. Only
+    Markdown's one rule line, as wide as the header, may stand there."""
     lines = [_cells(line) for line in fragment.splitlines()]
-    return [cells for cells in lines if not all(map(_RULE.fullmatch, cells))][:2] == [_cells(header), _cells(row)]
+    if len(lines) > 1 and len(lines[1]) == len(lines[0]) and all(map(_RULE.fullmatch, lines[1])):
+        del lines[1]
+    return lines[:2] == [_cells(header), _cells(row)]
 
 
 def _holds(fragment: str, quoted: str) -> bool:

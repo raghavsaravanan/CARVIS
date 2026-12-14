@@ -201,11 +201,27 @@ HEADER, ROW = "Fastener | Torque (N·m)", "Wheel nut | 143"
     (f"{HEADER}\n{ROW}", True), (f"| {HEADER} |\n| --- | :-: |\n| {ROW} |", True), (f"{HEADER}\n{ROW}\nPan bolt | 20", True),
     (f"Fastener | Width (mm)\n{ROW}", False), (f"{ROW}\n{HEADER}", False), (HEADER, False), ("", False),
     *((f"{HEADER}\n{between}\n{ROW}", False) for between in (
-        "Pan bolt | 20", "Fastener | Width (mm)", "Part | 17", "Part | -", "In in-lb | ", "", "Torques in in-lb")),
+        "Pan bolt | 20", "Fastener | Width (mm)", "Part | 17", "Part | -", "In in-lb | ", "", "Torques in in-lb", "---", "--- | --- | ---", "--- | ---\n--- | ---")),
+    (f"--- | ---\n{HEADER}\n{ROW}", False),
     (f"Widths | (mm)\n{HEADER}\n{ROW}", False),
 ])
 def test_a_row_belongs_to_the_header_directly_above_it(fragment, holds):
     assert _has_table_row(fragment, HEADER, ROW) is holds
+
+
+@pytest.mark.parametrize("between,accepted", [
+    ("--- | --- | ---", True), ("---", False), ("--- | --- | ---\n--- | --- | ---", False),
+])
+def test_only_one_rule_line_as_wide_as_the_header_stands_above_a_row(between, accepted):
+    draft = json.loads(FIRST.read_bytes())
+    table = draft["fragments"][0]
+    header, row = table["original_text"].splitlines()
+    table["original_text"] = f"{header}\n{between}\n{row}"
+    if accepted:
+        build(Draft.model_validate_json(dumped(draft)), b"", SCOPE)
+    else:
+        with pytest.raises(Refused, match="its row is not directly under its header"):
+            build(Draft.model_validate_json(dumped(draft)), b"", SCOPE)
 
 
 @pytest.mark.parametrize("header,between,row", [
