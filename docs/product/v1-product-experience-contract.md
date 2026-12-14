@@ -36,7 +36,7 @@
 | D-09 | Brain dashboard is internal/read-only and optional before the technician pilot | **Approved by the owner on 2026-12-11** (roadmap D-10) | Coverage can initially be inspected with CLI/report |
 | D-10 | Pilot sources must be specifically authorized for CARVIS's intended processing and presentation | **Required by PRD** | ALLDATA subscription is not permission to copy/index |
 | D-11 | Provider-agnostic auth contracts; OIDC and database vendors | **Resolved:** database store PostgreSQL (ADR-0001, owner 2026-11-22); OIDC issuer Supabase Auth (ADR-0002, owner 2026-11-23, roadmap D-2); auth contracts stay provider-agnostic | Define experience before implementation |
-| D-12 | Duration of conversation history, transcripts, feedback and raw audio retention | **Resolved** by roadmap D-4 and accepted ADR-0009 (owner, 2026-12-11 and 2026-12-13): transcript text 90 days then metadata only, no raw audio storage, audit logs one year, 30-day deletion grace. Feedback is kept until the user deletes it or the account | Consent, deletion and vendor settings required |
+| D-12 | Duration of conversation history, transcripts, feedback and raw audio retention | **Resolved** by roadmap D-4 and accepted ADR-0009 (owner, 2026-12-11 and 2026-12-13): transcript text 90 days then metadata only, no raw audio storage, audit logs one year, 30-day deletion grace. Feedback is kept until the user deletes it or the account; its optional comment text for 90 days | Consent, deletion and vendor settings required |
 
 **Change-control rule:** If a proposed default is rejected, change this contract and its entity/API implications **before** asking Claude to implement the database. Do not silently expand V1.
 

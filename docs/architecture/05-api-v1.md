@@ -1,8 +1,7 @@
 # 05 — Versioned iOS/backend API (`/v1`)
 
-Status: **proposed until M2 B2c merges with the iOS side's explicit agreement recorded by the owner**
-([ADR-0004](../decisions/0004-api-versioning-and-error-envelope.md)); from then on it is frozen as marked
-below. Each part is **frozen** (changes only additively, as in "Conventions") or **provisional** (may still
+Status: frozen as marked below, per endpoint and under the rule of 2026-12-13
+([ADR-0004](../decisions/0004-api-versioning-and-error-envelope.md), owner note). Each part is **frozen** (changes only additively, as in "Conventions") or **provisional** (may still
 change). Owner, 2026-12-13: an endpoint freezes when the iOS checks decode its shared fixtures in CI; this replaces a separate agreement
 per endpoint. A breaking change to a frozen endpoint still needs explicit reconciliation.
 The iOS and platform worktrees agree on this document before either side implements against it

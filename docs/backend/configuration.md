@@ -207,8 +207,8 @@ phone-supplied reasons, caller-chosen IDs or exception messages. Uvicorn's own a
 
 ## Versioned API `/v1` (M2 B2c)
 
-Contract: [`05-api-v1.md`](../architecture/05-api-v1.md); it is proposed until B2c merges with the iOS
-side's agreement recorded by the owner. Implemented: `GET /v1/me`, `GET /v1/workspaces`.
+Contract: [`05-api-v1.md`](../architecture/05-api-v1.md); an endpoint freezes when the iOS
+checks decode its shared fixtures. Implemented: `GET /v1/me`, `GET /v1/workspaces`.
 
 - **Configuration.** `/v1` answers 503 `service_unavailable` until both the issuer settings
   (`CARVIS_AUTH_ISSUER`, `CARVIS_AUTH_AUDIENCE`, `CARVIS_AUTH_JWKS_URL`) and `CARVIS_DATABASE_URL` are set

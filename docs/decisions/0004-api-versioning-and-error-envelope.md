@@ -41,3 +41,8 @@ routes remain available until retired.
 
 OpenAPI snapshot test; per-route negative tenant tests; iOS contract fixtures decode in the pure Swift
 checks.
+
+## Owner note (2026-12-13)
+
+Shared contract tests replace the recorded iOS agreement per endpoint: an endpoint freezes when the iOS checks decode its shared fixtures
+in CI. Breaking changes still require explicit reconciliation.

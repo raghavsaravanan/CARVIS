@@ -1,6 +1,6 @@
 # 0009. Retention and privacy
 
-- **Status:** accepted (owner: the four D-4 values on 2026-12-11, the other defaults on 2026-12-13 with the ownership transfer below)
+- **Status:** accepted (owner: the four D-4 values on 2026-12-11, the other defaults on 2026-12-13 on condition of a safe ownership transfer; its definition below is proposed)
 - **Date:** 2026-11-15
 - **Resolves:** contract D-12
 - **Supersedes:** none
@@ -54,12 +54,12 @@ work is assigned in [`12-m2-roadmap.md`](../architecture/12-m2-roadmap.md) (B5, 
 
 ## Owner note (2026-12-13)
 
-The remaining defaults are accepted, with the condition: "define a safe ownership-transfer path for users who are the sole owner of a
-workspace." Engineering's definition of that path, reviewed and built in B8:
+The remaining defaults are accepted (a feedback's optional comment text keeps its own limit of 90 days, owner, 2026-12-12), with the condition: "define a safe ownership-transfer path for users who are the sole owner of a
+workspace." Proposed definition, **not yet accepted**; the owner confirms it with B8's design:
 
 1. The only owner of a shop workspace with other active members offers ownership to one of them. Only that member can accept, signed in,
    within 7 days. Acceptance changes both roles in one transaction and is audited. A shop never has no owner.
 2. Until then account deletion is refused and says why. An operator or the server never picks a new owner.
-3. If nobody accepts, the owner can close the shop instead, so nobody is kept from deleting an account. The members are told, and any active
-   member can still take ownership during the 30-day grace period. Otherwise the shop is purged with the account.
+3. If nobody accepts, the owner can close the shop instead, so nobody is kept from deleting an account. The members are told, and the owner can still hand
+   it over to a member during the 30-day grace period. Otherwise the shop is purged with the account.
 4. A shop without other active members is deleted with the account after a clear confirmation.

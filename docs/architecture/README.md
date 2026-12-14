@@ -9,7 +9,7 @@ Authority: this set refines, and never overrides, [`../PRD.md`](../PRD.md) and t
 [V1 Product Experience Contract](../product/v1-product-experience-contract.md) (§7 data/access, §8
 V1 boundary, §11 M1 deliverables). Contract decision D-11 (identity/database vendors) is resolved by accepted ADR-0001 and ADR-0002,
 and the store half of D-08 (single transactional store) by accepted ADR-0001. D-12 (retention)
-is partly resolved by roadmap D-4 (owner, 2026-12-11); the rest of ADR-0009, including feedback retention, remains a **proposal**.
+is resolved by roadmap D-4 and accepted ADR-0009 (owner, 2026-12-11 and 2026-12-13).
 
 ## Evidence labels
 
@@ -57,8 +57,8 @@ architecture that scales without fundamental redesign, nothing more than necessa
 
 Decision records: [`../decisions/`](../decisions/) 0001–0010. ADR-0001 was accepted by the owner on
 2026-11-22 and ADR-0002 to ADR-0004 on 2026-11-23. On 2026-12-11 the owner accepted ADR-0006 as amended by ADR-0010
-at the architectural level (detailed evidence protocol still proposed, D-13) and ADR-0009 for the D-4 retention values
-only; ADR-0005, ADR-0007 and ADR-0008 remain `proposed`. Each record's status line is authoritative.
+at the architectural level (detailed evidence protocol still proposed, D-13) and ADR-0009 for the D-4 retention values;
+on 2026-12-13 the rest of ADR-0009. ADR-0005, ADR-0007 and ADR-0008 remain `proposed`. Each record's status line is authoritative.
 
 ## Scope guard for V1
 
