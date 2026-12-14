@@ -25,9 +25,9 @@ from tests.test_b2c_v1_postgres import run
 from tests.test_b4_migration import (add_turn, admin, app, archive, chain, ctx, driver, end_conversation,  # noqa: F401
                                      login, people, refused, tenant_connection, wait_until_blocked)
 from tests.test_b6_history import headers, without_request_id
-from tests.test_b6_migration import tenant_only_policies
+from tests.test_b6_migration import made_up_citations, tenant_only_policies
 
-HEAD = "0010_transcript_isolation"
+HEAD = "0014_call_bind"  # the store's statements need the columns of 0014 (M2 B5c)
 KINDS = ("incorrect", "unhelpful", "missing")
 FINGERPRINT = "a" * 64
 TENANT = "workspace_id = ANY (nullif(current_setting('app.workspace_ids', true), '')::uuid[])"
@@ -36,6 +36,7 @@ TENANT = "workspace_id = ANY (nullif(current_setting('app.workspace_ids', true),
 @pytest.fixture
 def head(scratch, migrator):
     ok(run_alembic(migrator, "upgrade", HEAD))
+    made_up_citations(scratch)
     return migrator
 
 

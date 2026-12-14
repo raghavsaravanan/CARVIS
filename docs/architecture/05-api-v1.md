@@ -76,8 +76,7 @@ detail). Responses the ASGI server generates before the application runs (for ex
 | 503 | `service_unavailable` | true | Issuer keys, database or configuration unavailable; try later |
 | other 4xx / 5xx | `validation_failed` / `server_error` | false | Any other status |
 
-Domain codes added by later packages: `vehicle_unconfirmed`, `bind_unverified`, `call_not_ready`,
-`stale_generation`, `brain_unavailable`. A refusal of a technical question is a **successful answer
+Domain codes added by later packages: `vehicle_unconfirmed`, `call_not_ready`, `brain_unavailable`. A refusal of a technical question is a **successful answer
 outcome**, not an HTTP error (see turns below).
 
 Garage codes (B3b):
@@ -97,6 +96,15 @@ Conversation codes (B5b), not retryable, no `details`: 409 `snapshot_stale` (the
 confirm it again) and 409 `conversation_conflict` (another open conversation could not be ended, for example one in a
 workspace the caller has left).
 
+Call codes (B5c), no `details`:
+
+| Status | `code` | `retryable` | When |
+| --- | --- | --- | --- |
+| 409 | `conversation_ended` | false | A call is started in a conversation that has ended |
+| 403 | `bind_unverified` | true, until `bind_expires_at` | Vapi did not confirm the call, or the nonce is not this call's or has expired |
+| 409 | `stale_generation` | false | The call is over: ended, superseded, its vehicle changed, or more than an hour old. Start a new one |
+| 409 | `bind_conflict` | false | The call or the Vapi call is already connected to another |
+
 Feedback code (B6b): 409 `feedback_exists`, not retryable, no `details`: the answer already has the caller's report.
 
 **Additive envelope field (B3b, ADR-0004):** `error.details` is an optional object, present only for the codes that
@@ -115,9 +123,9 @@ list it above. Its values are server-chosen (an ID or a reason code), never call
 | `POST /v1/vehicles/decode` | NHTSA vPIC decode (owner-approved, 2026-11-25), user-scoped: `{vin, model_year?}` → a **provisional** proposal `{vin, provider, provisional: true, proposal: {year, make, model, attributes}, warnings[]}`. Nothing is persisted or cached; empty or placeholder provider values are `unknown`, never `not_applicable`. `warnings` is empty only when vPIC reports its sole clean code `0`; any other `ErrorCode` (blank included) gives de-duplicated `{code, message}` warnings with fixed messages (`code` is 1–4 digits or `other`; provider text is never passed on), and a response with more than 8 distinct codes is `decoder_unavailable`. 422 `vin_invalid`; 429 `rate_limited`; 503 `decoder_unavailable` | Provisional (provider) |
 | `POST /v1/vehicles/{id}/confirm` | Creates the immutable `vehicle_snapshot`, the only way to establish vehicle context; body `{version}`; binds to the vehicle version the technician saw; refuses an archived vehicle; only a vehicle in the selected workspace | Provisional (B3b) |
 | `POST /v1/conversations`; `GET /v1/conversations`; `GET /v1/conversations/{id}` | Lifecycle, history list and detail; a conversation is bound to one confirmed vehicle snapshot for its whole life, and a vehicle switch ends it; history detail shows each turn with its own vehicle snapshot (vehicle and resolved configuration). B6a: workspace-scoped, the caller's own conversations only (another user's, another workspace's, unknown and malformed IDs are one 404). List: page of `{id, status: open \| ended, end_reason, created_at, last_activity_at, ended_at, vehicle: {vehicle_id, snapshot_id, year, make, model}, turn_count, preview}`, newest first by conversation ID (UUIDv7, creation time to the millisecond; conversations created in the same millisecond keep a stable but unspecified relative order); `preview` is at most 120 characters of the first question still held, else null; no title is stored. Detail: `{id, status, end_reason, created_at, last_activity_at, ended_at, vehicle, turns}`, with `vehicle` the full snapshot, which is the snapshot of every turn in it, and `turns: {items, next_cursor}`, the turns in asking order (call generation, then sequence), paged by `cursor` and `limit` (the turn cursor is an opaque 11-character position). Each turn also carries `feedback`, the caller's own report `{id, kind, created_at}` or null (B6b, additive). Only `cursor` and `limit` are read, each at most once; other query parameters are ignored. `POST` (B5b): body `{vehicle_snapshot_id}` and nothing else, optional `Idempotency-Key`; 201 with the list's item (`turn_count` 0, `preview` null). It ends the caller's other open conversations and their calls in the same transaction. A snapshot that is unknown or not in the selected workspace is 404; 409 `snapshot_stale`, `vehicle_archived` or `conversation_conflict`; at most 20 per user and minute, then 429. A replayed key returns the stored 201 and ends nothing, so its `status` may be out of date: read it with GET | Provisional (list and detail B6a; `POST` B5b; schema and store B4) |
-| `POST /v1/conversations/{id}/calls` | Starts a call generation; returns `{call_id, generation, vapi_variables, bind_nonce, bind_expires_at}` | Provisional (D-9, G-V1…G-V6) |
-| `POST /v1/calls/{id}/bind` | Body `{vapi_call_id, bind_nonce}`; see [06-vapi-ingress.md](06-vapi-ingress.md) | Provisional (D-9) |
-| `POST /v1/calls/{id}/end` | Ends a call | Provisional (D-9) |
+| `POST /v1/conversations/{id}/calls` | Starts a call generation in the caller's open conversation and supersedes its open call; 201 `{call_id, generation, vapi_variables, bind_nonce, bind_expires_at}`. Not idempotent: the nonce is stored only as a hash, so a retry starts another call, and an `Idempotency-Key` is ignored. Shares the limit of `POST /v1/conversations`. 503 until the version 2 Vapi path is on (B5e) | Provisional (B5c; D-9, G-V1…G-V6) |
+| `POST /v1/calls/{id}/bind` | Body `{vapi_call_id, bind_nonce}` and nothing else; 200 `{"status": "bound"}` after two checks with Vapi, within 10 s; see [06-vapi-ingress.md](06-vapi-ingress.md). Safe to repeat: a bind that already happened is confirmed again. 503 until B5e | Provisional (B5c; D-9) |
+| `POST /v1/calls/{id}/end` | Ends the caller's call: 204, also if it was already over | Provisional (B5c; D-9) |
 | `GET /v1/turns/{id}` | Answer with `outcome`, `refusal_reason`, the turn's own vehicle snapshot (vehicle and resolved configuration), `evidence[]` (document, page, revision, conditions, status). B6a delivers `{id, conversation_id, created_at, outcome, refusal_reason, question_text, answer_text, text_available, evidence[], vehicle}` (the same turn shape as the detail's items, plus `vehicle`), with `evidence[]` items `{ordinal, evidence_id, version, status}` in citation order, exactly as recorded with the answer (never a later version). B6b adds `feedback`, the caller's own report `{id, kind, created_at}` or null. `status` is `unresolved` in B6: this server version does not resolve the source record, revision or review state, and the app must not show any evidence as verified; document, page, revision and conditions, and further `status` values, are added by B7f (additive). `question_text`/`answer_text` are null when no text is held; `text_available: false` means no text is held, without saying whether it was never recorded or removed under the 90-day rule (B8 owns that distinction) | Provisional (Brain evidence, D-13) |
 | `POST /v1/turns/{id}/feedback`; `DELETE /v1/turns/{id}/feedback` | Report incorrect, unhelpful or missing information on one of your own turns; the vehicle is taken from the authorized turn, never from the request. POST: body `{kind: incorrect \| unhelpful \| missing}` and nothing else, optional `Idempotency-Key`; 201 `{id, turn_id, kind, created_at}`; one report per turn, otherwise 409 `feedback_exists`. To change a category, delete the report and send a new one. DELETE: 204 whether or not a report existed; it also deletes the key the report was sent with. A key sent after a DELETE creates a new report. When the user deletes a report, discard any feedback request for that turn that is still waiting to be retried. Deleting feedback needs a current membership of its workspace; after a membership ends, account deletion (B8) removes it (O-13). Another user's, another workspace's, unknown and malformed turn IDs are one 404. The optional comment (P13) comes with B8 | Provisional (B6b) |
 | `GET /v1/coverage` | What CARVIS covers (screen P02) | Provisional |
@@ -129,11 +137,10 @@ list it above. Its values are server-chosen (an ID or a reason code), never call
 
 ```http
 POST /v1/conversations/7f…/calls
-Idempotency-Key: 3b9c…
 
 201 Created
 {"call_id": "01JD…", "generation": 3, "bind_nonce": "k2…(256-bit, single use)",
- "bind_expires_at": "2026-11-16T14:00:30Z",
+ "bind_expires_at": "2026-11-16T14:01:00Z",
  "vapi_variables": {"carvis_call_id": "01JD…", "bind_nonce": "k2…"}}
 ```
 

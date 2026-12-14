@@ -87,9 +87,15 @@ FEEDBACK_EXISTS = ErrorCode("feedback_exists", 409, False, "Feedback already exi
 SNAPSHOT_STALE = ErrorCode("snapshot_stale", 409, False, "The vehicle has changed. Confirm it again.")
 CONVERSATION_CONFLICT = ErrorCode("conversation_conflict", 409, False,
                                   "Another conversation is still open and could not be ended.")
+# M2 B5c
+CONVERSATION_ENDED = ErrorCode("conversation_ended", 409, False, "The conversation has ended.")
+STALE_GENERATION = ErrorCode("stale_generation", 409, False, "This call is over. Start a new one.")
+BIND_CONFLICT = ErrorCode("bind_conflict", 409, False, "This call cannot be connected.")
+BIND_UNVERIFIED = ErrorCode("bind_unverified", 403, True, "The call could not be confirmed. Try again.")
 DOMAIN_CODES = (VIN_INVALID, VEHICLE_VIN_EXISTS, VEHICLE_ARCHIVED_VIN, VEHICLE_ARCHIVED, VEHICLE_NOT_ARCHIVED,
                 VEHICLE_VERSION_CONFLICT, IDEMPOTENCY_KEY_REUSED, DECODER_UNAVAILABLE, FEEDBACK_EXISTS,
-                SNAPSHOT_STALE, CONVERSATION_CONFLICT)
+                SNAPSHOT_STALE, CONVERSATION_CONFLICT, CONVERSATION_ENDED, STALE_GENERATION, BIND_CONFLICT,
+                BIND_UNVERIFIED)
 _BY_STATUS = {code.status: code for code in CODES}
 
 # Reason codes are for logs only, never for the response body.
@@ -105,7 +111,10 @@ REASONS = ("v1_not_started", "auth_unconfigured", "database_unconfigured", "miss
            # M2 B6b
            "feedback_exists",
            # M2 B5b
-           "snapshot_not_found", "snapshot_stale", "conversation_conflict", "conversation_rate_limited")
+           "snapshot_not_found", "snapshot_stale", "conversation_conflict", "conversation_rate_limited",
+           # M2 B5c
+           "ingress_not_v2", "conversation_ended", "call_not_found", "stale_generation", "bind_conflict",
+           "bind_unverified", "bind_rate_limited")
 register_values("reason", REASONS)
 
 

@@ -35,9 +35,13 @@ timestamps, `GET /call/{id}` contents, `X-Call-Id`, Zero-Data-Retention behavior
 server-created call, retry semantics. This record stays provisional on those points until a real
 staging call validates them (decision D-9).
 
+**Provisionally approved for B5c (owner, 2026-12-13), until the live validation:** Vapi is asked twice, before and
+after the bind is written, and then again whenever the last answer is 60 s old. A call whose end never
+reaches CARVIS therefore stays usable for at most 60 s.
+
 ## Consequences
 
-One extra provider call at bind time (3 s timeout); bind failures are retryable. Rollback: the
+Two provider calls at bind time (3 s timeout each); bind failures are retryable. Rollback: the
 Track A hardening (fail-closed secret, no rebind) remains independent of this record.
 
 ## Verification

@@ -25,12 +25,12 @@ from tests.test_b4_migration import (add_call, add_snapshot, add_vehicle, call_r
 
 RESPONSE = {"status": "answered", "answer": "Torque the caliper bolts to the reviewed value.", "source_grounded": True}
 
-HEADS = ("0007_conversations", "0010_transcript_isolation")
+HEADS = ("0014_call_bind",)  # the store's statements need the columns of 0014 (M2 B5c)
 
 
 @pytest.fixture(params=HEADS)
 def head(request, scratch, migrator):
-    """Every test runs under B4's workspace-wide read policies and under the owner-only ones (M2 B5a, T-N8-8)."""
+    """The shipped schema. Until M2 B5c these tests ran at 0007 too, under B4's workspace-wide read policies (T-N8-8)."""
     ok(run_alembic(migrator, "upgrade", request.param))
     return migrator
 

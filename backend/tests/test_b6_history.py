@@ -25,15 +25,16 @@ from tests.test_b4_concurrency import RESPONSE, principal, run_store
 from tests.test_b4_migration import (add_snapshot, add_vehicle, admin, app, chain, ctx, driver,  # noqa: F401
                                      login, people, tenant_connection)
 from tests.test_b4_store import NoSql, U, fake_capture
-from tests.test_b6_migration import DIGEST, ref_in, tenant_only_policies, turn_in  # noqa: F401
+from tests.test_b6_migration import DIGEST, made_up_citations, ref_in, tenant_only_policies, turn_in  # noqa: F401
 
-HEAD = "0010_transcript_isolation"
+HEAD = "0014_call_bind"  # the store's statements need the columns of 0014 (M2 B5c)
 ZERO = "00000000-0000-7000-8000-000000000000"
 
 
 @pytest.fixture
 def head(scratch, migrator):
     ok(run_alembic(migrator, "upgrade", HEAD))
+    made_up_citations(scratch)
     return migrator
 
 

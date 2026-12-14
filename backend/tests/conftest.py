@@ -31,3 +31,20 @@ def _no_live_vpic(monkeypatch):
         original(self, client, base_url, *args, **kwargs)
 
     monkeypatch.setattr(vpic.VpicDecoder, "__init__", guarded)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_vapi(monkeypatch):
+    """Structural guard (M2 B5c): no test may build a Vapi client that could reach Vapi (D-9)."""
+    import httpx
+
+    from vapi import client as vapi
+
+    original = vapi.VapiClient.__init__
+
+    def guarded(self, client, *args, **kwargs):
+        if not isinstance(getattr(client, "_transport", None), httpx.MockTransport):
+            pytest.fail("a test built a Vapi client that could reach the live service")
+        original(self, client, *args, **kwargs)
+
+    monkeypatch.setattr(vapi.VapiClient, "__init__", guarded)

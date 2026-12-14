@@ -22,6 +22,9 @@ breaks either rule is ``invalid``. It also adds the optional, transitional issue
 (``CARVIS_AUTH_ISSUER``, ``CARVIS_AUTH_AUDIENCE``, ``CARVIS_AUTH_JWKS_URL``; ADR-0002): all unset means
 auth is unconfigured; a partial set, or a JWKS URL that is not ``https://``, refuses boot outside
 local. B2c uses them for ``/v1``; while unset ``/v1`` answers 503.
+
+M2 B5c adds ``CARVIS_VAPI_INGRESS``. Until the second version of the Vapi path has been validated live (B5e), its only
+value is ``legacy``, the default; anything else, ``v2`` included, refuses boot in every environment.
 """
 
 from __future__ import annotations
@@ -148,6 +151,7 @@ def load_auth_settings(environment: str, environ: Mapping[str, str] | None = Non
 
 VIN_DECODER_ENV = "CARVIS_VIN_DECODER"
 VPIC_BASE_URL_ENV = "CARVIS_VPIC_BASE_URL"
+VAPI_INGRESS_ENV = "CARVIS_VAPI_INGRESS"
 
 
 class DecoderConfigurationError(RuntimeError):
@@ -190,6 +194,16 @@ def load_decoder_settings(environment: str, environ: Mapping[str, str] | None = 
     return DecoderSettings(kind, base if kind == "vpic" else "")
 
 
+class IngressConfigurationError(RuntimeError):
+    """The Vapi ingress setting is not one this build can run. Names the setting only."""
+
+
+def require_legacy_ingress(environ: Mapping[str, str] | None = None) -> None:
+    environ = os.environ if environ is None else environ
+    if (environ.get(VAPI_INGRESS_ENV) or "legacy").strip() != "legacy":
+        raise IngressConfigurationError(f"{VAPI_INGRESS_ENV} must be legacy or unset: version 2 has not been validated.")
+
+
 @dataclass(frozen=True)
 class Settings:
     environment: str
@@ -208,6 +222,7 @@ class Settings:
 def load_settings() -> Settings:
     """Validate startup configuration; refuse to boot when a fail-closed rule is violated."""
     environment = require_webhook_secret_at_boot()
+    require_legacy_ingress()
     local_defaults = tuple(require_explicit_configuration_at_boot(environment))
     status, url = normalize_database_url(os.getenv(DATABASE_URL_ENV))
     if status == "invalid" and environment != LOCAL:
