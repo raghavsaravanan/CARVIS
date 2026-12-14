@@ -306,10 +306,10 @@ evidence protocol, D-13).
   `db.runtime_login` refuses one that has it.
 - Both roles read every knowledge row and every decision of every scope. All they can write is `INSERT (content)` on
   `brain_updates`. Its triggers check the text, wait 30 seconds unless it is an `open`, check it again, and write
-  `brain_decisions` and `brain_ended_documents`. At the commit a deferred trigger refuses the transaction if it added a
-  record that its `end_rights` or `recover` should have named.
+  `brain_decisions` and `brain_ended_documents`. At the commit a deferred trigger on `evidence_records` refuses a record
+  that the same transaction added after an `end_rights` or `recover` that should have named it.
 - `brain_update_plan(content)` returns the decisions that a text would make, or the refusal, without adding it.
-- `carvis_keeper` owns these three functions and nothing else, and no login is a member. It reads what the checks need.
+- `carvis_keeper` owns its four functions and nothing else, and no login is a member. It reads what the checks need.
   It has `UPDATE` on `evidence_records` only because `LOCK TABLE` asks for it: no policy lets it change a row.
 - `carvis_app` reads the number, kind and head of an update, and the decisions about the records that it can see. The
   worker and the loader read none of it.

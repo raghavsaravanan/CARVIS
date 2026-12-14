@@ -144,7 +144,7 @@ DECISION_DEFINER_ALLOW_LIST = {
             f"{role}=X/{KEEPER_ROLE}" for role in (KEEPER_ROLE, REVIEWER_ROLE, PUBLISHER_ROLE)},
         f"{SCHEMA}.brain_updates_admit()": {f"{KEEPER_ROLE}=X/{KEEPER_ROLE}"},
         f"{SCHEMA}.brain_updates_record()": {f"{KEEPER_ROLE}=X/{KEEPER_ROLE}"},
-        f"{SCHEMA}.brain_updates_complete()": {f"{KEEPER_ROLE}=X/{KEEPER_ROLE}"}},
+        f"{SCHEMA}.evidence_records_complete()": {f"{KEEPER_ROLE}=X/{KEEPER_ROLE}"}},
 }
 # Invoker routines whose ACL is fixed exactly (other invoker routines only need no PUBLIC/issuer entry).
 EXACT_ROUTINE_ACLS = {
@@ -209,10 +209,9 @@ HISTORY_TRIGGERS = (
     ("evidence_records", "evidence_records_link", "evidence_records_link", 1 | 4, (), None),
     ("brain_updates", "brain_updates_admit", "brain_updates_admit", 1 | 2 | 4, (), None),
     ("brain_updates", "brain_updates_record", "brain_updates_record", 1 | 4, (), None),
-    ("brain_updates", "brain_updates_complete", "brain_updates_complete", 1 | 4, (), None),
 )
 # M2 B7a-2: on an older table, required exactly while brain_updates exists.
-DECISION_TRIGGERS = (("evidence_records", "evidence_records_complete", "brain_updates_complete", 1 | 4, (), None),)
+DECISION_TRIGGERS = (("evidence_records", "evidence_records_complete", "evidence_records_complete", 1 | 4, (), None),)
 # M2 B7a-1 (D-20), the same row shape: on tables that are older than carvis.brain_scopes, required exactly while it
 # exists and unexpected without it.
 SYNTHETIC_TRIGGERS = (
@@ -580,11 +579,11 @@ DECISION_POLICIES = {
 DECISION_FUNCTIONS = {
     f"{SCHEMA}.brain_update_plan(pg_catalog.text)": "900bcf9888addc0f7f5c7173f683da029bf5bfb9b404e31cd2884e222966cdbf",
     f"{SCHEMA}.brain_updates_admit()": "01e10eddaf3607dc470e93a8c3d8d121b944378927efbbd5614e20edb177f1c5",
-    f"{SCHEMA}.brain_updates_complete()": "e90a2cf98b6eabc7a32fbd897133b41647e0952fbc1786f43be74041a869c230",
+    f"{SCHEMA}.evidence_records_complete()": "b365d771c07b1c13f04fa9ff048f128c93ba45db8c0097aa71dc10a6c43fad5b",
     f"{SCHEMA}.brain_updates_record()": "a5c7479b49769e08815c85041757c27d5eb4e87dc62969396a4a3397a1fcd9f9",
 }
 DECISION_SHAPES = {
-    "brain_updates": "ab9e8d3260cd919bcdfe3ac5fe907347aec27968cda192329741cab6e7488bd2",
+    "brain_updates": "8a5a48914864bc35dea475ae4a6d5d3ebaed6ca31af13e11cfbfc26a07bfb9e2",
     "brain_decisions": "9752938b953020bb8f493448a0a4ad06ce376e512e9e32bdd2341c731b738d31",
     "brain_ended_documents": "75f907a1aa964b57b930c986eee7602758848de3aeb6b704941319c8a3d8df36",
     "source_rights": "d6461d92ea2d8d1c9349b183f88964be8e03de1165105b25ce9ed92f1724fdfd",  # with ``source_rights_one_row``

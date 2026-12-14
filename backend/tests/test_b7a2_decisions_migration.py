@@ -214,7 +214,7 @@ def test_every_drift_is_reported(scratch, head):
                   ([f"GRANT INSERT ON carvis.{table} TO {LOADER_ROLE}"],
                    [f"table_privileges:{LOADER_ROLE}:{table}", f"unexpected_access:{LOADER_ROLE}:carvis.{table}"])]
     cases += [([f"ALTER TABLE carvis.brain_updates DISABLE TRIGGER {name}"], [f"history_trigger:brain_updates:{name}"])
-              for name in ("brain_updates_admit", "brain_updates_record", "brain_updates_complete")]
+              for name in ("brain_updates_admit", "brain_updates_record")]
     cases += [(["ALTER TABLE carvis.evidence_records DISABLE TRIGGER evidence_records_complete"],
                ["history_trigger:evidence_records:evidence_records_complete"]),
               (["DROP TRIGGER evidence_records_complete ON carvis.evidence_records"],

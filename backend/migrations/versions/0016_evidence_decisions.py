@@ -6,9 +6,8 @@ Specification: the accepted evidence protocol D-13, ``docs/architecture/13-evide
    (the head). The text names its number and the head before it, so one head stands for the whole history.
 2. **The trigger writes the rest.** ``brain_decisions`` and ``brain_ended_documents`` are filled from the text of the update,
    in the same statement, by functions of ``carvis_keeper``. Nobody else can write them.
-3. **Complete at the commit.** Deferred triggers on ``brain_updates`` and ``evidence_records`` check that every record of a
-   document that an update of this transaction ends, and after a ``recover`` every record, has a decision of that update.
-   Whichever fires last sees the last record, also after ``SET CONSTRAINTS ... IMMEDIATE``.
+3. **Complete at the commit.** A deferred trigger on ``evidence_records`` refuses a record that the same transaction added
+   after an update that should have named it: one that ends the right to its document, or a ``recover``.
 4. **The window.** ``apply`` and ``recover`` need a committed ``open`` as the newest update. The trigger sees it and then
    sleeps 30 seconds, longer than any answer lives. Everything is checked again after the wait.
 5. **Who decides** is the database login (``session_user``), which must have the rights of ``carvis_reviewer`` or
@@ -97,7 +96,7 @@ _UUID = "^[0123456789abcdef]{8}(-[0123456789abcdef]{4}){3}-[0123456789abcdef]{12
 PLAN = f"{S}.brain_update_plan(text)"
 ADMIT = f"{S}.brain_updates_admit()"
 RECORD = f"{S}.brain_updates_record()"
-COMPLETE = f"{S}.brain_updates_complete()"
+COMPLETE = f"{S}.evidence_records_complete()"
 
 
 def _refuse(name: str, message: str, code: str = "23514") -> str:
@@ -344,21 +343,18 @@ BEGIN
   -- The lock of brain_updates_record keeps out other transactions; this one may still add a record after its update.
   IF EXISTS (
        SELECT 1 FROM {S}.brain_updates AS u
-         JOIN {S}.evidence_records AS r ON true JOIN {S}.document_revisions AS v ON v.id = r.revision_id
        WHERE u.xact = pg_catalog.pg_current_xact_id_if_assigned() AND u.kind <> 'open'
-         AND (u.kind = 'recover' OR v.document_id IN (
-               SELECT (e.value ->> 'document')::uuid FROM pg_catalog.jsonb_array_elements(u.content::jsonb -> 'decisions') AS e(value)
-               WHERE e.value ->> 'decision' = 'end_rights'))
-         AND NOT EXISTS (SELECT 1 FROM {S}.brain_decisions AS b WHERE b.record_id = r.id AND b.update_number = u.number)) THEN
-    {_refuse("brain_updates_complete", "a record was added after an update that must name it, in its transaction")}
+         AND (u.kind = 'recover' OR EXISTS (
+               SELECT 1 FROM {S}.brain_ended_documents AS x JOIN {S}.document_revisions AS v ON v.document_id = x.document_id
+               WHERE x.update_number = u.number AND v.id = NEW.revision_id))
+         AND NOT EXISTS (SELECT 1 FROM {S}.brain_decisions AS b WHERE b.record_id = NEW.id AND b.update_number = u.number)) THEN
+    {_refuse("evidence_records_complete", "a record was added after an update that must name it, in its transaction")}
   END IF;
   RETURN NULL;
 END $fn$"""
 TRIGGERS = (
     f"CREATE TRIGGER brain_updates_admit BEFORE INSERT ON {S}.brain_updates FOR EACH ROW EXECUTE FUNCTION {ADMIT}",
     f"CREATE TRIGGER brain_updates_record AFTER INSERT ON {S}.brain_updates FOR EACH ROW EXECUTE FUNCTION {RECORD}",
-    f"CREATE CONSTRAINT TRIGGER brain_updates_complete AFTER INSERT ON {S}.brain_updates DEFERRABLE INITIALLY DEFERRED "
-    f"FOR EACH ROW EXECUTE FUNCTION {COMPLETE}",
     f"CREATE CONSTRAINT TRIGGER evidence_records_complete AFTER INSERT ON {S}.evidence_records DEFERRABLE INITIALLY DEFERRED "
     f"FOR EACH ROW EXECUTE FUNCTION {COMPLETE}",
 )
@@ -516,7 +512,7 @@ def downgrade() -> None:
             raise DecisionsMigrationError("brain_updates contains rows; without them every record would be pending again. "
                                           "Fix forward instead.")
         _exec(f"DROP TRIGGER evidence_records_complete ON {S}.evidence_records")
-        for table in ("brain_updates_admit", "brain_updates_record", "brain_updates_complete"):
+        for table in ("brain_updates_admit", "brain_updates_record"):
             _exec(f"DROP TRIGGER {table} ON {S}.brain_updates")
     with _as_keeper():
         for signature in (COMPLETE, RECORD, ADMIT, PLAN):
