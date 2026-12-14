@@ -84,7 +84,8 @@ def classify(record: object, *, vapi_call_id: str, assistant_id: str, call_id: s
 
 
 class VapiClient:
-    """One per process. ``client`` is an ``httpx.AsyncClient`` that the owner closes."""
+    """One per process. ``client`` is an ``httpx.AsyncClient`` that the owner builds with ``trust_env=False`` (no proxy from
+    the environment may see the key) and closes."""
 
     def __init__(self, client: httpx.AsyncClient, private_key: str, assistant_id: str,
                  clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:

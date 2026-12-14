@@ -19,6 +19,7 @@ import httpx
 import psycopg
 import pytest
 
+from api_v1 import calls
 from api_v1.auth import BINDS_PER_MINUTE, BINDS_PER_SECOND
 from api_v1.limits import PerSecond
 from conversation_store import store as cs
@@ -158,8 +159,8 @@ def waiting(scratch, p, who="a", workspace=None) -> dict:
     return c
 
 
-def bound(scratch, p, who="a", active=True) -> dict:
-    c = waiting(scratch, p, who)
+def bound(scratch, p, who="a", active=True, workspace=None) -> dict:
+    c = waiting(scratch, p, who, workspace)
     app(scratch, p, who, [BIND.format("", c["call"])] + ([CONFIRM.format(c["call"])] if active else []), fetch=False)
     return c
 
@@ -839,6 +840,59 @@ def test_one_vapi_call_belongs_to_one_row(scratch, head, login, people):
         r.json()["error"]["request_id"] for r in (taken, another)}
     assert stored(scratch, first["call_id"])[:2] == ("active", "vapi-1")
     assert stored(scratch, second["call_id"])[:2] == ("created", None)
+
+
+def test_two_users_bind_one_vapi_call_at_once(scratch, head, login, people):
+    """R-3: one 200, one 409, one bound row, one event."""
+    a, b = chain(scratch, people), chain(scratch, people, "b")
+
+    async def scenario(phone, provider):
+        first = (await phone.start(a["conversation"])).json()
+        second = (await phone.start(b["conversation"], "b")).json()
+        both = asyncio.Barrier(2)
+
+        async def check(vapi_id, call, nonce_hash=None):
+            if nonce_hash is not None:
+                await both.wait()
+            return LIVE
+        phone.runtime.vapi.check = check
+        return await asyncio.gather(phone.bind(first), phone.bind(second, who="b"))
+
+    responses = calling(login, scenario, pool_size=4)
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    assert error(max(responses, key=lambda r: r.status_code)) == CONFLICT and len(events(scratch)) == 1
+    assert admin(scratch, "SELECT count(*) FROM carvis.calls WHERE vapi_call_id = 'vapi-1'") == [(1,)]
+
+
+@pytest.mark.parametrize("nth,state", [(1, "created"), (2, "bound")])
+def test_a_stuck_lock_ends_at_the_total_deadline(scratch, head, login, people, monkeypatch, nth, state):
+    """503, a consistent row, and the same bind succeeds afterwards."""
+    monkeypatch.setattr(calls, "BIND_DEADLINE_SECONDS", 2.0)
+    c, held = chain(scratch, people), []
+
+    async def scenario(phone, provider):
+        call = await phone.dial(c["conversation"])
+
+        def lock():
+            held.append(psycopg.connect(scratch.db_admin))
+            held[0].execute(f"SELECT 1 FROM carvis.calls WHERE id = '{call['call_id']}' FOR UPDATE")
+        provider.before[nth] = lock
+        response = await phone.bind(call)
+        held[0].close()
+        return response, await asyncio.to_thread(stored, scratch, call["call_id"]), await phone.bind(call)
+
+    response, row, again = calling(login, scenario)
+    assert error(response) == (503, "service_unavailable", True) and row[0] == state and again.status_code == 200
+
+
+@pytest.mark.parametrize("state", ["created", "bound", "active"])
+def test_a_member_archives_the_vehicle_of_anothers_call(scratch, head, login, people, state):
+    """The cascade ends the call in every state and removes the nonce, although the member is not the call's owner."""
+    c = (waiting(scratch, people, workspace=people["ws"]) if state == "created"
+         else bound(scratch, people, active=state == "active", workspace=people["ws"]))
+    archive(scratch, people, "c", c["vehicle"])
+    assert stored(scratch, c["call"])[0] == "ended"
+    assert admin(scratch, f"SELECT bind_nonce_hash FROM carvis.calls WHERE id = '{c['call']}'") == [(None,)]
 
 
 def test_a_conflict_that_cannot_be_recorded_is_unavailable(scratch, head, login, people):
