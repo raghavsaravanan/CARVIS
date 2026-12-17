@@ -71,6 +71,9 @@ it the only violation is a role that a later revision creates:
   exactly its grants and :data:`LOADER_POLICIES`, owning nothing; and the two deferred :data:`OWNER_TRIGGERS` with their
   function unchanged, which keep an owner in every shop. From then on the policies on ``workspaces`` and ``memberships``
   are exact too. Without them both triggers are unexpected;
+- while one of :data:`db.roles.DECISION_ROLES`, of :data:`DECISION_TABLES` or ``carvis.brain_update_plan`` exists (M2 B7a-2,
+  revision 0016 on), all of them do: the two deciding roles with exactly their grants, the three functions of
+  ``carvis_keeper`` unchanged, and the tables with the columns and constraints of :data:`DECISION_SHAPES`;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, and with the resolver also ``create_conversation``, so a later migration that rewrites the
   list fails instead of breaking keyed requests.
@@ -83,6 +86,7 @@ same-named function or operator in another schema can never be rendered like the
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Iterable
 from contextlib import contextmanager
@@ -91,8 +95,9 @@ from typing import Iterator
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, CASCADE_ROLE, ISSUER_ROLES, LOADER_ROLE, MAINTENANCE_ROLE, METADATA_SCHEMA,
-                      OWNER_ROLE, PROVISIONER_ROLE, RESOLVER_ROLE, SCHEMA, VERSION_TABLE, WORKER_ROLE)
+from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, CASCADE_ROLE, DECISION_ROLES, ISSUER_ROLES, KEEPER_ROLE, LOADER_ROLE,
+                      MAINTENANCE_ROLE, METADATA_SCHEMA, OWNER_ROLE, PROVISIONER_ROLE, PUBLISHER_ROLE, RESOLVER_ROLE,
+                      REVIEWER_ROLE, SCHEMA, VERSION_TABLE, WORKER_ROLE)
 
 # The revisions before 0010_transcript_isolation, exactly (M2 B5a): the only ones at which a workspace's members may
 # read each other's conversations. A revision that is inserted before 0010 joins this list; a later one never does.
@@ -106,6 +111,8 @@ TENANT_TABLES = ("vehicles", "vehicle_snapshots", "idempotency_keys", "conversat
 # The knowledge tables (M2 B7a-1). They exist together or not at all.
 BRAIN_TABLES = ("brain_scopes", "source_documents", "source_rights", "document_revisions", "source_fragments",
                 "vocabulary", "evidence_records", "evidence_dependencies")
+# The history of decisions about evidence (M2 B7a-2).
+DECISION_TABLES = ("brain_updates", "brain_decisions", "brain_ended_documents")
 # These roles are NOLOGIN, unprivileged and own nothing, except that a definer owner owns its routines.
 CHECKED_ROLES = (APP_ROLE, WORKER_ROLE, BOOTSTRAP_ROLE, PROVISIONER_ROLE)
 # 0003_runtime_roles completes the roles and closes the metadata schema: the privilege model starts there.
@@ -129,6 +136,15 @@ RESOLVER_DEFINER_ALLOW_LIST = {
 PURGE_EXPIRED = f"{SCHEMA}.purge_expired()"
 RETENTION_DEFINER_ALLOW_LIST = {
     MAINTENANCE_ROLE: {PURGE_EXPIRED: {f"{MAINTENANCE_ROLE}=X/{MAINTENANCE_ROLE}", f"{APP_ROLE}=X/{MAINTENANCE_ROLE}"}},
+}
+# From 0016 (M2 B7a-2): what checks and records an update. An operator may call the check; the triggers nobody.
+DECISION_DEFINER_ALLOW_LIST = {
+    KEEPER_ROLE: {
+        f"{SCHEMA}.brain_update_plan(pg_catalog.text)": {
+            f"{role}=X/{KEEPER_ROLE}" for role in (KEEPER_ROLE, REVIEWER_ROLE, PUBLISHER_ROLE)},
+        f"{SCHEMA}.brain_updates_admit()": {f"{KEEPER_ROLE}=X/{KEEPER_ROLE}"},
+        f"{SCHEMA}.brain_updates_record()": {f"{KEEPER_ROLE}=X/{KEEPER_ROLE}"},
+        f"{SCHEMA}.evidence_records_complete()": {f"{KEEPER_ROLE}=X/{KEEPER_ROLE}"}},
 }
 # Invoker routines whose ACL is fixed exactly (other invoker routines only need no PUBLIC/issuer entry).
 EXACT_ROUTINE_ACLS = {
@@ -185,12 +201,17 @@ HISTORY_TRIGGERS = (
     ("audit_events", "audit_events_immutable", "audit_events_immutable", 1 | 2 | 8 | 16, (), None),
     ("audit_events", "audit_events_no_truncate", "audit_events_immutable", 2 | 32, (), None),
     # M2 B7a-1: no Brain row is ever changed, and its checks run at INSERT.
-    *((table, f"{table}_immutable", "brain_immutable", 1 | 2 | 8 | 16, (), None) for table in BRAIN_TABLES),
-    *((table, f"{table}_no_truncate", "brain_immutable", 2 | 32, (), None) for table in BRAIN_TABLES),
+    *((table, f"{table}_immutable", "brain_immutable", 1 | 2 | 8 | 16, (), None)
+      for table in (*BRAIN_TABLES, *DECISION_TABLES)),
+    *((table, f"{table}_no_truncate", "brain_immutable", 2 | 32, (), None) for table in (*BRAIN_TABLES, *DECISION_TABLES)),
     *((table, f"{table}_admit", f"{table}_admit", 1 | 2 | 4, (), None)
       for table in ("source_rights", "source_fragments", "evidence_records", "evidence_dependencies")),
     ("evidence_records", "evidence_records_link", "evidence_records_link", 1 | 4, (), None),
+    ("brain_updates", "brain_updates_admit", "brain_updates_admit", 1 | 2 | 4, (), None),
+    ("brain_updates", "brain_updates_record", "brain_updates_record", 1 | 4, (), None),
 )
+# M2 B7a-2: on an older table, required exactly while brain_updates exists.
+DECISION_TRIGGERS = (("evidence_records", "evidence_records_complete", "evidence_records_complete", 1 | 4, (), None),)
 # M2 B7a-1 (D-20), the same row shape: on tables that are older than carvis.brain_scopes, required exactly while it
 # exists and unexpected without it.
 SYNTHETIC_TRIGGERS = (
@@ -303,6 +324,20 @@ LOADER_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
         "workspaces": ("id", "kind", "name", "synthetic"),
         "memberships": ("workspace_id", "user_id", "role"),
     }.items()}
+# While decisions can be made (M2 B7a-2). The keeper's UPDATE is only for LOCK TABLE: no policy lets it change a row.
+_KEEPER_READS = ("source_documents", "source_rights", "document_revisions", "evidence_records", "evidence_dependencies",
+                 *DECISION_TABLES)
+DECISION_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    (APP_ROLE, "brain_updates"): {("SELECT", c) for c in ("number", "kind", "head")},
+    (APP_ROLE, "brain_decisions"): {("SELECT", "")},
+    **{(role, table): {("SELECT", "")} | ({("INSERT", "content")} if table == "brain_updates" else set())
+       for role in (REVIEWER_ROLE, PUBLISHER_ROLE) for table in (*BRAIN_TABLES, *DECISION_TABLES)},
+    **{(KEEPER_ROLE, table): {("SELECT", "")} for table in _KEEPER_READS},
+    (KEEPER_ROLE, "evidence_records"): {("SELECT", ""), ("UPDATE", "")},
+    (KEEPER_ROLE, "brain_decisions"): {("SELECT", "")} | {("INSERT", c) for c in (
+        "update_number", "record_id", "version", "decision", "reason", "digest")},
+    (KEEPER_ROLE, "brain_ended_documents"): {("SELECT", ""), ("INSERT", "")},
+}
 # While a call can be bound (M2 B5c), on top of the above.
 BINDING_COLUMNS = ("bind_nonce_hash", "bind_expires_at", "bound_at", "live_until")
 BINDING_PRIVILEGES = {("INSERT", "bind_nonce_hash"), ("UPDATE", "bind_nonce_hash"), ("UPDATE", "vapi_call_id")}
@@ -526,6 +561,34 @@ LOADER_POLICIES = {
          f"   FROM {SCHEMA}.workspaces w\n  WHERE ((w.kind = 'personal'::text) AND (w.personal_owner_user_id = "
          f"{_BOOT_USER})))))"),
 }
+# M2 B7a-2: the application sees the newest head, and the decisions about the records that it sees.
+DECISION_POLICIES = {
+    ("brain_updates", "brain_updates_read"): ("SELECT", True, (APP_ROLE,), _VERIFIED_EXPR, None),
+    ("brain_decisions", "brain_decisions_read"):
+        ("SELECT", True, (APP_ROLE,), _parent_visible("brain_decisions", "evidence_records", "record_id"), None),
+    **{(table, f"{table}_decider_read"): ("SELECT", True, (PUBLISHER_ROLE, REVIEWER_ROLE), "true", None)
+       for table in (*BRAIN_TABLES, *DECISION_TABLES)},
+    ("brain_updates", "brain_updates_decider_insert"):
+        ("INSERT", True, (PUBLISHER_ROLE, REVIEWER_ROLE), None, "true"),
+    **{(table, f"{table}_keeper_read"): ("SELECT", True, (KEEPER_ROLE,), "true", None) for table in _KEEPER_READS},
+    **{(table, f"{table}_keeper_insert"): ("INSERT", True, (KEEPER_ROLE,), None, "true")
+       for table in DECISION_TABLES[1:]},
+}
+# As BRAIN_FUNCTIONS, for 0016; and SHA-256 over every column (type, NOT NULL, default or generation expression) and
+# constraint of a table, as PostgreSQL 16 renders them.
+DECISION_FUNCTIONS = {
+    f"{SCHEMA}.brain_update_plan(pg_catalog.text)": "900bcf9888addc0f7f5c7173f683da029bf5bfb9b404e31cd2884e222966cdbf",
+    f"{SCHEMA}.brain_updates_admit()": "01e10eddaf3607dc470e93a8c3d8d121b944378927efbbd5614e20edb177f1c5",
+    f"{SCHEMA}.evidence_records_complete()": "b365d771c07b1c13f04fa9ff048f128c93ba45db8c0097aa71dc10a6c43fad5b",
+    f"{SCHEMA}.brain_updates_record()": "a5c7479b49769e08815c85041757c27d5eb4e87dc62969396a4a3397a1fcd9f9",
+}
+DECISION_SHAPES = {
+    "brain_updates": "8a5a48914864bc35dea475ae4a6d5d3ebaed6ca31af13e11cfbfc26a07bfb9e2",
+    "brain_decisions": "9752938b953020bb8f493448a0a4ad06ce376e512e9e32bdd2341c731b738d31",
+    "brain_ended_documents": "75f907a1aa964b57b930c986eee7602758848de3aeb6b704941319c8a3d8df36",
+    "source_rights": "d6461d92ea2d8d1c9349b183f88964be8e03de1165105b25ce9ed92f1724fdfd",  # with ``source_rights_one_row``
+    "source_documents": "7c2ec268907c5c02801fdc3d9097512ffd91742199e432940f1ced2167905a2d",  # with ``source_documents_rights``
+}
 # table -> ``pg_get_triggerdef`` of its deferred owner check, and the one function (as in BRAIN_FUNCTIONS).
 OWNER_TRIGGERS = {
     "workspaces": f"CREATE CONSTRAINT TRIGGER workspaces_owner_presence AFTER INSERT ON {SCHEMA}.workspaces DEFERRABLE "
@@ -625,25 +688,30 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     if revisions and revisions <= set(BEFORE_MODEL):  # no model to check yet, only that nothing of it is there
         return [f"unexpected_role:{row[0]}" for row in _rows(
             connection, "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(:r) ORDER BY 1",
-            r=[BOOTSTRAP_ROLE, PROVISIONER_ROLE, CASCADE_ROLE, RESOLVER_ROLE, MAINTENANCE_ROLE, LOADER_ROLE])]
+            r=[BOOTSTRAP_ROLE, PROVISIONER_ROLE, CASCADE_ROLE, RESOLVER_ROLE, MAINTENANCE_ROLE, LOADER_ROLE,
+               *DECISION_ROLES])]
     resolver = isolated and _any_of(connection, RESOLVER_ROLE, "resolve_call")
     retention = isolated and _any_of(connection, MAINTENANCE_ROLE, "purge_expired", "audit_events")
     loader = isolated and _any_of(connection, LOADER_ROLE, "shop_owner_presence")
-    # The definer owners and the loader, whose whole access is checked below, and the roles that must exist.
+    decisions = isolated and (any(_any_of(connection, role, "brain_update_plan") for role in DECISION_ROLES)
+                              or bool(_tables(connection, DECISION_TABLES)))
+    # The definer owners, the loader and the deciding roles, whose whole access is checked below, and the roles that must
+    # exist.
     limited_roles = tuple(role for role, there in (
         (CASCADE_ROLE, isolated), (RESOLVER_ROLE, resolver), (MAINTENANCE_ROLE, retention),
-        (LOADER_ROLE, loader)) if there)
+        (LOADER_ROLE, loader), *((role, decisions) for role in DECISION_ROLES)) if there)
     checked_roles = (*CHECKED_ROLES, *limited_roles)
     definer_owners = {**DEFINER_ALLOW_LIST, **(N8_DEFINER_ALLOW_LIST if isolated else {}),
                       **(RESOLVER_DEFINER_ALLOW_LIST if resolver else {}),
-                      **(RETENTION_DEFINER_ALLOW_LIST if retention else {})}
+                      **(RETENTION_DEFINER_ALLOW_LIST if retention else {}),
+                      **(DECISION_DEFINER_ALLOW_LIST if decisions else {})}
     definers = {signature: (owner, acl) for owner, routines in definer_owners.items()
                 for signature, acl in routines.items()}
     found: list[str] = []
     if not isolated:
         found.extend(f"unexpected_role:{row[0]}" for row in _rows(
             connection, "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(:r)",
-            r=[CASCADE_ROLE, RESOLVER_ROLE, MAINTENANCE_ROLE, LOADER_ROLE]))
+            r=[CASCADE_ROLE, RESOLVER_ROLE, MAINTENANCE_ROLE, LOADER_ROLE, *DECISION_ROLES]))
     schemas = [SCHEMA, METADATA_SCHEMA]
     issuers = list(ISSUER_ROLES)
 
@@ -655,7 +723,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
               AND (c.relname = ANY(:identity) OR EXISTS (
                    SELECT 1 FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid
                    AND a.attname = 'workspace_id' AND NOT a.attisdropped))""",
-                                       schema=SCHEMA, identity=[*IDENTITY_TABLES, *BRAIN_TABLES]):
+                                       schema=SCHEMA, identity=[*IDENTITY_TABLES, *BRAIN_TABLES, *DECISION_TABLES]):
         if not (enabled and forced):
             found.append(f"rls_not_forced:{name}")
 
@@ -851,25 +919,29 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     found.extend(_conversation_trigger_violations(connection))
     found.extend(_brain_violations(connection, brain))
     found.extend(_owner_violations(connection, loader))
+    if decisions:
+        found.extend(_decision_violations(connection))
     binding = _binding_columns(connection)
     found.extend(_binding_violations(connection, binding))
     # History triggers (M2 B6a): exact and exclusive on each of their tables, while that table exists.
-    found.extend(_history_trigger_violations(connection))
+    found.extend(_history_trigger_violations(connection, DECISION_TRIGGERS if decisions else ()))
 
     # Exact privileges on the identity and tenant tables.
-    present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES]) | brain
+    present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES, *DECISION_TABLES]) | brain
     found.extend(_policy_violations(connection, present, {**EXACT_POLICIES,
                                                           **(N8_POLICIES if isolated else BEFORE_N8_POLICIES),
                                                           **(RESOLVER_POLICIES if resolver else {}),
                                                           **(BINDING_POLICIES if resolver and binding else {}),
                                                           **(RETENTION_POLICIES if retention else {}),
-                                                          **(LOADER_POLICIES if loader else {})}))
+                                                          **(LOADER_POLICIES if loader else {}),
+                                                          **(DECISION_POLICIES if decisions else {})}))
     if retention and "audit_events" not in present:
         found.append("audit_events_missing")
     privileges = {**EXACT_TABLE_PRIVILEGES, **({} if isolated else BEFORE_N8_TABLE_PRIVILEGES),
                   **(RESOLVER_TABLE_PRIVILEGES if resolver else {}),
                   **(RETENTION_TABLE_PRIVILEGES if retention else {}),
-                  **(LOADER_TABLE_PRIVILEGES if loader else {})}
+                  **(LOADER_TABLE_PRIVILEGES if loader else {}),
+                  **(DECISION_TABLE_PRIVILEGES if decisions else {})}
     for role in limited_roles:
         found.extend(_definer_role_violations(connection, role, {table for r, table in privileges if r == role}))
     required = ({"create_feedback"} if "feedback" in present else set()) | (
@@ -914,8 +986,8 @@ def _any_of(connection: Connection, role: str, function: str, table: str | None 
 
 
 def _definer_role_violations(connection: Connection, role: str, allowed: set[str]) -> list[str]:
-    """A limited role (``carvis_cascade``, ``carvis_resolver``, ``carvis_maintenance``, ``carvis_loader``) has
-    USAGE on ``carvis`` and nothing else on either schema, and no privilege on or policy for any relation but
+    """A limited role (``carvis_cascade``, ``carvis_resolver``, ``carvis_maintenance``, ``carvis_loader``, the
+    :data:`DECISION_ROLES`) has USAGE on ``carvis`` and nothing else on either schema, and no privilege on or policy for any relation but
     ``allowed``."""
     where = "WHERE n.nspname = ANY(:schemas) AND r.rolname = :role"
     parameters = {"schemas": [SCHEMA, METADATA_SCHEMA], "role": role}
@@ -1050,6 +1122,33 @@ def _owner_violations(connection: Connection, shipped: bool) -> list[str]:
                     if functions.get(signature) != body]
 
 
+def _table_shapes(connection: Connection, tables: Iterable[str]) -> dict[str, str]:
+    """table -> SHA-256 over its columns and constraints, in name order."""
+    with _catalog_search_path(connection):
+        rows = _rows(connection, """
+            SELECT c.relname, pg_catalog.concat_ws('|', a.attname, pg_catalog.format_type(a.atttypid, a.atttypmod),
+                   a.attnotnull, a.attgenerated, a.attidentity, pg_catalog.pg_get_expr(e.adbin, e.adrelid))
+            FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+            LEFT JOIN pg_catalog.pg_attrdef e ON e.adrelid = c.oid AND e.adnum = a.attnum
+            WHERE n.nspname = :schema AND c.relname = ANY(:tables)
+            UNION ALL SELECT c.relname, k.conname || '|' || pg_catalog.pg_get_constraintdef(k.oid)
+            FROM pg_catalog.pg_constraint k JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema AND c.relname = ANY(:tables)""", schema=SCHEMA, tables=list(tables))
+    lines: dict[str, list[str]] = {}
+    for table, line in rows:
+        lines.setdefault(table, []).append(line)
+    return {table: hashlib.sha256("\n".join(sorted(found)).encode()).hexdigest() for table, found in lines.items()}
+
+
+def _decision_violations(connection: Connection) -> list[str]:
+    """M2 B7a-2: the tables and functions of 0016, unchanged."""
+    shapes, functions = _table_shapes(connection, DECISION_SHAPES), _function_digests(connection)
+    return [f"decision_table:{table}" for table, shape in DECISION_SHAPES.items() if shapes.get(table) != shape] + [
+        f"decision_function:{signature}" for signature, body in DECISION_FUNCTIONS.items() if functions.get(signature) != body]
+
+
 def _binding_columns(connection: Connection) -> set[str]:
     return {row[0] for row in _rows(connection, """
             SELECT a.attname FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
@@ -1091,7 +1190,7 @@ def _trigger_rows(connection: Connection, tables: list[str]) -> dict:
             for table, name, schema, function, tgtype, enabled, when, columns in rows}
 
 
-def _history_trigger_violations(connection: Connection) -> list[str]:
+def _history_trigger_violations(connection: Connection, more: tuple = ()) -> list[str]:
     tables = sorted({entry[0] for entry in HISTORY_TRIGGERS})
     existing = {row[0] for row in _rows(connection, """
             SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -1102,7 +1201,7 @@ def _history_trigger_violations(connection: Connection) -> list[str]:
     found: list[str] = []
     present = _trigger_rows(connection, sorted(existing))
     expected = {(table, name): (SCHEMA, function, tgtype, when, columns)
-                for table, name, function, tgtype, columns, when in HISTORY_TRIGGERS if table in existing}
+                for table, name, function, tgtype, columns, when in (*HISTORY_TRIGGERS, *more) if table in existing}
     for key, (schema, function, tgtype, when, columns) in sorted(expected.items()):
         actual = present.get(key)
         if actual is None:
