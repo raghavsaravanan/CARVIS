@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -53,17 +52,19 @@ def _database() -> Iterator[Any]:
     """The operator's connection, in autocommit mode: each statement is one transaction."""
     import psycopg
     from psycopg.rows import namedtuple_row
-    from sqlalchemy.engine import make_url
 
-    from settings import OPERATOR_DATABASE_URL_ENV, normalize_database_url
+    from db.engine import connect
+    from settings import OPERATOR_DATABASE_URL_ENV, DatabaseConfigurationError, load_database_url
+    from webhook_auth import WebhookConfigurationError, deployment_environment
 
-    _, url = normalize_database_url(os.getenv(OPERATOR_DATABASE_URL_ENV))
+    try:  # the TLS rule of every connection: CARVIS_ENV unset means production, which requires verified TLS
+        _, url = load_database_url(OPERATOR_DATABASE_URL_ENV, deployment_environment())
+    except (DatabaseConfigurationError, WebhookConfigurationError) as error:  # these name settings and rules only
+        raise UsageError(str(error)) from None
     if url is None:
         raise UsageError(f"{OPERATOR_DATABASE_URL_ENV} must be a supported PostgreSQL URL.")
-    conninfo = make_url(url.reveal()).set(drivername="postgresql").render_as_string(hide_password=False)
     try:
-        connection = psycopg.connect(conninfo, connect_timeout=5, prepare_threshold=None, autocommit=True,
-                                     row_factory=namedtuple_row)
+        connection = connect(url, connect_timeout=5, autocommit=True, row_factory=namedtuple_row)
     except psycopg.Error:
         raise UsageError(f"Could not connect with {OPERATOR_DATABASE_URL_ENV}.") from None
     try:
