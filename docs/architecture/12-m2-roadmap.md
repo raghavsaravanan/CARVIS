@@ -225,14 +225,15 @@ Nothing here is integrated, ingested or activated, and it adds no V1 scope.
 
 Recorded here so B1 can start without re-planning; the owner's `/carvis-continue` invocation (or
 an Orca contract recording it) is still required ([`../development-workflow.md`](../development-workflow.md),
-"Task contract").
+"Agent workflow").
 
 ```text
 Task:            M2 B1 — backend foundation: settings, health/readiness, request IDs, PostgreSQL CI,
                  Alembic baseline and roles
 Tier:            T4 (scripts/review-scope.sh floors backend/main.py at T4; backend/requirements*,
                  .github/ and backend/tests/ are T3; confirmed by the owner, 2026-11-22) — design
-                 review by both reviewer classes, at most 2 implementation rounds
+                 review by both reviewer classes, at most 2 implementation rounds (historical:
+                 superseded by the one-pass workflow of 2026-12-16)
 Authorization:   <owner, date: commit / push to origin / draft PR; invocation of /carvis-continue B1>
 Depends on:      ADR-0001 accepted (D-1, 2026-11-22); D-2 not required (owner, 2026-11-22)
 Base:            <origin/main SHA at assignment>
@@ -265,7 +266,7 @@ Verification:    narrowest new tests first; scripts/verify.sh; scripts/check-run
                  refusals); provider and production boundary statement in the PR;
                  labels: mocked/unit, local; no live provider
 Completion:      committed candidate SHA, review-scope exit 0, checks with labels, handoff record
-Stop if:         a stopping condition (development-workflow, "Review budget, findings and stopping");
+Stop if:         a stopping condition (development-workflow, "One loop per package");
                  a vendor or issuer decision is needed; any existing route contract would change;
                  a production or provider action is needed; time budget <owner estimate> exceeded twice
 Budget:          T4 review budget; time budget <owner estimate>

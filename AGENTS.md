@@ -51,7 +51,8 @@ assigned version (definitions in `docs/README.md`). Link to these documents; do 
   validation in reports.
 - Use Carvis in new code, UI, docs, and logs; retain legacy external identifiers only for
   compatibility. Do not combine broad cleanup with feature work.
-- Do not commit, push, rewrite history, or perform destructive Git operations without approval.
+- Do not rewrite history or perform destructive Git operations without approval; commit and push only as
+  `docs/development-workflow.md` authorizes.
 - A change is done only when behavior and failures are tested, contracts/docs are updated,
   safety/privacy/tenant boundaries remain intact, checks actually ran, unavailable validation is
   stated, and no secret or generated local data is included. Use `scripts/verify.sh` for the full
@@ -59,22 +60,17 @@ assigned version (definitions in `docs/README.md`). Link to these documents; do 
 
 ## Agent workflow
 
-Coordinated agent work follows `docs/development-workflow.md` ("Agent workflow"): roles, task
-contracts, risk tiers, the review protocol, and tested worker launch profiles. For every agent and
-model:
+Agent work follows `docs/development-workflow.md` ("Agent workflow"): risk classes, one review pass, and findings that
+block only with a failing test or a reproduction. For every agent and model:
 
-- Dispatch is not authorization. Commit, push, and pull-request creation need the owner's approval,
-  recorded in the task contract or given by invoking `/carvis-continue`.
-- Review only committed candidates, through `scripts/review-scope.sh`. Any change to the candidate
-  makes earlier reviews stale, except a clean update from `origin/main` that the script shows
-  touches no task file and brings in no T3+ file.
-- Risk tiers only add requirements; only the owner lowers a tier.
-- Autonomous review is budgeted by tier (`docs/development-workflow.md`, "Review budget, findings and stopping").
-  Only blocking findings are corrected within a task. On an exhausted budget or any stopping
-  condition, stop and escalate to the owner; for M2 and M3 packages, "Standing continuation for M2 and
-  M3" there says which stops the owner has waived. A budget never waives a mandatory gate.
-- Workers never dispatch other workers, create branches or worktrees the coordinator owns, answer
-  another agent's permission prompts, or edit outside their assigned worktree.
+- Within M2 and M3, roadmap work may be committed, pushed to `origin` and opened as pull requests under the owner's
+  standing authorization. Merging, deployment, live or paid providers, real data and activation always need the owner.
+- Class A (answer path) and class B (data and security) get one independent review of a committed candidate
+  (`scripts/review-scope.sh`); class C gets the implementer's own `/carvis-pr-review`. Executable tests, the safety
+  oracle and CI carry correctness; a fix gets no second review unless it changes the design.
+- A second blocking finding in the same area means simplify the design, not patch it.
+- Release gates (B7f activation, real evidence, live voice) keep full rigor and the owner's explicit approval.
+- Workers never dispatch other workers, answer another agent's permission prompts, or edit outside their worktree.
 - A Git worktree, an agent's plan mode, and written instructions are not security boundaries; only
   operating-system sandboxes and GitHub protections enforce anything.
 

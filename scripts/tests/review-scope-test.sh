@@ -212,7 +212,7 @@ quiet git fetch origin
 expect drift-rename-source 3 'scripts/x\.sh' bash "${R}" --tier T1 "${RBASE}" HEAD
 git switch -q docs/t
 
-# The documented reviewer command (docs/development-workflow.md, "Review protocol"): it falls
+# The documented reviewer command (docs/development-workflow.md, "One loop per package"): it falls
 # back to the candidate's copy when main has none, uses main's copy when present, and its result
 # ends with REVIEWABLE. Piping instead would report success for a missing copy.
 run_documented() { # the command in docs/development-workflow.md, with --tier T3 <base> <candidate>

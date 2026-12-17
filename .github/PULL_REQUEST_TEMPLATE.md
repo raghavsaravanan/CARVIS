@@ -11,7 +11,9 @@
 
 <!-- List the files/systems changed and anything deliberately excluded. -->
 
-Risk tier (`docs/development-workflow.md`, "Risk tiers"): <!-- T1–T4 and the reason; not below the minimum scripts/review-scope.sh reports -->
+Risk class (`docs/development-workflow.md`, "Risk classes"): <!-- A, B or C and the reason; not below the floor scripts/review-scope.sh reports (A = T4, B = T3) -->
+
+Design (at most one page): <!-- what it does; each invariant and the test that proves it; what is left out -->
 
 ## Verification
 
@@ -29,19 +31,13 @@ Commands and results:
 
 <!-- Screenshots, recordings, hardware observations, or N/A with a reason. -->
 
-## Review and workflow record
+## Review record
 
-<!-- The authoritative task record (docs/development-workflow.md). A push after the reviewed
-candidate makes its reviews stale. -->
+<!-- The task record (docs/development-workflow.md, "Records and tokens"). -->
 
-- Base SHA (effective base after any update from main):
-- Reviewed candidate SHA:
-- Reviews (reviewer, model where reported, SHA, verdict, findings fixed/open):
+- Base SHA and reviewed candidate SHA:
+- Review (class A and B: reviewer, model, verdict, blocking findings fixed with their tests):
 - Mutation checks (guard disabled → failing test):
-- Final drift check against `origin/main`:
-- Duration, human interventions, review iterations, CI failures, rework commits, integration conflicts:
-- Agents and models (where reported; token counts are not reliably available):
-- Review rounds used / budget, and time used / budget:
 - Deferred nonblocking findings:
 
 ## Risk review

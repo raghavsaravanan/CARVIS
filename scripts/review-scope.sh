@@ -17,7 +17,7 @@
 # branch when the task branch has been updated from it since (git merge, never rebase).
 # The integration ref is always origin/main; there is deliberately no override. Reviewers run the
 # integration branch's copy of this script when it has one, so a candidate cannot weaken the check
-# that reviews it (docs/development-workflow.md, "Review protocol"). Never pipe it into bash: a
+# that reviews it (docs/development-workflow.md, "One loop per package"). Never pipe it into bash: a
 # pipeline reports bash's status, so a missing copy would look like success. Accept a packet only
 # on exit 0 with the last line "REVIEWABLE: <candidate> ...".
 #
@@ -69,7 +69,7 @@ blocked=0
 material=0
 block() { echo "NOT REVIEWABLE: $*"; blocked=1; }
 
-# Minimum tier for a path (docs/development-workflow.md, "Risk tiers"). A floor, never a ceiling.
+# Minimum tier for a path (docs/development-workflow.md, "Risk classes"). A floor, never a ceiling.
 path_tier() {
   case "$1" in
     backend/spec_*.py|backend/qdrant_v2.py|backend/migrate_v2.py|backend/ingest.py|\
@@ -162,7 +162,7 @@ gates="$(printf '%s\n' "${paths}" | grep -E '^(\.github/|scripts/|\.claude/skill
 [[ -z "${gates}" ]] || flag "Quality-gate changes (a change that weakens a gate can pass that gate; review against the previous gate)" "${gates}"
 if printf '%s\n' "${paths}" | grep -qx 'scripts/review-scope.sh'; then
   echo "NOTE: this script changed; the review must use ${against}'s copy if it has one"
-  echo "  (docs/development-workflow.md, Review protocol; never pipe it into bash)."
+  echo "  (docs/development-workflow.md, One loop per package; never pipe it into bash)."
 fi
 locks="$(printf '%s\n' "${paths}" | grep -E '^(backend/requirements|requirements\.txt|runtime\.txt|backend/spacetimedb/module/package)' || true)"
 [[ -z "${locks}" ]] || flag "Dependency changes (also run scripts/check-runtime-lock.sh)" "${locks}"
