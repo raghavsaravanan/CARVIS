@@ -7,6 +7,15 @@ an existing assistant; otherwise one is created and its ID printed. --dry-run pr
 configuration with secrets removed and sends nothing.
 
 The prompt owns conversational wording. Code owns routing, state, tools, and evidence.
+
+Staging, version 2 (M2 B10, staging plan step B3; only in the staging organization):
+
+    python backend/vapi_assistant.py --staging --public-url https://STAGING-HOST --credential-id CREDENTIAL [--max-minutes 5]
+
+Creates one new assistant and never updates one. The tools authenticate with the Vapi credential that the owner made in the
+dashboard (``--credential-id`` or ``VAPI_CREDENTIAL_ID``), so no secret is written into the assistant. Only the V1 tools,
+the version 2 prompt, recording, transcript, logs and packet capture off, and a call limit of at most 8 minutes. It prints the
+settings first and sends them only after a typed ``yes``. Needs ``VAPI_PRIVATE_KEY`` (not for ``--dry-run``).
 """
 from __future__ import annotations
 
@@ -14,6 +23,7 @@ import argparse
 import copy
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -27,6 +37,15 @@ from spec_schema import VARIANTS
 ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
 PROMPT_PATH = ROOT / "vapi" / "assistant_prompt.md"
+STAGING_PROMPT_PATH = ROOT / "vapi" / "assistant_prompt_v2.md"
+STAGING_TOOLS = ("lookup_spec", "set_work_context")  # the V1 tool set (doc 06, design 7)
+MAX_STAGING_MINUTES = 8  # the longest call of the live test (staging plan, part B)
+STAGING_SILENCE_SECONDS = 120
+CREDENTIAL_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+# Vapi's default is on for each; D-4 and the staging plan keep all of them off. The server checks the same switches in
+# Vapi's record of every call it binds (vapi.client).
+ARTIFACTS_OFF = {"recordingEnabled": False, "videoRecordingEnabled": False, "pcapEnabled": False,
+                 "loggingEnabled": False, "transcriptPlan": {"enabled": False}}
 API = "https://api.vapi.ai/assistant"
 MODEL = "gpt-4.1-mini"
 # Vapi must wait longer than the server's own camera deadline, so the server always answers first.
@@ -96,6 +115,33 @@ def assistant_config(public_url: str, secret: str) -> dict:
     }
 
 
+def staging_config(public_url: str, credential_id: str, max_minutes: int) -> dict:
+    """The version 2 assistant of the staging organization. Holds no secret: tools name the credential by its ID."""
+    if not CREDENTIAL_ID.fullmatch(credential_id or ""):
+        raise ValueError("the credential ID must be the one Vapi shows for the staging credential")
+    if not (isinstance(max_minutes, int) and 1 <= max_minutes <= MAX_STAGING_MINUTES):
+        raise ValueError(f"a staging call may last 1 to {MAX_STAGING_MINUTES} minutes")
+    server = {"url": public_url.rstrip("/") + "/vapi-tool", "credentialId": credential_id}
+    offered = [tool for tool in tools(server) if tool.get("function", {}).get("name") in STAGING_TOOLS]
+    seconds = max_minutes * 60
+    return {
+        "name": "Carvis staging",
+        "firstMessageMode": "assistant-speaks-first-with-model-generated-message",
+        "model": {"provider": "openai", "model": MODEL, "temperature": 0.3,
+                  "messages": [{"role": "system", "content": STAGING_PROMPT_PATH.read_text().strip()}],
+                  "tools": [*offered, {"type": "endCall"}]},
+        "voice": {"provider": "11labs", "voiceId": "onwK4e9ZLuTAKqWW03F9", "model": "eleven_turbo_v2_5",
+                  "fallbackPlan": {"voices": [{"provider": "azure", "voiceId": "en-GB-RyanNeural"}]}},
+        "transcriber": {"provider": "deepgram", "model": "nova-3", "language": "en", "keyterm": ["Carvis"]},
+        "clientMessages": ["speech-update", "status-update", "user-interrupted"],
+        "serverMessages": ["tool-calls", "status-update", "end-of-call-report"],
+        "server": {**server, "timeoutSeconds": LOOKUP_TIMEOUT_SECONDS},
+        "artifactPlan": copy.deepcopy(ARTIFACTS_OFF),
+        "silenceTimeoutSeconds": min(STAGING_SILENCE_SECONDS, seconds),
+        "maxDurationSeconds": seconds,
+    }
+
+
 def redacted(config: dict) -> dict:
     copied = copy.deepcopy(config)
     for holder in [copied["server"], *[t["server"] for t in copied["model"]["tools"] if "server" in t]]:
@@ -116,13 +162,41 @@ def apply(config: dict, private_key: str, assistant_id: str | None) -> dict:
         raise SystemExit(f"Vapi rejected the configuration ({error.code}): {error.read().decode()[:800]}") from error
 
 
+def staging_main(args, parser) -> None:
+    credential_id = (args.credential_id or os.getenv("VAPI_CREDENTIAL_ID") or "").strip()
+    if not credential_id:
+        parser.error("--credential-id (or VAPI_CREDENTIAL_ID) is required with --staging")
+    try:
+        config = staging_config(args.public_url, credential_id, args.max_minutes)
+    except ValueError as error:
+        parser.error(str(error))
+    print(json.dumps(config, indent=2))
+    if args.dry_run:
+        return
+    if (os.getenv("VAPI_ASSISTANT_ID") or "").strip():
+        raise SystemExit("VAPI_ASSISTANT_ID is set: --staging creates a new assistant and never updates one. Unset it.")
+    private_key = (os.getenv("VAPI_PRIVATE_KEY") or "").strip()
+    if not private_key:
+        raise SystemExit("VAPI_PRIVATE_KEY is not set")
+    if input("Create this assistant in the organization of VAPI_PRIVATE_KEY? Type yes: ").strip() != "yes":
+        raise SystemExit("Nothing was sent.")
+    result = apply(config, private_key, None)
+    print(f"Carvis staging assistant created: {result.get('id')}")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--public-url", required=True, help="HTTPS address Vapi can reach this backend at")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--staging", action="store_true", help="create the version 2 staging assistant")
+    parser.add_argument("--credential-id", help="with --staging: the ID of the Vapi credential for the webhook")
+    parser.add_argument("--max-minutes", type=int, default=5, help=f"with --staging: 1 to {MAX_STAGING_MINUTES}")
     args = parser.parse_args()
     if not args.public_url.startswith("https://"):
         parser.error("--public-url must be HTTPS")
+    if args.staging:
+        staging_main(args, parser)
+        return
     secret = (os.getenv("VAPI_WEBHOOK_SECRET") or "").strip()
     if not secret:
         raise SystemExit("VAPI_WEBHOOK_SECRET is not set in backend/.env")
