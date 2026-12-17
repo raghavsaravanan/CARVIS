@@ -244,4 +244,3 @@ class LlamaParseAdapter:
             except Exception as error:  # noqa: BLE001 - a provider failure; its message may hold content
                 raise ParserError(f"the service failed ({type(error).__name__})") from None
         return pages_of(results)
-
