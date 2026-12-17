@@ -156,7 +156,8 @@ factories set them.
 2. **Tenant transaction.** The listener runs `SET LOCAL ROLE carvis_app`, sets `app.user_id` from the
    committed bootstrap result, reads the caller's memberships (policy `user_id = app.user_id`) and
    sets `app.workspace_ids` from them, all before any request query. A membership revoked before
-   this transaction begins is not seen.
+   this transaction begins is not seen. The export (B8d) runs this transaction read only in REPEATABLE READ; the listener sets
+   that level first, because its own first query already takes the snapshot.
 
 Policies read `nullif(current_setting('app.…', true), '')`; missing context yields NULL and therefore
 zero rows, and inserts fail `WITH CHECK`. Policy shapes: tenant tables
@@ -408,4 +409,10 @@ part of 7 with B8. B3a repeats 1, 2, 6, 7 (worker part), 10, 12 and 13 for `vehi
 
 Deletion sets `users.status=deleting`, revokes tokens at the issuer, then a retention job deletes the
 personal workspace data after the grace period; shop workspaces are transferred or the request is
-refused; audit events are anonymized. Export returns the user's conversations, vehicles and feedback.
+refused; audit events are anonymized.
+
+Export (`GET /v1/me/export`, B8d) returns what the server holds about the user, in one snapshot: profile, workspaces with the
+user's role, the vehicles of the personal workspace, snapshots, conversations, calls, and turns with evidence and feedback.
+Every statement filters by the user, with row-level security beneath it. Of a shop it shows only the user's own work and the
+snapshots the user confirmed or used. Not in it: the sign-in identifier, the bind nonce's hash, the copies in `webhook_events` and
+`idempotency_keys`, and audit events, which the app cannot read (an operator answers a request for them).

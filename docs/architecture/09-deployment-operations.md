@@ -88,6 +88,13 @@ with it the rule that a v2 server does not start before its first pass has succe
   before the 90 days of D-4 are passed. A server that is switched off for longer clears nothing: run the command. Backups keep cleared
   text until they expire themselves (B10).
 
+## Export
+
+`GET /v1/me/export` (B8d) writes the document to an unnamed temporary file, so the server's temporary directory needs room for
+the largest compressed export; the file is gone when the answer is sent or the process ends. While a document is built, for at most
+5 minutes, it holds one of the API's database connections; it holds none while it is sent. The log entry `account_export` has the
+size and the time. A failure is `v1_request_refused` with reason `export_failed`; `export_busy` means that another export was running.
+
 ## Privacy
 
 No raw audio stored by CARVIS; Vapi recording and transcript settings reviewed and set to the minimum

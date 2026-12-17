@@ -369,7 +369,8 @@ async def get_turn(turn_id: str, request: Request, caller: Caller = Depends(curr
     return TurnDetail(**_turn_fields(row, references, feedback), vehicle=_snapshot(row))
 
 
-# These two use names of this module, so they are imported once it is complete: POST /v1/conversations (M2 B5b), and
-# start, bind and end of a call (M2 B5c).
+# These use names of this module, so they are imported once it is complete: POST /v1/conversations (M2 B5b), start, bind
+# and end of a call (M2 B5c), and the export (M2 B8d).
 import api_v1.conversations  # noqa: E402,F401
 import api_v1.calls  # noqa: E402,F401
+import api_v1.export  # noqa: E402,F401

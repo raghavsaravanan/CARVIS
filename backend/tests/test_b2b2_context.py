@@ -20,10 +20,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy.types import Uuid
 
 import db.context as context
-from db.context import (APPROVED_STATEMENTS, RESOLVE_CALL, SET_APP_ROLE, SET_USER_ID, SET_WORKSPACE_IDS, WORKSPACES_KEY,
+from db.context import (APPROVED_STATEMENTS, RESOLVE_CALL, SET_APP_ROLE, SET_SNAPSHOT, SET_USER_ID, SET_WORKSPACE_IDS,
+                        WORKSPACES_KEY,
                         BootstrapContext, ContextMissing, InactivePrincipal, ProvisionedUser, bootstrap_session,
                         ResolvedCall, create_request_session_factory, provision, register_listener,
-                        resolved_user, tenant_session, unapproved)
+                        resolved_user, snapshot_session, tenant_session, unapproved)
 from tests.test_b1_migrations import _sql, admin_url, scratch  # noqa: F401
 from tests.test_b2a_migrations import migrator  # noqa: F401
 from tests.test_b2b1_identity import DB_DO, ISSUER, head, login, violations  # noqa: F401
@@ -257,6 +258,42 @@ def test_tenant_context_is_installed_in_order_before_the_first_query(scratch, lo
         return sent(statements)
 
     assert run(login, scenario) == TENANT_PREFIX + ["SELECT 1"]
+
+
+def test_snapshot_session_sets_the_level_before_the_listeners_first_query(scratch, login):
+    """M2 B8d: PostgreSQL accepts the isolation level only before the first query, so it comes first in the context. The
+    context's own query takes the snapshot: a workspace committed right after it is not seen, and nothing can write."""
+    async def scenario(engine, factory):
+        user = await provision(factory, boot("user-a"))
+        await warm(engine)
+        with captured() as statements:
+            async with snapshot_session(factory, user) as session:
+                _sql(scratch.db_admin,
+                     "INSERT INTO carvis.workspaces (id, kind, name) VALUES ('00000000-0000-0000-0000-0000000000aa', "
+                     "'shop', 'Late')",
+                     "INSERT INTO carvis.memberships VALUES ('00000000-0000-0000-0000-0000000000aa', "
+                     f"'{user.user_id}', 'owner')")
+                seen = await read_tenant(session)
+                modes = (await session.execute(text("SELECT current_setting('transaction_isolation'), "
+                                                    "current_setting('transaction_read_only')"))).one()
+        with pytest.raises(Exception) as late:  # the same statement after a query
+            async with tenant_session(factory, user) as session:
+                await (await session.connection()).exec_driver_sql(SET_SNAPSHOT)
+        with pytest.raises(Exception) as write:
+            async with snapshot_session(factory, user) as session:
+                await session.execute(text("DELETE FROM carvis.users"))
+        with pytest.raises(InactivePrincipal):
+            snapshot_session(factory, ProvisionedUser(user.user_id, "deleting"))
+        async with tenant_session(factory, user) as session:
+            after = await read_tenant(session)
+            level = (await session.execute(text("SHOW transaction_isolation"))).scalar()
+        return (sent(statements), seen, tuple(modes), late.value.orig.sqlstate, write.value.orig.sqlstate, after, level)
+
+    statements, seen, modes, late, write, after, level = run(login, scenario)
+    assert statements[:4] == [SET_SNAPSHOT, *TENANT_PREFIX]
+    assert modes == ("repeatable read", "on") and (late, write) == ("25001", "25006")
+    assert len(seen["members"]) == 1 and len(seen["key"]) == 1
+    assert len(after["members"]) == 2 and level == "read committed"
 
 
 def test_workspace_key_is_ready_on_entry_and_cleared_on_exit(scratch, login):
