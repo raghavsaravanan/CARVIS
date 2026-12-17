@@ -247,3 +247,21 @@ def test_collection_is_read_the_way_the_boot_check_reads_it(raw, expected):
 def test_suite_is_pinned_to_the_local_default_shop():
     """conftest pins this before main is imported, whatever the developer's environment says."""
     assert main.DEFAULT_SHOP_ID == "shop_demo"
+
+
+def test_the_local_collection_is_the_legacy_one():
+    import qdrant_v2
+
+    assert deployment_config.LOCAL_COLLECTION == qdrant_v2.LEGACY_COLLECTION
+
+
+def test_the_database_commands_load_nothing_heavy():
+    """``settings`` and the commands import neither the Qdrant client nor the embedding runtime, whose native warnings
+    reach a command's stderr on some machines, nor python-dotenv, which would read ``backend/.env``."""
+    modules = ["settings", "db.engine", "db.runtime_login", "db.retention", "brain.entries", "brain.updates"]
+    heavy = ("qdrant_client", "fastembed", "onnxruntime", "dotenv")
+    probe = (f"import sys\nfor m in {modules!r}: __import__(m)\n"
+             f"print(sorted(k for k in sys.modules if k.split('.')[0] in {heavy!r}))")
+    result = subprocess.run([sys.executable, "-c", probe], cwd=BACKEND,
+                            capture_output=True, text=True, timeout=60)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "[]\n", "")

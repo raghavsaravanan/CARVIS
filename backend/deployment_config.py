@@ -7,13 +7,16 @@ serve the demo shop, read the legacy collection, or write telemetry to the hacka
 
 Values are resolved at import with the local fallbacks so that tests and CLIs can import the
 modules; :func:`require_explicit_configuration_at_boot` runs before the API serves anything.
+
+``settings`` imports this module, so it imports nothing heavy: ``qdrant_v2`` would load the Qdrant client, the
+embedding runtime (whose native warnings go to stderr) and ``backend/.env`` into every command that reads a setting.
+The legacy collection's name is therefore repeated here, and a test keeps it equal to ``qdrant_v2.LEGACY_COLLECTION``.
 """
 
 from __future__ import annotations
 
 import os
 
-from qdrant_v2 import LEGACY_COLLECTION
 from webhook_auth import ENVIRONMENT_ENV, LOCAL
 
 DEFAULT_SHOP_ENV = "CARVIS_DEFAULT_SHOP_ID"
@@ -24,7 +27,7 @@ SPACETIMEDB_DB_ENV = "SPACETIMEDB_DB_NAME"
 SPACETIMEDB_SETTINGS = ("SPACETIMEDB_URI", "SPACETIMEDB_TOKEN")
 
 LOCAL_DEFAULT_SHOP_ID = "shop_demo"
-LOCAL_COLLECTION = LEGACY_COLLECTION
+LOCAL_COLLECTION = "george_specs"  # qdrant_v2.LEGACY_COLLECTION, see the module docstring
 LOCAL_SPACETIMEDB_DB_NAME = "hackutd"
 
 
