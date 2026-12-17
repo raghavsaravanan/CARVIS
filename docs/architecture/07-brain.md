@@ -135,7 +135,8 @@ runbook must keep:
 As built (B7a-2): the database enforces 13 §6.1 itself ([04](04-identity-tenancy-rls.md) "Deciding about evidence").
 Two limits, both failing safe: `publish` needs everything that the record requires to be published for every kind
 of record, not only a procedure or warning; and an update's text may have at most 4 MB, so a `recover`, which names every record, works up to
-about 30,000 records.
+about 30,000 records. The commands of 13 §6 and §7 are `python -m brain.updates` (B7c, [configuration](../backend/configuration.md));
+`brain.entries load` does not register a file, so operators load with `brain.updates load`.
 
 ## Scope schema generation
 
