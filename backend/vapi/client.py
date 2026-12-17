@@ -5,7 +5,8 @@ Nobody else may answer that: not the phone, not a webhook's payload, not a model
 exactly the expected record is unclear: an unreachable provider, a missing or extra field, an unknown status.
 
 What the record must show, always: the requested ID; our assistant's ID; overrides that hold only our two variables, with
-this row's call ID; and no field outside :data:`PERMITTED_FIELDS`. A client that changed the prompt, a tool, the voice or
+this row's call ID; no field outside :data:`PERMITTED_FIELDS`, except one of :data:`ABSENT_OR_NULL_FIELDS` that is null;
+and, if it has an artifact plan, one that keeps recording, video, packet capture, logs and transcript off (B10). A client that changed the prompt, a tool, the voice or
 the server is therefore refused. For the *first bind* (``nonce_hash`` given) also: a call created within 120 seconds whose
 nonce hashes to the row's. A call that is already bound has used its nonce up and can be an hour old, so neither is asked.
 
@@ -39,12 +40,22 @@ MAX_AGE_SECONDS = 120
 LIVE, ENDED, UNCLEAR = "live", "ended", "unclear"
 LIVE_STATUSES = ("queued", "ringing", "in-progress")
 ENDED_STATUS = "ended"
-# What a record may hold. Nothing here can change the assistant; every other field (an inline assistant, a squad, a
-# workflow, a phone number, or one nobody has seen yet) refuses the record.
+# What a record may hold, decided field by field against Vapi's published ``Call`` schema (B10, staging plan gap 5; read
+# 2026-12-13, confirmed by gate G-V2). Nothing here can change the assistant. A field outside both sets (one nobody has
+# seen yet) refuses the record, even when it is null.
+ARTIFACT_PLAN = "artifactPlan"
 PERMITTED_FIELDS = frozenset({
     "id", "orgId", "type", "status", "createdAt", "updatedAt", "startedAt", "endedAt", "endedReason", "assistantId",
     "assistantOverrides", "cost", "costs", "costBreakdown", "messages", "transcript", "recordingUrl",
-    "stereoRecordingUrl", "summary", "artifact", "analysis", "monitor", "transport", "webCallUrl"})
+    "stereoRecordingUrl", "summary", "artifact", "analysis", "monitor", "transport", "webCallUrl",
+    "name", "endedMessage", "compliance", ARTIFACT_PLAN})
+# Each of these would name another assistant, version, squad, workflow, phone leg or customer: absent or null only.
+ABSENT_OR_NULL_FIELDS = frozenset({
+    "assistant", "assistantVersion", "squad", "squadId", "squadOverrides", "workflow", "workflowId", "workflowOverrides",
+    "phoneNumber", "phoneNumberId", "phoneCallProvider", "phoneCallProviderId", "phoneCallTransport", "customer",
+    "customerId", "destination", "schedulePlan", "campaignId"})
+# Vapi's default for each is on, so an artifact plan must name every one, off (D-4: no recording, transcript or logs).
+ARTIFACT_SWITCHES = ("recordingEnabled", "videoRecordingEnabled", "pcapEnabled", "loggingEnabled")
 
 
 class _Unclear(Exception):
@@ -55,9 +66,22 @@ def nonce_digest(nonce: str) -> str:
     return hashlib.sha256(nonce.encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def _artifacts_off(plan: object) -> bool:
+    """Absent or null (the assistant's own plan applies), or every switch named and exactly ``False``."""
+    if plan is None:
+        return True
+    if not isinstance(plan, dict) or any(plan.get(name, True) is not False for name in ARTIFACT_SWITCHES):
+        return False
+    transcript = plan.get("transcriptPlan")
+    return isinstance(transcript, dict) and transcript.get("enabled", True) is False
+
+
 def classify(record: object, *, vapi_call_id: str, assistant_id: str, call_id: str, nonce_hash: str | None,
              now: datetime) -> str:
-    if not isinstance(record, dict) or not PERMITTED_FIELDS.issuperset(record):
+    if not isinstance(record, dict) or not all(
+            name in PERMITTED_FIELDS or name in ABSENT_OR_NULL_FIELDS and value is None for name, value in record.items()):
+        return UNCLEAR
+    if not _artifacts_off(record.get(ARTIFACT_PLAN)):
         return UNCLEAR
     overrides = record.get("assistantOverrides")
     variables = overrides.get("variableValues") if isinstance(overrides, dict) and len(overrides) == 1 else None
