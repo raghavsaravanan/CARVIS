@@ -103,6 +103,23 @@ phone-supplied reasons, caller-chosen IDs or exception messages. Uvicorn's own a
   `docker run -d --rm -p 127.0.0.1:55432:5432 -e POSTGRES_PASSWORD=scratch postgres:16` and
   `CARVIS_TEST_POSTGRES_URL=postgresql://postgres:scratch@127.0.0.1:55432/postgres`.
 
+## Loading evidence (M2 B7b-1)
+
+- `CARVIS_LOADER_DATABASE_URL`: an operator's login, for `brain.entries` only. No server reads it, and a server's login
+  must not be a member of `carvis_loader` (`db.runtime_login` and `/readyz` refuse one). Created once by the owner:
+  `CREATE ROLE <login> LOGIN …; GRANT carvis_loader TO <login> WITH INHERIT FALSE, SET TRUE`. From `backend/`:
+
+  ```bash
+  ../.venv/bin/python -m brain.entries workspace sim.json --new --name Simulation --owner <user ID>   # writes the file
+  ../.venv/bin/python -m brain.entries build brain/fixtures/sim-one.draft.json sim-one.json --scope <scope ID>
+  ../.venv/bin/python -m brain.entries build brain/fixtures/sim-one-2.draft.json sim-one-2.json --scope <scope ID> --document sim-one.json
+  CARVIS_LOADER_DATABASE_URL=postgresql://… ../.venv/bin/python -m brain.entries workspace sim.json   # creates it
+  CARVIS_LOADER_DATABASE_URL=postgresql://… ../.venv/bin/python -m brain.entries load sim-one.json
+  ```
+
+  Keep the workspace and entry files: they hold the IDs, and running the last two commands again restores missing rows
+  and changes nothing else. `build` and `--new` never overwrite a file. Only synthetic sources are accepted.
+
 ## VIN decoding (M2 B3b)
 
 - `CARVIS_VIN_DECODER`: `vpic` (default; NHTSA vPIC, owner-approved 2026-11-25) or `none` (decode answers 503

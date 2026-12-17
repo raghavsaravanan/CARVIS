@@ -155,7 +155,8 @@ Physical tables are those of B7a-1 (`0011_knowledge`, [03](03-data-model.md)) an
   every variant.
 - **Specification:** subject, operation, property, position, raw and decimal value, unit, range,
   limit, tolerance or ordered torque-angle sequence, conditions and warnings, at source precision. In a table the raw
-  value is the whole cell of a named column, with the one unit that its cell, header or unit column gives. A form that the contract does not know is refused.
+  value is the whole cell of a named column, with the one unit that its cell, header or unit column gives. The row stands
+  directly under that header (Markdown's one rule line may stand between) in one cited fragment, so a fragment serves one row until B7b-2 keeps a table's structure. A form that the contract does not know is refused.
   Only deterministic, explicitly supported unit conversions.
 - **Procedure:** prerequisites, tools, warnings, ordered steps, conditional branches, dependencies
   and linked specifications; completeness is checked as a group.
@@ -181,7 +182,8 @@ validate layout, values, applicability, revisions, conflicts and completeness; a
 compares against the original; digest-bound review decision; the publisher publishes, both in an update window (13 §6);
 publish the coverage manifest; monitor gaps and supersede or withdraw.
 
-- Structured JSON or CSV maps directly through the validated schema. Digital PDFs use the existing
+- Structured JSON or CSV maps directly through the validated schema (JSON since B7b-1: a draft becomes an entry
+  file, which `python -m brain.entries` loads, synthetic sources only). Digital PDFs use the existing
   LlamaParse adapter; complex or scanned tables use review and exact source transcription. Diagrams
   keep their location and references, never an automatic mechanical interpretation.
 - No cloud parser and no external model receives a source, shop data or restricted content without

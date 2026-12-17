@@ -67,6 +67,10 @@ it the only violation is a role that a later revision creates:
 - while any of :data:`BINDING_COLUMNS` exists on ``calls`` (M2 B5c, revision 0014 on), all four do, with
   :data:`BINDING_CONSTRAINTS` validated and unchanged, ``carvis_app`` may supply the nonce's hash and bind, and the resolver
   sees a bound call only for an hour. Without them the resolver's policy and the grants are those before 0014;
+- while ``carvis_loader`` or a ``carvis.shop_owner_presence`` exists (M2 B7b-1, revision 0015 on), both do: the role with
+  exactly its grants and :data:`LOADER_POLICIES`, owning nothing; and the two deferred :data:`OWNER_TRIGGERS` with their
+  function unchanged, which keep an owner in every shop. From then on the policies on ``workspaces`` and ``memberships``
+  are exact too. Without them both triggers are unexpected;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, and with the resolver also ``create_conversation``, so a later migration that rewrites the
   list fails instead of breaking keyed requests.
@@ -87,8 +91,8 @@ from typing import Iterator
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, CASCADE_ROLE, ISSUER_ROLES, MAINTENANCE_ROLE, METADATA_SCHEMA, OWNER_ROLE,
-                      PROVISIONER_ROLE, RESOLVER_ROLE, SCHEMA, VERSION_TABLE, WORKER_ROLE)
+from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, CASCADE_ROLE, ISSUER_ROLES, LOADER_ROLE, MAINTENANCE_ROLE, METADATA_SCHEMA,
+                      OWNER_ROLE, PROVISIONER_ROLE, RESOLVER_ROLE, SCHEMA, VERSION_TABLE, WORKER_ROLE)
 
 # The revisions before 0010_transcript_isolation, exactly (M2 B5a): the only ones at which a workspace's members may
 # read each other's conversations. A revision that is inserted before 0010 joins this list; a later one never does.
@@ -140,6 +144,10 @@ RETENTION_ROUTINE_ACLS = {
 # From 0011_knowledge (carvis.brain_scopes present).
 BRAIN_ROUTINE_ACLS = {
     f"{SCHEMA}.brain_scope_ids(pg_catalog.uuid)": {f"{OWNER_ROLE}=X/{OWNER_ROLE}", f"{APP_ROLE}=X/{OWNER_ROLE}"},
+}
+# From 0015 (M2 B7b-1): the admit triggers call it as the loader.
+LOADER_ROUTINE_ACLS = {
+    f"{SCHEMA}.brain_text_allowed(pg_catalog.uuid)": {f"{OWNER_ROLE}=X/{OWNER_ROLE}", f"{LOADER_ROLE}=X/{OWNER_ROLE}"},
 }
 # (table, trigger function, tgtype) that must exist and be enabled while the table exists. tgtype bits
 # (PostgreSQL trigger.h): ROW 1, BEFORE 2, INSERT 4, DELETE 8, UPDATE 16, TRUNCATE 32.
@@ -279,6 +287,22 @@ RETENTION_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     (MAINTENANCE_ROLE, "audit_events"): {("INSERT", "action"), ("INSERT", "row_count")},
     (APP_ROLE, "audit_events"): {("INSERT", c) for c in ("workspace_id", "action", "target_id", "request_id")},
 }
+# While the loader exists (M2 B7b-1): it reads every knowledge row and adds to synthetic sources and workspaces.
+LOADER_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    (LOADER_ROLE, table): {("SELECT", "")} | {("INSERT", c) for c in columns} for table, columns in {
+        "vocabulary": (),
+        "source_documents": ("id", "scope_id", "synthetic", "title", "publisher", "doc_type", "provenance"),
+        "source_rights": ("document_id", "basis", "reference", "allow_store", "allow_cloud_parse", "allow_external_model",
+                          "allow_excerpt"),
+        "document_revisions": ("id", "document_id", "label", "sha256", "media_type", "page_count"),
+        "source_fragments": ("id", "revision_id", "kind", "page", "section", "locator", "original_text", "parser",
+                             "parser_version"),
+        "evidence_records": ("id", "scope_id", "content"),
+        "evidence_dependencies": ("record_id", "ordinal", "requires_id", "role"),
+        "brain_scopes": ("id", "kind", "workspace_id", "synthetic"),
+        "workspaces": ("id", "kind", "name", "synthetic"),
+        "memberships": ("workspace_id", "user_id", "role"),
+    }.items()}
 # While a call can be bound (M2 B5c), on top of the above.
 BINDING_COLUMNS = ("bind_nonce_hash", "bind_expires_at", "bound_at", "live_until")
 BINDING_PRIVILEGES = {("INSERT", "bind_nonce_hash"), ("UPDATE", "bind_nonce_hash"), ("UPDATE", "vapi_call_id")}
@@ -462,6 +486,57 @@ RETENTION_POLICIES = {
     ("audit_events", "audit_events_purge_insert"):
         ("INSERT", True, (MAINTENANCE_ROLE,), None, "(action = 'retention_purge'::text)"),
 }
+# M2 B7b-1: the loader's policies, and the ones of 0004 on the two tables that were not exact before.
+_BOOT_USER = "(NULLIF(current_setting('app.bootstrap_user_id'::text, true), ''::text))::uuid"
+_PERSONAL = f"((kind = 'personal'::text) AND (personal_owner_user_id = {_BOOT_USER}))"
+
+
+def _synthetic_parent(table: str, parent: str, link: str) -> str:
+    """A row's parent is synthetic, as PostgreSQL 16 renders it."""
+    return f"(EXISTS ( SELECT 1\n   FROM {SCHEMA}.{parent} p\n  WHERE ((p.id = {table}.{link}) AND p.synthetic)))"
+
+
+_LOADER_INSERTS = {
+    "brain_scopes": "(synthetic AND (kind = 'workspace'::text))",
+    "workspaces": "(synthetic AND (kind = 'shop'::text))",
+    "source_fragments":
+        f"(EXISTS ( SELECT 1\n   FROM ({SCHEMA}.document_revisions r\n     JOIN {SCHEMA}.source_documents p "
+        "ON ((p.id = r.document_id)))\n  WHERE ((r.id = source_fragments.revision_id) AND p.synthetic)))",
+    **{table: _synthetic_parent(table, parent, link) for table, parent, link in (
+        ("source_documents", "brain_scopes", "scope_id"), ("source_rights", "source_documents", "document_id"),
+        ("document_revisions", "source_documents", "document_id"), ("evidence_records", "brain_scopes", "scope_id"),
+        ("evidence_dependencies", "evidence_records", "record_id"), ("memberships", "workspaces", "workspace_id"))},
+}
+LOADER_POLICIES = {
+    **{(table, f"{table}_loader_read"): ("SELECT", True, (LOADER_ROLE,), "true", None) for table in BRAIN_TABLES},
+    **{(table, f"{table}_loader_read"): ("SELECT", True, (LOADER_ROLE,), _LOADER_INSERTS[table], None)
+       for table in ("workspaces", "memberships")},
+    **{(table, f"{table}_loader_insert"): ("INSERT", True, (LOADER_ROLE,), None, check)
+       for table, check in _LOADER_INSERTS.items()},
+    ("workspaces", "workspaces_member"):
+        ("SELECT", True, (APP_ROLE, WORKER_ROLE), _TENANT_EXPR.replace("workspace_id", "id", 1), None),
+    ("workspaces", "workspaces_provision_read"): ("SELECT", True, (PROVISIONER_ROLE,), _PERSONAL, None),
+    ("workspaces", "workspaces_provision_insert"): ("INSERT", True, (PROVISIONER_ROLE,), None, _PERSONAL),
+    ("memberships", "memberships_self"): ("SELECT", True, (APP_ROLE, WORKER_ROLE), _USER_EXPR, None),
+    ("memberships", "memberships_provision_read"):
+        ("SELECT", True, (PROVISIONER_ROLE,), f"(user_id = {_BOOT_USER})", None),
+    ("memberships", "memberships_provision_insert"):
+        ("INSERT", True, (PROVISIONER_ROLE,), None,
+         f"((user_id = {_BOOT_USER}) AND (role = 'owner'::text) AND (workspace_id = ( SELECT w.id\n"
+         f"   FROM {SCHEMA}.workspaces w\n  WHERE ((w.kind = 'personal'::text) AND (w.personal_owner_user_id = "
+         f"{_BOOT_USER})))))"),
+}
+# table -> ``pg_get_triggerdef`` of its deferred owner check, and the one function (as in BRAIN_FUNCTIONS).
+OWNER_TRIGGERS = {
+    "workspaces": f"CREATE CONSTRAINT TRIGGER workspaces_owner_presence AFTER INSERT ON {SCHEMA}.workspaces DEFERRABLE "
+                  "INITIALLY DEFERRED FOR EACH ROW WHEN ((new.kind = 'shop'::text)) EXECUTE FUNCTION "
+                  f"{SCHEMA}.shop_owner_presence()",
+    "memberships": f"CREATE CONSTRAINT TRIGGER memberships_owner_presence AFTER DELETE OR UPDATE ON {SCHEMA}.memberships "
+                   f"DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {SCHEMA}.shop_owner_presence()",
+}
+OWNER_FUNCTIONS = {
+    f"{SCHEMA}.shop_owner_presence()": "e012a72c8e86f9b62430bbcfffb2125d96e8fb39020218b5def549d3e5f07a0f",
+}
 _POLICY_COMMANDS = {"*": "ALL", "r": "SELECT", "a": "INSERT", "w": "UPDATE", "d": "DELETE"}
 OPERATION_CHECK = "idempotency_keys_operation"
 _OPERATION_VALUE = re.compile(r"'([a-z0-9_]+)'::text")
@@ -550,12 +625,14 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     if revisions and revisions <= set(BEFORE_MODEL):  # no model to check yet, only that nothing of it is there
         return [f"unexpected_role:{row[0]}" for row in _rows(
             connection, "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(:r) ORDER BY 1",
-            r=[BOOTSTRAP_ROLE, PROVISIONER_ROLE, CASCADE_ROLE, RESOLVER_ROLE, MAINTENANCE_ROLE])]
+            r=[BOOTSTRAP_ROLE, PROVISIONER_ROLE, CASCADE_ROLE, RESOLVER_ROLE, MAINTENANCE_ROLE, LOADER_ROLE])]
     resolver = isolated and _any_of(connection, RESOLVER_ROLE, "resolve_call")
     retention = isolated and _any_of(connection, MAINTENANCE_ROLE, "purge_expired", "audit_events")
-    # The definer owners whose whole access is checked below, and the roles that must exist.
+    loader = isolated and _any_of(connection, LOADER_ROLE, "shop_owner_presence")
+    # The definer owners and the loader, whose whole access is checked below, and the roles that must exist.
     limited_roles = tuple(role for role, there in (
-        (CASCADE_ROLE, isolated), (RESOLVER_ROLE, resolver), (MAINTENANCE_ROLE, retention)) if there)
+        (CASCADE_ROLE, isolated), (RESOLVER_ROLE, resolver), (MAINTENANCE_ROLE, retention),
+        (LOADER_ROLE, loader)) if there)
     checked_roles = (*CHECKED_ROLES, *limited_roles)
     definer_owners = {**DEFINER_ALLOW_LIST, **(N8_DEFINER_ALLOW_LIST if isolated else {}),
                       **(RESOLVER_DEFINER_ALLOW_LIST if resolver else {}),
@@ -566,7 +643,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     if not isolated:
         found.extend(f"unexpected_role:{row[0]}" for row in _rows(
             connection, "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(:r)",
-            r=[CASCADE_ROLE, RESOLVER_ROLE, MAINTENANCE_ROLE]))
+            r=[CASCADE_ROLE, RESOLVER_ROLE, MAINTENANCE_ROLE, LOADER_ROLE]))
     schemas = [SCHEMA, METADATA_SCHEMA]
     issuers = list(ISSUER_ROLES)
 
@@ -726,7 +803,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     brain = _tables(connection, BRAIN_TABLES)
     routine_acls = {**EXACT_ROUTINE_ACLS, **(GARAGE_ROUTINE_ACLS if garage_present else {}),
                     **(BRAIN_ROUTINE_ACLS if "brain_scopes" in brain else {}),
-                    **(RETENTION_ROUTINE_ACLS if retention else {})}
+                    **(RETENTION_ROUTINE_ACLS if retention else {}),
+                    **(LOADER_ROUTINE_ACLS if loader else {})}
     for signature, expected in routine_acls.items():
         # Matched through the catalog (to_regprocedure needs USAGE on the schema).
         rows = _rows(connection, "SELECT ARRAY(SELECT pg_catalog.unnest(p.proacl)::text ORDER BY 1) "
@@ -772,6 +850,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     # conversation tables exist (revision 0007 on).
     found.extend(_conversation_trigger_violations(connection))
     found.extend(_brain_violations(connection, brain))
+    found.extend(_owner_violations(connection, loader))
     binding = _binding_columns(connection)
     found.extend(_binding_violations(connection, binding))
     # History triggers (M2 B6a): exact and exclusive on each of their tables, while that table exists.
@@ -783,12 +862,14 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                                                           **(N8_POLICIES if isolated else BEFORE_N8_POLICIES),
                                                           **(RESOLVER_POLICIES if resolver else {}),
                                                           **(BINDING_POLICIES if resolver and binding else {}),
-                                                          **(RETENTION_POLICIES if retention else {})}))
+                                                          **(RETENTION_POLICIES if retention else {}),
+                                                          **(LOADER_POLICIES if loader else {})}))
     if retention and "audit_events" not in present:
         found.append("audit_events_missing")
     privileges = {**EXACT_TABLE_PRIVILEGES, **({} if isolated else BEFORE_N8_TABLE_PRIVILEGES),
                   **(RESOLVER_TABLE_PRIVILEGES if resolver else {}),
-                  **(RETENTION_TABLE_PRIVILEGES if retention else {})}
+                  **(RETENTION_TABLE_PRIVILEGES if retention else {}),
+                  **(LOADER_TABLE_PRIVILEGES if loader else {})}
     for role in limited_roles:
         found.extend(_definer_role_violations(connection, role, {table for r, table in privileges if r == role}))
     required = ({"create_feedback"} if "feedback" in present else set()) | (
@@ -833,7 +914,7 @@ def _any_of(connection: Connection, role: str, function: str, table: str | None 
 
 
 def _definer_role_violations(connection: Connection, role: str, allowed: set[str]) -> list[str]:
-    """A definer owner outside the tables it is for (``carvis_cascade``, ``carvis_resolver``, ``carvis_maintenance``):
+    """A limited role (``carvis_cascade``, ``carvis_resolver``, ``carvis_maintenance``, ``carvis_loader``) has
     USAGE on ``carvis`` and nothing else on either schema, and no privilege on or policy for any relation but
     ``allowed``."""
     where = "WHERE n.nspname = ANY(:schemas) AND r.rolname = :role"
@@ -926,7 +1007,7 @@ def _brain_violations(connection: Connection, brain: set[str]) -> list[str]:
         elif (schema, function, tgtype, when, columns) != want or enabled not in ("O", "A"):
             found.append(f"synthetic_trigger:{key[0]}:{key[1]}")
     found += [f"unexpected_trigger:{table}:{name}" for table, name in set(triggers) - set(expected)
-              if table == "workspaces" and name not in WORKSPACE_TRIGGERS]
+              if table == "workspaces" and name not in WORKSPACE_TRIGGERS | {"workspaces_owner_presence"}]
     with _catalog_search_path(connection):
         definitions = {(row[0], row[1]): row[2] for row in _rows(connection, """
             SELECT c.relname, k.conname, pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k
@@ -936,15 +1017,37 @@ def _brain_violations(connection: Connection, brain: set[str]) -> list[str]:
     found += [f"brain_constraint:{table}:{name}" for (table, name), definition in BRAIN_CONSTRAINTS.items()
               if definitions.get((table, name)) != (definition if shipped else None)]
     if shipped:
-        functions = {row[0]: row[1] for row in _rows(connection, f"""
-            SELECT {SIGNATURE}, pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat_ws('|',
-                   l.lanname, p.prosecdef, p.provolatile, pg_catalog.array_to_string(p.proconfig, ','), p.prosrc), 'UTF8')),
-                   'hex')
-            FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-            JOIN pg_catalog.pg_language l ON l.oid = p.prolang WHERE n.nspname = :schema""", schema=SCHEMA)}
+        functions = _function_digests(connection)
         found += [f"brain_function:{signature}" for signature, body in BRAIN_FUNCTIONS.items()
                   if functions.get(signature) != body]
     return found
+
+
+def _function_digests(connection: Connection) -> dict[str, str]:
+    """signature -> SHA-256 of language, definer flag, volatility, settings and body."""
+    return {row[0]: row[1] for row in _rows(connection, f"""
+        SELECT {SIGNATURE}, pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.concat_ws('|',
+               l.lanname, p.prosecdef, p.provolatile, pg_catalog.array_to_string(p.proconfig, ','), p.prosrc), 'UTF8')),
+               'hex')
+        FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+        JOIN pg_catalog.pg_language l ON l.oid = p.prolang WHERE n.nspname = :schema""", schema=SCHEMA)}
+
+
+def _owner_violations(connection: Connection, shipped: bool) -> list[str]:
+    """M2 B7b-1: both owner triggers, deferred and enabled, with their function; none of them without the loader."""
+    with _catalog_search_path(connection):
+        triggers = {row[0]: row[1:] for row in _rows(connection, """
+            SELECT c.relname, g.tgenabled, pg_catalog.pg_get_triggerdef(g.oid)
+            FROM pg_catalog.pg_trigger g JOIN pg_catalog.pg_class c ON c.oid = g.tgrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema AND g.tgname = c.relname || '_owner_presence'""", schema=SCHEMA)}
+    if not shipped:
+        return [f"unexpected_trigger:{table}:{table}_owner_presence" for table in triggers]
+    found = [f"owner_trigger:{table}" for table, definition in OWNER_TRIGGERS.items()
+             if table not in triggers or triggers[table][0] not in ("O", "A") or triggers[table][1] != definition]
+    functions = _function_digests(connection)
+    return found + [f"owner_function:{signature}" for signature, body in OWNER_FUNCTIONS.items()
+                    if functions.get(signature) != body]
 
 
 def _binding_columns(connection: Connection) -> set[str]:

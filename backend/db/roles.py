@@ -40,6 +40,10 @@ MARKER_0012 = "carvis:managed-by-migration:0012"
 # M2 B8a (revision 0013_retention): owns only purge_expired(), which clears turn text at 88 days (D-4).
 MAINTENANCE_ROLE = "carvis_maintenance"
 MARKER_0013 = "carvis:managed-by-migration:0013"
+# M2 B7b-1 (revision 0015_knowledge_loader): an operator's login loads synthetic evidence as this role. It owns nothing, and
+# no runtime login is a member (``db.runtime_login`` refuses one that is).
+LOADER_ROLE = "carvis_loader"
+MARKER_0015 = "carvis:managed-by-migration:0015"
 # Issuer and host roles that may exist on a hosted PostgreSQL (Supabase); they must hold nothing on
 # CARVIS objects (ADR-0002). Revoked only where they exist.
 ISSUER_ROLES = ("anon", "authenticated", "service_role")

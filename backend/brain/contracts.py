@@ -292,7 +292,7 @@ NOT_IN_HEADER = UNIT_WORDS | NUMBER_WORDS | {
 NOT_GIVEN = ("", "-", "–", "—", "n/a")
 
 
-def _cells(row: str) -> list[str]:
+def table_cells(row: str) -> list[str]:
     row = row.strip()
     return [cell.strip() for cell in (row[1:-1] if re.fullmatch(r"\|.*\|", row) else row).split("|")]
 
@@ -333,7 +333,7 @@ def header_unit(header: str) -> str | None:
 
 def source_row(source: Source) -> dict[str, str]:
     """The table row by column header."""
-    headers, cells = _cells(source.header or ""), _cells(source.excerpt)
+    headers, cells = table_cells(source.header or ""), table_cells(source.excerpt)
     if len(headers) != len(cells) or len(set(headers)) != len(headers):
         raise ValueError("the row does not fit its header")
     return dict(zip(headers, cells))
