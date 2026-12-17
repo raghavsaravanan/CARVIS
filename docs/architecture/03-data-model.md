@@ -118,3 +118,10 @@ A user's personal workspace and everything beneath it is deleted on account dele
 grace period; shop workspaces are transferred or the deletion refuses. Operator-owned global Brain
 data (`source_documents` with scope `global`) is never deleted by user actions. `audit_events` are
 anonymized (actor reference removed) rather than deleted.
+
+**Export** (B8d, `GET /v1/me/export`, [05](05-api-v1.md)). The caller's profile, memberships (workspace name and own
+role), personal vehicles (archived too) and snapshots, the shop snapshots the caller confirmed or used, the caller's own conversations,
+calls (without `bind_nonce_hash`), turns, evidence references and feedback, read as `carvis_app` under row-level
+security in one read-only snapshot. Not exported: a shop's vehicles, `webhook_events` and `idempotency_keys` (technical
+copies of calls, turns and requests that expire), and `audit_events` (no runtime role may read them). Rows in a workspace
+the caller no longer belongs to are not shown, as in history.
