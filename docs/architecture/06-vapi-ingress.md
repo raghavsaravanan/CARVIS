@@ -143,6 +143,16 @@ question must be on a closed list: another year, or a variant that is not the sn
 word or number is `clarification`. Directly after the car's own name, only a short list of part and job words may follow, so
 "Prius Plug-in" or "BMW i" is `clarification` too, and so is a question about both axles. Then today's lookup runs unchanged, and all its refusals stand.
 
+**Stage S (B7e).** In a synthetic workspace (D-20) `lookup_spec` is answered by the Brain instead: the answer transaction of
+[protocol 13](13-evidence-protocol.md) section 5 (`brain/answer.py`) understands the question, checks the pin first and last,
+reads the evidence, and records the turn with its references in one transaction. Its text, refusals too, begins with
+"Simulated data." and is spoken as it is; it is sent only within 5 s of the transaction's start, otherwise the result is
+`brain_unavailable`. A repeated ID is evaluated again: the stored text is sent only if the new evaluation cites the same
+records, versions and digests and compiles the same text; otherwise the new refusal, or `unverified`. The pin is
+`V1Runtime.brain_pin`, which no setting fills before B7f; without it every such question is `brain_unavailable`. Follow-up
+questions and offers that a "yes" confirms need state between turns and come later; each question stands alone. Every other
+workspace keeps today's lookup.
+
 Not decided here: whether Vapi resends an ID, what its timeouts are and where the IDs are in a payload (G-V3, G-V6). Every
 wrong assumption refuses.
 

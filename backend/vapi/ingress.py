@@ -8,6 +8,11 @@ compared with the confirmed snapshot and refused. No tool creates or changes veh
 response is then rendered from those rows, read in a new transaction that shows them only while the call is current. So a
 first answer and a replay are the same bytes, and after an end, a switch, an archive or an edit nothing is sent.
 
+**Stage S (M2 B7e).** A question in a synthetic workspace is answered by the Brain's answer transaction
+(``brain.answer``), which records its turn itself, under the pin of ``V1Runtime.brain_pin``. Its text, refusals too, is
+spoken as it is and begins with "Simulated data."; it is sent only while :meth:`brain.answer.Clock.fresh` holds. A repeat
+is evaluated again. Every other workspace keeps the lookup below.
+
 No database connection is held while the request waits for a bind, asks Vapi or looks something up. Nothing here falls back
 to the legacy handler. Logs carry fixed codes, counts, times and fingerprints: no question, answer or payload.
 """
@@ -26,6 +31,9 @@ from starlette.requests import ClientDisconnect
 
 from api_v1.auth import V1Runtime, database_errors
 from api_v1.vehicles import storable_text
+from brain import answer as brain
+from brain.compile import UNAVAILABLE as BRAIN_UNAVAILABLE
+from brain.compile import refusal as brain_refusal
 from conversation import TOOL_NAMES, tool_arguments, tool_name
 from conversation_store.store import (INVALID_INPUT, MAX_ANSWER, MAX_QUESTION, ConversationRefused,
                                       DurableConversationStore, Refused)
@@ -77,8 +85,8 @@ def render(tool: str, tool_call_id: str, event: dict[str, Any], answer_text: str
     """The one way from a stored event to an entry, for a first answer and for a replay."""
     if event.get("tool") != tool:  # this ID already means another tool
         return without_event(tool, tool_call_id, INVALID_REQUEST)
-    if event.get("status") != "answered":
-        return _entry(tool, tool_call_id, event)
+    if event.get("status") != "answered":  # a refusal of the Brain has its text in the turn, too (M2 B7e)
+        return _entry(tool, tool_call_id, {**event, **({"answer": answer_text} if answer_text is not None else {})})
     if answer_text is None:  # purged after its 88 days
         return without_event(tool, tool_call_id, UNAVAILABLE)
     return _entry(tool, tool_call_id, {**event, "answer": answer_text})
@@ -99,6 +107,7 @@ class _ToolCall:
         except (ValueError, RecursionError):
             self.args = {}
         self.code = None if valid and index < MAX_TOOL_CALLS and self._storable() else INVALID_REQUEST
+        self.reply: brain.Reply | None = None  # the Brain's, in a synthetic workspace
 
     def _storable(self) -> bool:
         try:
@@ -212,8 +221,13 @@ class _Work:
             self._refuse_the_rest(UNAVAILABLE)
         entries = []
         for c in self.calls:
-            code = c.code or (None if c.id in stored else STALE_CALL)
-            entries.append(without_event(c.tool, c.id, code) if code else render(c.tool, c.id, *stored[c.id]))
+            code = c.code or (None if c.id in stored or (c.reply and not c.reply.kept) else STALE_CALL)
+            if code:
+                entries.append(without_event(c.tool, c.id, code))
+            elif c.reply is not None:
+                entries.append(_spoken(c, stored.get(c.id)))
+            else:
+                entries.append(render(c.tool, c.id, *stored[c.id]))
             log_event(logger, logging.INFO, "vapi_tool_call", tool=c.tool, tool_call_id=c.id,
                       outcome=json.loads(entries[-1]["result"])["status"])
         return entries
@@ -291,14 +305,22 @@ class _Work:
     async def _one(self, user: ProvisionedUser, call: ResolvedCall, c: _ToolCall) -> str | None:
         """Make sure that an event for this ID is stored (``None``), or say why there is none."""
         started = time.monotonic()
+        query = c.args.get("query")
+        asks = c.tool == "lookup_spec" and isinstance(query, str) and bool(query.strip()) and len(query) <= MAX_QUESTION
         try:
-            if await self.store.replay(user, call.call_id, c.id) is not None:
+            repeat = await self.store.replay(user, call.call_id, c.id) is not None
+            if repeat and not asks:
                 return None
             capture = await self.store.capture(user, call.call_id)
             if capture is None:
                 return STALE_CALL
-            if c.tool == "lookup_spec" and (query := c.args.get("query")) and isinstance(query, str) \
-                    and query.strip() and len(query) <= MAX_QUESTION:
+            if asks:
+                c.reply = await brain.respond(self.store, user, capture, pin=self.runtime.brain_pin, tool_call_id=c.id,
+                                              query=query, repeat=repeat, deadline=self.deadline)
+                if c.reply is not None:
+                    return None if c.reply.text is not None else STALE_CALL
+                if repeat:
+                    return None
                 result, turn = await self._lookup(capture.config, query, c)
                 done = await self.store.release(
                     user, capture, tool_call_id=c.id, response={"tool": c.tool, **result}, question_text=query,
@@ -345,6 +367,17 @@ class _Work:
                 {"outcome": "answered", "answer_text": answer, "state": {
                     "work_component": record.component, "work_operation": record.operation,
                     "work_spec_type": record.spec_type}})
+
+
+def _spoken(c: _ToolCall, stored: tuple[dict, str | None] | None) -> dict[str, Any]:
+    """The Brain's reply, sent at once (A6): the stored turn's text if it was kept, otherwise its own text."""
+    reply = c.reply
+    if not reply.clock.fresh():
+        return _entry(c.tool, c.id, {"status": BRAIN_UNAVAILABLE, "source_grounded": False,
+                                     "answer": brain_refusal(BRAIN_UNAVAILABLE, True)})
+    if reply.kept:
+        return render(c.tool, c.id, *stored)
+    return _entry(c.tool, c.id, {"status": reply.status, "source_grounded": False, "answer": reply.text})
 
 
 def _without_lookup(c: _ToolCall) -> tuple[dict[str, Any], dict[str, Any]]:
