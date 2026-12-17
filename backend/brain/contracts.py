@@ -13,8 +13,8 @@ serving both go through :func:`parse` again, so a row that was inserted around i
     that may name something else is refused even if the cell has a unit;
   - elsewhere it has its own unit and stands alone: the excerpt holds no other number and no other unit that this
     code knows (so cut it to one value), and directly beside it stand only ordinary words.
-- What a source says *in words* is found with fixed lists: limits and further stages (:data:`LIMIT`, refused until B7b extends
-  the parser), variants of the vehicle (:data:`VARIANT_LABELS`, :data:`VARIANT_WORDS`, which must be set or unresolved) and
+- What a source says *in words* is found with fixed lists: limits and further stages (:data:`LIMIT`; B7b-2 accepts exactly the forms of
+  :func:`limit_or_sequence`), variants of the vehicle (:data:`VARIANT_LABELS`, :data:`VARIANT_WORDS`, which must be set or unresolved) and
   the axle of the value's column. They are a net, not proof: the reviewer compares the record with the page.
 - A quantity in prose (the title, text, warnings and conditions of a procedure, a step or a warning, and every ``when``) is
   a placeholder ``{value:N}`` for the Nth entry of ``requires``. :func:`prose_problem` is a fixed list, not proof that a
@@ -351,8 +351,79 @@ def _is_conversion(value: str, unit: str, conversion: str) -> bool:
         rf"\([+-]?{NUMBER}(?:\s*[–—-]\s*{NUMBER})?\s*{other}(?:\s*-{NUMBER}\s*(?P=unit))?\)", conversion, re.I) is not None
 
 
+# Limits and torque-angle sequences (B7b-2). Exactly these forms; their neighbours stay refused by the guards below.
+BOUND_WORD = r"(?:max\.?|maximum|min\.?|minimum)"
+_ONE = rf"(?P<n>{NUMBER}) ?(?P<u>[^\d\s()+±,][^()+±,]*?)"  # an unsigned value and its unit
+LIMIT_FORM = re.compile(rf"(?:(?P<pre>{BOUND_WORD}) |(?P<sym>[≤≥]) ?){_ONE}|{_ONE.replace('P<n>', 'P<m>').replace('P<u>', 'P<v>')} "
+                        rf"(?P<post>{BOUND_WORD})", re.I)
+TORQUE_UNITS = ("N·m", "ft-lb", "in-lb")
+
+
+def limit_or_sequence(raw: str) -> Limit | Sequence | None:
+    """``raw`` as a limit (a bound word or sign at one end of one value with its own unit) or as a sequence (2 to 10 unsigned
+    stages joined by " + ", each with its own unit: first a torque, then torques or angles). None: neither."""
+    found = LIMIT_FORM.fullmatch(raw)
+    if found:
+        number, unit = (found["n"], found["u"]) if found["n"] else (found["m"], found["v"])
+        bound = (found["pre"] or found["sym"] or found["post"]).lower()
+        if _unit(unit) is None:
+            return None
+        return Limit(form="limit", bound="max" if bound in ("≤",) or bound.startswith("max") else "min", value=number,
+                     unit=_unit(unit))
+    parts = raw.split(" + ")
+    if not 2 <= len(parts) <= 10:
+        return None
+    stages = []
+    for at, part in enumerate(parts):
+        stage = re.fullmatch(_ONE, part)
+        unit = _unit(stage["u"]) if stage else None
+        if unit not in (TORQUE_UNITS if at == 0 else (*TORQUE_UNITS, "degree")):
+            return None
+        stages.append(Stage(value=stage["n"], unit=unit))
+    return Sequence(form="sequence", stages=tuple(stages))
+
+
+def _special_unit(source: Source, raw: str, special: Limit | Sequence) -> str:
+    """As :func:`outside_unit` for a limit or a sequence: no other limit word or stage anywhere but its one bound token."""
+    inner = LIMIT_FORM.fullmatch(raw)
+    rest = (inner["u"] if inner["n"] else inner["v"]) if inner else ""  # the raw without its number and bound
+    if source.header is None:
+        before, found, after = source.excerpt.partition(raw)
+        others = [before, after]
+    else:
+        row = source_row(source)
+        if source.value_column is None or row.get(source.value_column) != raw:
+            raise ValueError("the value is not the cell of its column")
+        others = [cell for header, cell in row.items() if header != source.value_column]
+    texts = [rest, *others, source.table or "", source.value_column or ""]
+    if any(LIMIT.search(text) for text in texts) or SECTION_LIMIT.search(source.section):
+        raise ValueError("a limit or a sequence")
+    if any(unicodedata.category(ch) == "Cf" for ch in "".join((raw, source.excerpt, *texts)) + source.section):
+        raise ValueError("an invisible character")
+    own = special.unit if isinstance(special, Limit) else special.stages[0].unit
+    if source.header is None:
+        beside = f"{before} | {after}"
+        if found and BEFORE.search(before) and AFTER.match(after) and not _names_a_unit(beside) \
+                and not _words(after) & {"column", "water"} \
+                and not any(unicodedata.numeric(ch, None) is not None for ch in beside):
+            return own
+        raise ValueError("the value does not stand alone in the excerpt")
+    units = {_unit(cell) for header, cell in row.items() if {"unit", "units"} & _words(header) and cell not in NOT_GIVEN}
+    header = header_unit(source.value_column)
+    if isinstance(special, Sequence):
+        if units or header is not None:  # each stage has its own unit, and nothing else may name one
+            raise ValueError("the table does not give exactly one unit")
+        return own
+    if len(units | ({header} - {None}) | {own}) != 1:
+        raise ValueError("the table does not give exactly one unit")
+    return own
+
+
 def outside_unit(source: Source, raw: str) -> str | None:
     """Raise unless ``raw`` stands whole in the source, in a known form. Return the unit that the table gives a bare number."""
+    special = limit_or_sequence(raw)
+    if special is not None:
+        return _special_unit(source, raw, special)
     texts = [text or "" for text in (raw, source.excerpt, source.table, source.value_column)]
     if any(LIMIT.search(text) for text in texts) or SECTION_LIMIT.search(source.section):
         raise ValueError("a limit or a sequence")
@@ -392,6 +463,9 @@ def variants(source: Source) -> set[str]:
 
 def read_quantity(raw: str, unit: str | None = None) -> Quantity | None:
     """The quantity that ``raw`` states, with its own unit or else with ``unit``."""
+    special = limit_or_sequence(raw)
+    if special is not None:
+        return special
     found = parse_quantity(raw) or parse_quantity(raw, unit)
     if "numeric_value" in found:
         return Value(form="value", value=found["numeric_value"], unit=found["unit"])

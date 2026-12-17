@@ -136,6 +136,26 @@ phone-supplied reasons, caller-chosen IDs or exception messages. Uvicorn's own a
   Keep the workspace and entry files: they hold the IDs, and running the last two commands again restores missing rows
   and changes nothing else. `build` and `--new` never overwrite a file. Only synthetic sources are accepted.
 
+## Ingesting a document (M2 B7b-2)
+
+`python -m brain.ingestion` turns an original into a draft for `brain.entries build`; it needs no database. From `backend/`:
+
+```bash
+../.venv/bin/python -m brain.ingestion register manual.pdf manual.source.json --media-type application/pdf \
+  --document document.json --rights rights.json --vehicle vehicle.json        # first: before the original goes anywhere
+../.venv/bin/python -m brain.ingestion parse manual.source.json manual.pdf manual.pages.json --parser transcript   # local
+../.venv/bin/python -m brain.ingestion extract manual.source.json manual.pages.json manual.draft.json --label 1 --report report.txt
+```
+
+- `--parser llamaparse` sends the original to LlamaParse. It needs `LLAMA_CLOUD_API_KEY` in the environment (never in a
+  file of the repository), a pinned `--parser-version` (never `latest`), and rights with both `allow_cloud_parse` and
+  `allow_external_model`; otherwise it refuses before anything is sent. **No live LlamaParse run has been made or approved
+  for the Brain path**: the adapter is tested only with a hand-written synthetic response
+  (`backend/tests/fixtures/ingest/README.md`). The first live run needs the owner's approval.
+- `transcript` reads an operator's exact Markdown transcription, each page after a line `<!-- page N -->`.
+- Only synthetic sources can be registered until real rights bases exist (M3). Every output file is new; the commands
+  print numbers and rules, never content.
+
 ## Deciding about evidence (M2 B7a-2, B7c)
 
 - `CARVIS_OPERATOR_DATABASE_URL`: a reviewer's or publisher's own login (doc 04, "Deciding about evidence"), for

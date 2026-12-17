@@ -1,0 +1,20 @@
+[
+  {
+    "job_id": "00000000-0000-0000-0000-000000000000",
+    "file_path": "sim-one-manual.pdf",
+    "pages": [
+      {
+        "page": 12,
+        "md": "# Wheels\n\n## Tightening torques for installation\n\nWheel fastener torques\n\n| Fastener | Front axle torque (N·m) | Rear axle torque (N·m) |\n|---|---|---|\n| Wheel nut | 143 | 151 |\n| Wheel hub nut | 210 | 210 |\n\n## Front wheel nut installation\n\nWARNING: Support the car on stands before you remove a wheel.\n\n1. Place the wheel on the hub and align the bolt holes.\n2. Turn every wheel nut by hand until it touches the wheel.\n3. Lower the car, then tighten the wheel nuts in a star pattern to 143 N·m with a torque wrench.\n",
+        "text": "(not used)",
+        "success": true
+      },
+      {
+        "page": 13,
+        "md": "# Engine\n\n## Intake manifold installation torques\n\nIntake manifold fastener torque\n\n| Fastener | Torque |\n|---|---|\n| Intake manifold bolt | 20 N·m + 90° |\n\n# Ride height\n\n## Ride height inspection\n\nRide height\n\n| Trim | Front height (mm) |\n|---|---|\n| Sim Sport | max. 760 mm |\n\n![Figure 4: ride height measuring points](figure-4.png)\n",
+        "text": "(not used)",
+        "success": true
+      }
+    ]
+  }
+]
