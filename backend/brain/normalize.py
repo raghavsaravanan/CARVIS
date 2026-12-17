@@ -166,6 +166,7 @@ class Block:
     rows: tuple[Row, ...] = ()
     steps: tuple[tuple[int, str], ...] = ()
     heading: str | None = None  # the exact line of the nearest heading above it
+    line: int = -1  # steps: the line of the page where the list starts
 
 
 HEADING = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
@@ -230,7 +231,7 @@ def blocks(page: str) -> list[Block]:
                 end += 1
             steps = tuple((int(m[1]), m[2]) for m in map(STEP.match, lines[i:end]))
             found.append(Block("steps", section(), "\n".join(lines[i:end]), steps=steps,
-                               heading=headings[-1][2] if headings else None))
+                               heading=headings[-1][2] if headings else None, line=i))
             i = end
         elif not line.strip():
             flush()

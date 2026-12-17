@@ -176,8 +176,8 @@ def test_a_procedure_cut_at_a_page_is_left_out():
     first = PROCEDURE.format(steps=STEPS)
     result = of(first, "3. Lower the car.\n\n## Other\n\nText.")
     assert procedures(result) == []
-    assert "page 1, block 3: the steps continue on the next page" in result.report
-    assert "page 2, block 1: the steps began on the page before" in result.report
+    assert "page 1, block 3: the steps may continue on the next page" in result.report
+    assert "page 2, block 1: the steps may have begun on the page before" in result.report
 
 
 def test_two_procedures_with_one_key_are_left_out():
@@ -239,3 +239,71 @@ def test_a_step_value_of_another_position_is_not_linked():
 def test_a_value_needs_its_operation():
     with pytest.raises(Refused):
         of(TABLE.format(label="Wheel nut").replace("Tightening torques for installation", "Tightening torques"))
+
+
+# --- Code review findings (one Opus pass on b2ae162) ------------------------------------------------------------------
+
+@pytest.mark.parametrize("first,second", [
+    (PROCEDURE.format(steps=STEPS) + "\nSynthetic manual, page footer\n", "3. Lower the car.\n"),  # a footer
+    (PROCEDURE.format(steps=STEPS), "Synthetic manual, running header\n\n3. Lower the car.\n"),  # a running header
+    (PROCEDURE.format(steps=STEPS), "## Front wheel nut installation\n\n3. Lower the car.\n"),  # the heading repeated
+    (PROCEDURE.format(steps=STEPS) + "\nSynthetic manual, page footer\n",
+     "Running header\n\n3. Lower the car.\n\n## Other\n\n1. Something else.\n"),
+])
+def test_a_procedure_cut_at_a_page_is_left_out_whatever_stands_between(first, second):
+    """Finding 1: a header or footer line between the two parts never makes the first part a complete procedure."""
+    result = of(first, second)
+    assert [n for n in procedures(result) if n.startswith("p1-")] == []
+    assert any("the steps may continue on the next page" in line for line in result.report)
+
+
+def test_a_new_procedure_on_the_next_page_does_not_cut_the_last_one():
+    second = "## Rear wheel nut installation\n\n1. Place the wheel on the hub.\n"
+    result = of(PROCEDURE.format(steps=STEPS) + "\nSynthetic manual, page footer\n", second)
+    assert "p1-b3-procedure" in procedures(result)
+
+
+@pytest.mark.parametrize("header,cells", [
+    ("| Fastener | Axle | Torque (N·m) |", ("| Wheel nut | Front | 143 |", "| Wheel nut | Rear | 151 |")),
+    ("| Fastener | Condition | Torque (N·m) |", ("| Wheel nut | new | 143 |", "| Wheel nut | reused | 151 |")),
+    ("| Fastener | Torque (N·m) | Note |", ("| Wheel nut | 143 | front |", "| Wheel nut | 151 | rear |")),
+])
+def test_a_row_that_another_column_qualifies_is_left_out(header, cells):
+    """Finding 2: what another column says about the row (a position, a condition, a note) is never dropped."""
+    page = f"# Wheels\n\n## Tightening torques for installation\n\n{header}\n|---|---|---|\n" + "\n".join(cells) + "\n"
+    with pytest.raises(Refused, match="nothing could be extracted"):
+        of(page)
+
+
+def test_variant_and_unit_columns_still_allow_the_row():
+    page = ("# Wheels\n\n## Tightening torques for installation\n\n| Fastener | Trim | Torque | Unit |\n|---|---|---|---|\n"
+            "| Wheel nut | Sim Sport | 143 | N·m |\n")
+    (record,) = records(of(page)).values()
+    assert record["unresolved"] == ["trim"] and record["body"]["quantity"]["unit"] == "N·m"
+
+
+SPORT = "# Wheels\n\n## Tightening torques for installation\n\n| Fastener | Trim | Torque (N·m) |\n|---|---|---|\n" \
+        "| Wheel nut | Sim Sport | 143 |\n"
+GENERIC = PROCEDURE.format(steps=STEPS).replace(
+    "| Fastener | Front axle torque (N·m) | Rear axle torque (N·m) |\n|---|---|---|\n| Wheel nut | 143 | 151 |",
+    "| Fastener | Torque (N·m) |\n|---|---|\n| Wheel nut | 143 |").replace(
+    "## Front wheel nut installation", "## Wheel nut installation")
+
+
+@pytest.mark.parametrize("pages", [(GENERIC, SPORT), (SPORT, GENERIC)])
+def test_a_step_value_is_linked_over_every_page_whatever_their_order(pages):
+    """Finding 3: a specification on a later page counts as much as one on an earlier page."""
+    result = of(*pages)
+    assert procedures(result) == [] and any("no single specification" in line for line in result.report)
+
+
+def test_a_list_before_the_next_pages_first_heading_continues_the_last_one():
+    """Even numbered from 1 again: a list on the next page that no heading introduces may be the rest of the procedure."""
+    result = of(PROCEDURE.format(steps=STEPS), "Running header\n\n1. Lower the car.\n")
+    assert [n for n in procedures(result) if n.startswith("p1-")] == []
+
+
+def test_a_heading_after_the_last_list_closes_it():
+    first = PROCEDURE.format(steps=STEPS) + "\n## Notes\n\nText.\n"
+    result = of(first, "Running header\n\n3. Something else.\n")
+    assert "p1-b3-procedure" in procedures(result)

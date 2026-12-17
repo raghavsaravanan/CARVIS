@@ -6,10 +6,12 @@ publisher decide (13 §6). Deterministic, no model, and nothing is guessed:
 
 - **Specifications**: one per table cell whose column header names a property. Component, operation and positions come from
   the headings above the table, its title, the row's label and the column's header; each of them must resolve whole on
-  the reviewed list (``brain.terms``), and none may disagree. A variant that the row names is put in ``unresolved``.
+  the reviewed list (``brain.terms``), and none may disagree. A variant that the row names is put in ``unresolved``. A
+  row that another column qualifies (a position, a condition, a note) is left out: only variant, unit and value columns
+  may stand beside the value. Every page's tables are read before any step is linked.
 - **Procedures**: one per numbered list under a heading that names a component and an operation. Steps must be numbered
-  1..n without a gap, and a list that ends its page while the next page starts with a numbered item is left out, so a
-  procedure is never cut at a page. ``procedure_key`` is ``<the heading's words>-p<page>``: the same for the same
+  1..n without a gap, and the last list of a page with no heading after it is left out when the next page has a list
+  before its first heading or a first list that does not start at 1, so a procedure is never cut at a page. ``procedure_key`` is ``<the heading's words>-p<page>``: the same for the same
   revision, and two lists with the same key are both left out. A step's one quantity becomes ``{value:1}`` and requires the
   one extracted specification of the procedure's component with the same quantity (and no other position); none, or
   several, leaves the procedure out. Warnings under the same heading are required by it. Tools and prerequisites are not
@@ -29,7 +31,7 @@ from uuid import UUID
 
 from brain import contracts, entries
 from brain.contracts import Limit, Range, Sequence, Stage, Tolerance, Value, prose_problem
-from brain.normalize import Block, Row, blocks, tokens
+from brain.normalize import HEADING, Block, Row, blocks, tokens
 from brain.sources import Pages, Registration
 from brain.terms import Unresolved, merge, resolve
 
@@ -94,6 +96,18 @@ def _row_label_column(block: Block) -> int | None:
     return None if first in contracts.VARIANT_LABELS else 0
 
 
+def _neutral(header: str) -> bool:
+    """A column whose cell may stand beside a value: a variant (the contract puts it in ``unresolved``), a unit (the
+    contract compares it) or another value. Any other column (a position, a condition, a note) qualifies the row."""
+    label = re.sub(contracts.LABEL_ENDINGS, "", " ".join(re.split(r"[\s_]+", header.lower().strip())))
+    if label in contracts.VARIANT_LABELS or {"unit", "units"} & set(re.findall(r"[a-z]+", header.lower())):
+        return True
+    try:
+        return "property" in resolve(header)
+    except Unresolved:
+        return False
+
+
 def _variants(source: dict[str, Any]) -> tuple[str, ...]:
     probe = contracts.Source(revision_id=UUID(int=1), fragment_ids=(UUID(int=2),), **source)
     return tuple(sorted(contracts.variants(probe)))
@@ -134,6 +148,10 @@ def _cell(builder: _Builder, page: int, index: int, block: Block, row: Row, colu
     if not {"component", "operation", "property"} <= set(meaning):
         builder.report.append(f"{where}: no component, operation and property")
         return
+    for other, cell in enumerate(row.cells):
+        if other not in (column, label) and cell.lower() not in contracts.NOT_GIVEN and not _neutral(block.header[other]):
+            builder.report.append(f"{where}: column {other + 1} says something about the row that is not extracted")
+            return
     lines = row.text.splitlines()
     source = {"page": page, "section": _section(block), "table": block.title, "row": row.number, "excerpt": lines[-1],
               "header": lines[0], "value_column": block.header[column]}
@@ -269,12 +287,14 @@ def extract(registration: Registration, pages: Pages, label: str) -> Result:
             if block.kind == "steps" and block.section:
                 key = f"{_slug(block.section[-1])}-p{number}"
                 keys[key] = keys.get(key, 0) + 1
-    for at, (number, found) in enumerate(parsed):
+    for number, found in parsed:  # every page's specifications first, so that a step sees all of them
         for index, block in enumerate(found, 1):
             if block.kind == "table":
                 _table(builder, number, index, block)
             elif block.kind == "text" and block.text.lstrip().startswith("!["):
                 builder.report.append(f"page {number}, block {index}: a figure is not extracted")
+    cut = _cut_at_pages(pages, parsed)
+    for number, found in parsed:
         warnings: dict[tuple[str, ...], list[str]] = {}
         for index, block in enumerate(found, 1):
             if block.kind == "warning" and (name := _warning(builder, number, index, block)):
@@ -282,12 +302,8 @@ def extract(registration: Registration, pages: Pages, label: str) -> Result:
         for index, block in enumerate(found, 1):
             if block.kind != "steps":
                 continue
-            following = parsed[at + 1][1] if at + 1 < len(parsed) else []
-            if index == len(found) and following and following[0].kind == "steps":
-                builder.report.append(f"page {number}, block {index}: the steps continue on the next page")
-                continue
-            if index == 1 and at > 0 and parsed[at - 1][1] and parsed[at - 1][1][-1].kind == "steps":
-                builder.report.append(f"page {number}, block {index}: the steps began on the page before")
+            if (number, index) in cut:
+                builder.report.append(f"page {number}, block {index}: {cut[number, index]}")
                 continue
             if not block.section:
                 builder.report.append(f"page {number}, block {index}: steps without a heading")
@@ -309,6 +325,29 @@ def extract(registration: Registration, pages: Pages, label: str) -> Result:
     _drop_unused(draft)
     _validate(draft, builder.report)
     return Result(draft, builder.report)
+
+
+def _cut_at_pages(pages: Pages, parsed: list[tuple[int, list[Block]]]) -> dict[tuple[int, int], str]:
+    """The lists that a page break may cut, whatever stands between the parts (a footer, a running header, the heading
+    again). The last list of a page is **open** if no heading follows it on that page. The next page **continues** it if a
+    list stands there before any heading, or if its first list does not start at 1. Then both are left out."""
+    cut: dict[tuple[int, int], str] = {}
+    headings = [[n for n, line in enumerate(page.markdown.splitlines()) if HEADING.match(line)] for page in pages.pages]
+    for at in range(len(parsed) - 1):
+        (number, found), (following_number, following) = parsed[at], parsed[at + 1]
+        lists = [(index, block) for index, block in enumerate(found, 1) if block.kind == "steps"]
+        if not lists or any(line > lists[-1][1].line for line in headings[at]):
+            continue
+        first_heading = min(headings[at + 1], default=float("inf"))
+        later = [(index, block) for index, block in enumerate(following, 1) if block.kind == "steps"]
+        continuing = [(index, block) for index, block in later if block.line < first_heading]
+        if later and later[0][1].steps[0][0] != 1:
+            continuing.append(later[0])
+        if continuing:
+            cut[number, lists[-1][0]] = "the steps may continue on the next page"
+            for index, _ in continuing:
+                cut[following_number, index] = "the steps may have begun on the page before"
+    return cut
 
 
 def _drop_unused(draft: dict[str, Any]) -> None:
