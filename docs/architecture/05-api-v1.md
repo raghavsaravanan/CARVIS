@@ -105,6 +105,10 @@ Call codes (B5c), no `details`:
 | 409 | `stale_generation` | false | The call is over: ended, superseded, its vehicle changed, or more than an hour old. Start a new one |
 | 409 | `bind_conflict` | false | The call or the Vapi call is already connected to another |
 
+`/vapi-tool` is not part of `/v1`. The outcomes of its version 2 (`call_not_ready`, `stale_call`, `vehicle_conflict` and
+others) are in [06-vapi-ingress.md](06-vapi-ingress.md), "Version 2 of the tool webhook". A turn keeps the code of a refusal as
+its `refusal_reason`. Its `question_text` is the question as the model sent it to the tool, not a transcript.
+
 Feedback code (B6b): 409 `feedback_exists`, not retryable, no `details`: the answer already has the caller's report.
 
 **Additive envelope field (B3b, ADR-0004):** `error.details` is an optional object, present only for the codes that

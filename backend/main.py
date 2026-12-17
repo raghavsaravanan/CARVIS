@@ -45,6 +45,7 @@ from settings import load_settings
 from api_v1.auth import build_v1_runtime
 from api_v1.errors import install as install_v1_errors
 from api_v1.routes import router as v1_router
+from vapi import ingress as vapi_ingress
 from db.readiness import READY, STARTING, ReadinessProbe, expected_head
 from request_limits import DEFAULT_BODY_LIMIT_BYTES, MULTIPART_ENVELOPE_BYTES, BodyLimit, MiB, body_limited_route
 
@@ -1977,9 +1978,19 @@ async def report_camera_failure(session_id: str, request_id: str, body: CameraFa
     return {"recorded": True}
 
 
+async def _snapshot_lookup(query: str, vehicle: dict[str, str], context: dict[str, str]) -> LookupResult:
+    """Version 2 (M2 B5d): the vehicle of a confirmed snapshot, in the server's own shop."""
+    return await search_top_chunk(app.state.qdrant, app.state.embedder, query, vehicle["year"], vehicle["make"],
+                                  vehicle["model"], DEFAULT_SHOP_ID, context)
+
+
 @app.post("/vapi-tool")
 async def vapi_tool(request: Request) -> JSONResponse:
     """Accept Vapi lookup requests; reuse only explicitly confirmed session identity."""
+    # Version 2 runs only where the app holds its ingress, which no setting can give it before B5e. No fallback either way.
+    runtime = getattr(request.app.state, "v1", None)
+    if getattr(runtime, "vapi", None) is not None:
+        return await vapi_ingress.handle(request, runtime, _snapshot_lookup)
     started = time.perf_counter()
     outcome = "error"
 

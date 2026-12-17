@@ -14,6 +14,7 @@ import hmac
 import os
 
 WEBHOOK_SECRET_ENV = "VAPI_WEBHOOK_SECRET"
+PREVIOUS_SECRET_ENV = "VAPI_WEBHOOK_SECRET_PREVIOUS"  # only version 2 of the webhook reads it (M2 B5d)
 WEBHOOK_SECRET_HEADER = "x-vapi-secret"
 ENVIRONMENT_ENV = "CARVIS_ENV"
 LOCAL = "local"
@@ -67,3 +68,16 @@ def webhook_request_authorized(presented: str | None) -> bool:
         presented.encode("utf-8", "surrogateescape"),
         expected.encode("utf-8", "surrogateescape"),
     )
+
+
+def rotating_secret_authorized(presented: str | None) -> bool:
+    """Version 2 (M2 B5d): the current or the previous secret, so that Vapi and the server need not change at the same
+    moment. Both are always compared. Without a current secret nothing is authorized."""
+    if presented is None:
+        return False
+    value = presented.encode("utf-8", "surrogateescape")
+    current = configured_secret()
+    matched = False
+    for expected in (current, (os.getenv(PREVIOUS_SECRET_ENV) or "").strip()):
+        matched |= hmac.compare_digest(value, expected.encode("utf-8", "surrogateescape")) and bool(expected)
+    return matched and bool(current)
