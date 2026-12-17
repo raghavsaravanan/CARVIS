@@ -74,6 +74,9 @@ it the only violation is a role that a later revision creates:
 - while one of :data:`db.roles.DECISION_ROLES`, of :data:`DECISION_TABLES` or ``carvis.brain_update_plan`` exists (M2 B7a-2,
   revision 0016 on), all of them do: the two deciding roles with exactly their grants, the three functions of
   ``carvis_keeper`` unchanged, and the tables with the columns and constraints of :data:`DECISION_SHAPES`;
+- while ``feedback.comment`` exists (M2 B8b, revision 0017 on), its constraint is validated and unchanged, ``carvis_worker``
+  cannot read it, and ``carvis_maintenance`` has exactly its grants and policies for comments, webhook results and
+  Idempotency-Key rows. Without it they are those before 0017;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, and with the resolver also ``create_conversation``, so a later migration that rewrites the
   list fails instead of breaking keyed requests.
@@ -308,6 +311,19 @@ RETENTION_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     (MAINTENANCE_ROLE, "audit_events"): {("INSERT", "action"), ("INSERT", "row_count")},
     (APP_ROLE, "audit_events"): {("INSERT", c) for c in ("workspace_id", "action", "target_id", "request_id")},
 }
+# While a report can hold a comment (M2 B8b): what changes in the entries above.
+COMMENT_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    (APP_ROLE, "feedback"): EXACT_TABLE_PRIVILEGES[APP_ROLE, "feedback"] | {("INSERT", "comment")},
+    (WORKER_ROLE, "feedback"): {("SELECT", c) for c in (
+        "id", "workspace_id", "conversation_id", "turn_id", "user_id", "kind", "created_at")},
+    (MAINTENANCE_ROLE, "feedback"): {("SELECT", "id"), ("SELECT", "created_at"), ("UPDATE", "comment")},
+    (MAINTENANCE_ROLE, "webhook_events"): {("SELECT", "id"), ("SELECT", "received_at"), ("DELETE", "")},
+    (MAINTENANCE_ROLE, "idempotency_keys"): {("SELECT", "ctid"), ("SELECT", "created_at"), ("DELETE", "")},
+}
+COMMENT_CONSTRAINTS = {
+    "feedback_comment_value": "CHECK ((((char_length(comment) >= 1) AND (char_length(comment) <= 500)) AND "
+                              "(comment ~ '[^[:space:]]'::text)))",
+}
 # While the loader exists (M2 B7b-1): it reads every knowledge row and adds to synthetic sources and workspaces.
 LOADER_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     (LOADER_ROLE, table): {("SELECT", "")} | {("INSERT", c) for c in columns} for table, columns in {
@@ -520,6 +536,18 @@ RETENTION_POLICIES = {
         ("INSERT", True, (APP_ROLE,), None, f"((action = 'call_bind_conflict'::text) AND {_TENANT_EXPR})"),
     ("audit_events", "audit_events_purge_insert"):
         ("INSERT", True, (MAINTENANCE_ROLE,), None, "(action = 'retention_purge'::text)"),
+}
+# M2 B8b: comments older than 2112 hours, webhook results older than 14 days and keys older than a day, for the purge alone.
+_EVENT_DUE = "(received_at < (now() - '336:00:00'::interval))"
+_KEY_DUE = "(created_at < (now() - '24:00:00'::interval))"
+COMMENT_POLICIES = {
+    ("feedback", "feedback_purge_read"): ("SELECT", True, (MAINTENANCE_ROLE,), _DUE, None),
+    ("feedback", "feedback_purge_clear"):
+        ("UPDATE", True, (MAINTENANCE_ROLE,), f"({_DUE} AND (comment IS NOT NULL))", "(comment IS NULL)"),
+    ("webhook_events", "webhook_events_purge_read"): ("SELECT", True, (MAINTENANCE_ROLE,), _EVENT_DUE, None),
+    ("webhook_events", "webhook_events_purge_delete"): ("DELETE", True, (MAINTENANCE_ROLE,), _EVENT_DUE, None),
+    ("idempotency_keys", "idempotency_keys_purge_read"): ("SELECT", True, (MAINTENANCE_ROLE,), _KEY_DUE, None),
+    ("idempotency_keys", "idempotency_keys_purge_delete"): ("DELETE", True, (MAINTENANCE_ROLE,), _KEY_DUE, None),
 }
 # M2 B7b-1: the loader's policies, and the ones of 0004 on the two tables that were not exact before.
 _BOOT_USER = "(NULLIF(current_setting('app.bootstrap_user_id'::text, true), ''::text))::uuid"
@@ -921,8 +949,11 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     found.extend(_owner_violations(connection, loader))
     if decisions:
         found.extend(_decision_violations(connection))
-    binding = _binding_columns(connection)
-    found.extend(_binding_violations(connection, binding))
+    binding = _columns(connection, "calls", BINDING_COLUMNS)
+    found.extend(f"binding_column_missing:{column}" for column in set(BINDING_COLUMNS) - binding if binding)
+    found.extend(_constraint_violations(connection, "calls", "binding", BINDING_CONSTRAINTS, bool(binding)))
+    commented = bool(_columns(connection, "feedback", ("comment",)))
+    found.extend(_constraint_violations(connection, "feedback", "comment", COMMENT_CONSTRAINTS, commented))
     # History triggers (M2 B6a): exact and exclusive on each of their tables, while that table exists.
     found.extend(_history_trigger_violations(connection, DECISION_TRIGGERS if decisions else ()))
 
@@ -933,6 +964,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                                                           **(RESOLVER_POLICIES if resolver else {}),
                                                           **(BINDING_POLICIES if resolver and binding else {}),
                                                           **(RETENTION_POLICIES if retention else {}),
+                                                          **(COMMENT_POLICIES if commented else {}),
                                                           **(LOADER_POLICIES if loader else {}),
                                                           **(DECISION_POLICIES if decisions else {})}))
     if retention and "audit_events" not in present:
@@ -940,6 +972,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     privileges = {**EXACT_TABLE_PRIVILEGES, **({} if isolated else BEFORE_N8_TABLE_PRIVILEGES),
                   **(RESOLVER_TABLE_PRIVILEGES if resolver else {}),
                   **(RETENTION_TABLE_PRIVILEGES if retention else {}),
+                  **(COMMENT_TABLE_PRIVILEGES if commented else {}),
                   **(LOADER_TABLE_PRIVILEGES if loader else {}),
                   **(DECISION_TABLE_PRIVILEGES if decisions else {})}
     for role in limited_roles:
@@ -1149,25 +1182,24 @@ def _decision_violations(connection: Connection) -> list[str]:
         f"decision_function:{signature}" for signature, body in DECISION_FUNCTIONS.items() if functions.get(signature) != body]
 
 
-def _binding_columns(connection: Connection) -> set[str]:
+def _columns(connection: Connection, table: str, names: Iterable[str]) -> set[str]:
     return {row[0] for row in _rows(connection, """
             SELECT a.attname FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = :schema AND c.relname = 'calls' AND a.attname = ANY(:columns) AND NOT a.attisdropped""",
-                                    schema=SCHEMA, columns=list(BINDING_COLUMNS))}
+            WHERE n.nspname = :schema AND c.relname = :table AND a.attname = ANY(:columns) AND NOT a.attisdropped""",
+                                    schema=SCHEMA, table=table, columns=list(names))}
 
 
-def _binding_violations(connection: Connection, present: set[str]) -> list[str]:
-    """M2 B5c: all four columns or none, and the two constraints exactly while they are there."""
-    found = [f"binding_column_missing:{column}" for column in set(BINDING_COLUMNS) - present] if present else []
+def _constraint_violations(connection: Connection, table: str, kind: str, constraints: dict, shipped: bool) -> list[str]:
+    """The constraints that came with a table's later columns (M2 B5c, B8b), exactly while those are there."""
     with _catalog_search_path(connection):
         definitions = dict(_rows(connection, """
             SELECT k.conname, pg_catalog.pg_get_constraintdef(k.oid) FROM pg_catalog.pg_constraint k
             JOIN pg_catalog.pg_class c ON c.oid = k.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = :schema AND c.relname = 'calls' AND k.conname = ANY(:names)""",
-                                 schema=SCHEMA, names=list(BINDING_CONSTRAINTS)))
-    return found + [f"binding_constraint:{name}" for name, definition in BINDING_CONSTRAINTS.items()
-                    if definitions.get(name) != (definition if present else None)]
+            WHERE n.nspname = :schema AND c.relname = :table AND k.conname = ANY(:names)""",
+                                 schema=SCHEMA, table=table, names=list(constraints)))
+    return [f"{kind}_constraint:{name}" for name, definition in constraints.items()
+            if definitions.get(name) != (definition if shipped else None)]
 
 
 def _trigger_rows(connection: Connection, tables: list[str]) -> dict:

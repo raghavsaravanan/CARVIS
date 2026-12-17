@@ -26,6 +26,9 @@ local. B2c uses them for ``/v1``; while unset ``/v1`` answers 503.
 
 M2 B5c adds ``CARVIS_VAPI_INGRESS``. Until the second version of the Vapi path has been validated live (B5e), its only
 value is ``legacy``, the default; anything else, ``v2`` included, refuses boot in every environment.
+
+M2 B8b adds ``CARVIS_FEEDBACK_COMMENTS``, ``on`` or ``off`` (the default): whether a feedback report may hold a comment.
+Any other value refuses boot outside local and means ``off`` in local.
 """
 
 from __future__ import annotations
@@ -175,6 +178,7 @@ def load_auth_settings(environment: str, environ: Mapping[str, str] | None = Non
 VIN_DECODER_ENV = "CARVIS_VIN_DECODER"
 VPIC_BASE_URL_ENV = "CARVIS_VPIC_BASE_URL"
 VAPI_INGRESS_ENV = "CARVIS_VAPI_INGRESS"
+FEEDBACK_COMMENTS_ENV = "CARVIS_FEEDBACK_COMMENTS"
 
 
 class DecoderConfigurationError(RuntimeError):
@@ -227,6 +231,18 @@ def require_legacy_ingress(environ: Mapping[str, str] | None = None) -> None:
         raise IngressConfigurationError(f"{VAPI_INGRESS_ENV} must be legacy or unset: version 2 has not been validated.")
 
 
+class FeedbackConfigurationError(RuntimeError):
+    """The feedback comment setting is neither on nor off; boot is refused outside local."""
+
+
+def load_feedback_comments(environment: str, environ: Mapping[str, str] | None = None) -> bool:
+    environ = os.environ if environ is None else environ
+    value = (environ.get(FEEDBACK_COMMENTS_ENV) or "off").strip()
+    if value not in ("on", "off") and environment != LOCAL:
+        raise FeedbackConfigurationError(f"{FEEDBACK_COMMENTS_ENV} must be on or off.")
+    return value == "on"
+
+
 @dataclass(frozen=True)
 class Settings:
     environment: str
@@ -236,6 +252,7 @@ class Settings:
     local_defaults: tuple[str, ...] = ()
     auth: AuthSettings = AuthSettings("unconfigured")
     decoder: DecoderSettings = DecoderSettings("none")
+    feedback_comments: bool = False
 
     @property
     def database_ready_to_probe(self) -> bool:
@@ -252,5 +269,6 @@ def load_settings() -> Settings:
         raise DatabaseConfigurationError(f"{DATABASE_URL_ENV} is not a supported PostgreSQL URL.")
     auth = load_auth_settings(environment)
     decoder = load_decoder_settings(environment)
+    feedback_comments = load_feedback_comments(environment)
     return Settings(environment=environment, database_status=status, database_url=url,
-                    local_defaults=local_defaults, auth=auth, decoder=decoder)
+                    local_defaults=local_defaults, auth=auth, decoder=decoder, feedback_comments=feedback_comments)

@@ -27,7 +27,7 @@ from tests.test_b4_migration import (add_turn, admin, app, archive, chain, ctx, 
 from tests.test_b6_history import headers, without_request_id
 from tests.test_b6_migration import made_up_citations, tenant_only_policies
 
-HEAD = "0014_call_bind"  # the store's statements need the columns of 0014 (M2 B5c)
+HEAD = "0017_feedback_comment"  # the feedback statements need the column of 0017 (M2 B8b)
 KINDS = ("incorrect", "unhelpful", "missing")
 FINGERPRINT = "a" * 64
 TENANT = "workspace_id = ANY (nullif(current_setting('app.workspace_ids', true), '')::uuid[])"
@@ -175,10 +175,10 @@ def test_each_category_is_accepted_whatever_the_state_of_the_answer(scratch, log
 
 
 def test_any_other_body_field_is_refused(scratch, login, people):
-    """T-FB-2 (I-41, I-46): a comment, or a vehicle, user, workspace or conversation identifier, is 422; nothing is
+    """T-FB-2 (I-41, I-46): a note, or a vehicle, user, workspace or conversation identifier, is 422; nothing is
     stored, the key included."""
     c, (turn,) = turns(scratch, people)
-    extras = {"comment": "text", "note": "text", "vehicle_id": c["vehicle"], "user_id": people["a"],
+    extras = {"note": "text", "vehicle_id": c["vehicle"], "user_id": people["a"],
               "workspace_id": people["wa"], "conversation_id": c["conversation"], "turn_id": turn}
 
     async def steps(client):
@@ -385,8 +385,8 @@ def test_a_revoked_member_cannot_delete_their_report(scratch, login, people):
 
 
 def test_history_shows_the_callers_report(scratch, login, people):
-    """T-FB-15 (I-55): after a POST, the conversation detail and the turn view show ``{id, kind, created_at}`` on that
-    turn and null on the others; after DELETE, null."""
+    """T-FB-15 (I-55): after a POST, the conversation detail and the turn view show ``{id, kind, comment, created_at}``
+    on that turn and null on the others; after DELETE, null."""
     c, (first, second) = turns(scratch, people, count=2)
 
     async def steps(client):
@@ -405,7 +405,7 @@ def test_history_shows_the_callers_report(scratch, login, people):
 
     before, created, during, after = call(login, steps)
     assert before == after == [None, None]
-    assert during == [None, {k: created[k] for k in ("id", "kind", "created_at")}]
+    assert during == [None, {**{k: created[k] for k in ("id", "kind", "created_at")}, "comment": None}]
 
 
 def _statement(conn, statement, **params):
@@ -667,7 +667,7 @@ def test_logs_hold_only_the_event_outcome_code_and_time(scratch, login, people, 
 
 def test_the_published_contract_names_both_routes():
     """T-API-3: both operations need the caller and declare the workspace header, and only POST the key; the body has
-    exactly one field and refuses others."""
+    exactly two fields, only the category is required, and it refuses others."""
     from tests.test_b2c_v1_api import v1_openapi
 
     spec = v1_openapi()
@@ -677,5 +677,5 @@ def test_the_published_contract_names_both_routes():
     assert named == {"post": {"X-Workspace-Id", "Idempotency-Key"}, "delete": {"X-Workspace-Id"}}
     assert all(op["security"] == [{"HTTPBearer": []}] for op in item.values())
     body = spec["components"]["schemas"]["FeedbackCreate"]
-    assert set(body["properties"]) == {"kind"} and body["additionalProperties"] is False
+    assert set(body["properties"]) == {"kind", "comment"} and body["required"] == ["kind"] and body["additionalProperties"] is False
     assert body["properties"]["kind"]["enum"] == list(KINDS)
