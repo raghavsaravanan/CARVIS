@@ -167,6 +167,9 @@ class V1Runtime:
     # The version 2 ingress: a vapi.client.VapiClient. No setting builds one before live validation (M2 B5e); until then
     # only tests set it. Without it a call can be neither started nor bound, and /vapi-tool is the legacy handler.
     vapi: object | None = None
+    # The head that the Brain's answers expect (CARVIS_BRAIN_PIN; protocol 13, section 1). No setting fills it before B7f;
+    # until then only tests set it. Without it every question of a synthetic workspace is brain_unavailable (S0).
+    brain_pin: str | None = None
 
     async def close(self) -> None:
         closers, self.closers = self.closers, []

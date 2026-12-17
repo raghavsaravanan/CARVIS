@@ -1,9 +1,9 @@
 """Safety regression tests using real local Qdrant and deterministic test embeddings.
 
-Oil facts are transcribed from wrxOilAmount.pdf, page 1, CAPACITY table:
-the engine-oil cells span both 6MT/CVT columns. Values/units were visually
-checked against the original PDF. Other numerical fixtures below are SYNTHETIC
-adversarial inputs, never production/manual evidence.
+Every vehicle, document, position and number here is SYNTHETIC: an invented car of
+the reserved make `simmotors`, with impossible oil quantities. The engine-oil cells
+span both 6MT/CVT columns and hold three units each (fixtures/README.md). None of it
+is production/manual evidence.
 """
 from __future__ import annotations
 
@@ -25,14 +25,14 @@ from spec_extract import extract_records
 from spec_retrieval import SpecificationRefusal, evaluate_candidates, lookup, normalize_request
 from spec_schema import SpecRecord, Vehicle, evidence_errors, parse_quantity
 
-VEHICLE = Vehicle(shop_id="shop_demo", year="2022", make="subaru", model="wrx")
+VEHICLE = Vehicle(shop_id="shop_demo", year="2020", make="simmotors", model="qzx")
 COLLECTION = "carvis_specs_v2_test"
-OIL_TABLE = """## SPECIFICATIONS > WRX CAPACITY
-| Model | Item | Unit | 2.4 L DOHC turbo 6MT | 2.4 L DOHC turbo CVT |
+OIL_TABLE = """## SIMULATED SPECIFICATIONS > QZX CAPACITY
+| Model | Item | Unit | 8.8 L SimDrive 6MT | 8.8 L SimDrive CVT |
 | --- | --- | --- | --- | --- |
-| Engine oil | Total capacity (at overhaul) | L (US qt, Imp qt) | 5.55 (5.9, 4.9) | 5.55 (5.9, 4.9) |
-| Engine oil | When replacing engine oil and oil filter | L (US qt, Imp qt) | 4.5 (4.8, 4.0) | 4.5 (4.8, 4.0) |
-| Engine oil | When replacing engine oil only | L (US qt, Imp qt) | 4.3 (4.5, 3.8) | 4.3 (4.5, 3.8) |
+| Engine oil | Total capacity (at overhaul) | L (US qt, Imp qt) | 92.45 (97.7, 81.3) | 92.45 (97.7, 81.3) |
+| Engine oil | When replacing engine oil and oil filter | L (US qt, Imp qt) | 75.3 (79.6, 66.3) | 75.3 (79.6, 66.3) |
+| Engine oil | When replacing engine oil only | L (US qt, Imp qt) | 71.3 (75.3, 62.7) | 71.3 (75.3, 62.7) |
 """
 
 
@@ -42,10 +42,10 @@ class Embeddings:
             yield [1.0] + [0.0] * 383
 
 
-def extracted(text=OIL_TABLE, document_hash="a" * 64, source_file="wrxOilAmount.pdf"):
-    return extract_records([{"page": 1, "markdown": text,
-        "table_row_offsets": {"1": 1} if text == OIL_TABLE else {}}], VEHICLE,
-        document_ref="wrx-capacity", source_file=source_file,
+def extracted(text=OIL_TABLE, document_hash="a" * 64, source_file="SIM-CAPACITY-SHEET.pdf"):
+    return extract_records([{"page": 31, "markdown": text,
+        "table_row_offsets": {"1": 40} if text == OIL_TABLE else {}}], VEHICLE,
+        document_ref="sim-capacity", source_file=source_file,
         document_hash=document_hash, parser_version="test-source-transcription")
 
 
@@ -79,10 +79,10 @@ def ask(db, query, **vehicle):
 
 @pytest.mark.parametrize("transmission", ["6MT", "CVT"])
 @pytest.mark.parametrize("operation,value,raw", [
-    ("with filter", "4.5", "4.5 (4.8, 4.0)"),
-    ("without filter", "4.3", "4.3 (4.5, 3.8)"),
+    ("with filter", "75.3", "75.3 (79.6, 66.3)"),
+    ("without filter", "71.3", "71.3 (75.3, 62.7)"),
 ])
-def test_wrx_original_document_values(db, transmission, operation, value, raw):
+def test_source_document_values(db, transmission, operation, value, raw):
     records = [reviewed(r) for r in extracted()]
     put(db, records)
     answer = ask(db, f"Engine oil capacity {operation} {transmission}")
@@ -93,9 +93,9 @@ def test_wrx_original_document_values(db, transmission, operation, value, raw):
     assert answer.records[0].transmission == transmission.lower()
     assert f"{value} liters" in answer.answer
     assert "newton" not in answer.answer
-    assert answer.sources[0]["source_page"] == 1
-    assert answer.sources[0]["source_row"] == (3 if operation == "with filter" else 4)
-    assert "wrxOilAmount.pdf" in answer.source
+    assert answer.sources[0]["source_page"] == 31
+    assert answer.sources[0]["source_row"] == (42 if operation == "with filter" else 43)
+    assert "SIM-CAPACITY-SHEET.pdf" in answer.source
     assert all(v >= 0 for v in answer.timings_ms.values())
 
 
@@ -110,7 +110,7 @@ def test_missing_filter_context(db):
         ask(db, "engine oil capacity 6MT")
 
 
-@pytest.mark.parametrize("vehicle", [{"year": "2021"}, {"model": "forester"}, {"make": "honda"}, {"shop_id": "other"}])
+@pytest.mark.parametrize("vehicle", [{"year": "2021"}, {"model": "qzy"}, {"make": "acme"}, {"shop_id": "other"}])
 def test_no_cross_vehicle_or_shop_fallback(db, vehicle):
     put(db, [reviewed(r) for r in extracted()])
     with pytest.raises(SpecificationRefusal, match="No verified"):
@@ -134,7 +134,7 @@ def test_transmission_values_remain_distinct(db):
             row.numeric_value = "9.9"
     put(db, [reviewed(r) for r in rows])
     assert ask(db, "engine oil capacity with filter CVT").records[0].numeric_value == "9.9"
-    assert ask(db, "engine oil capacity with filter 6MT").records[0].numeric_value == "4.5"
+    assert ask(db, "engine oil capacity with filter 6MT").records[0].numeric_value == "75.3"
 
 
 def test_wheel_and_camber_fasteners_are_separate(db):
@@ -181,7 +181,7 @@ def test_pending_and_tampered_evidence_never_authoritative(db):
 
 def test_conflicting_manual_values_refuse(db):
     first = [reviewed(r) for r in extracted()]
-    other = extracted(OIL_TABLE.replace("4.5 (4.8, 4.0)", "4.6 (4.9, 4.1)"), "b" * 64)
+    other = extracted(OIL_TABLE.replace("75.3 (79.6, 66.3)", "75.5 (79.8, 66.4)"), "b" * 64)
     for row in other:
         row.document_ref = "second-manual"
     put(db, first + [reviewed(r) for r in other])
@@ -204,7 +204,7 @@ def test_missing_numeric_evidence():
         evaluate_candidates([r.model_dump()], VEHICLE, normalize_request("engine oil capacity with filter 6MT"))
 
 
-@pytest.mark.parametrize("raw", ["120 N·m then 90 degrees", "120 N·m; 155 N·m", "11.64 (12.3) *1; 11.98 (12.6) *2", "—", "approximately 4.5 L"])
+@pytest.mark.parametrize("raw", ["731 N·m then 45 degrees", "731 N·m; 864 N·m", "58.47 (61.8) *1; 81.02 (85.6) *2", "—", "approximately 75.3 L"])
 def test_multi_value_cells_are_not_flattened(raw):
     assert parse_quantity(raw, "L") == {}
 
@@ -272,7 +272,7 @@ def test_parser_failure_without_data_loss(db, monkeypatch, tmp_path):
     before = db.count(COLLECTION).count
     monkeypatch.setattr(ingest, "parse_pdf_pages", AsyncMock(side_effect=RuntimeError("parse failed")))
     with pytest.raises(RuntimeError):
-        asyncio.run(ingest.run_ingest(tmp_path / "manual.pdf", "2022", "subaru", "wrx",
+        asyncio.run(ingest.run_ingest(tmp_path / "manual.pdf", "2020", "simmotors", "qzx",
                     shop_id="shop_demo", client=db, embedding_model=Embeddings(), collection=COLLECTION))
     assert db.count(COLLECTION).count == before
 
@@ -293,7 +293,7 @@ def test_manifest_requires_explicit_metadata_and_validates_all_files(tmp_path):
     manifest.write_text(json.dumps({"documents": [{"path": "input.pdf", **VEHICLE.model_dump()}]}))
     args = ingest.parse_args(["--manifest", str(manifest)])
     assert ingest.ingestion_jobs(args)[0]["pdf_path"] == path
-    manifest.write_text(json.dumps({"documents": [{"path": "input.pdf", "make": "subaru"}]}))
+    manifest.write_text(json.dumps({"documents": [{"path": "input.pdf", "make": "simmotors"}]}))
     with pytest.raises(ValueError):
         ingest.ingestion_jobs(args)
     with pytest.raises(SystemExit):
@@ -328,16 +328,16 @@ def test_vision_and_vapi_contracts(db, monkeypatch):
     main.app.state.embedder = Embeddings()
     client = TestClient(main.app)
     response = client.post("/vision-query", files={"file": ("frame.jpg", b"\xff\xd8\xff\xe0demo", "image/jpeg")},
-        data={"question": "engine oil capacity with filter", "session_id": "test", "year": "2022", "make": "subaru", "model": "wrx", "transmission": "6mt"})
+        data={"question": "engine oil capacity with filter", "session_id": "test", "year": "2020", "make": "simmotors", "model": "qzx", "transmission": "6mt"})
     assert response.status_code == 200, response.text
     assert response.json()["source_grounded"] is True
-    assert "4.5 liters" in response.json()["answer"]
+    assert "75.3 liters" in response.json()["answer"]
     payload = {"message": {"toolCallList": [{"id": "call-1", "function": {
         "arguments": json.dumps({"query": "engine oil capacity with filter", **VEHICLE.model_dump(), "transmission": "cvt"})}}]}}
     response = client.post("/vapi-tool", json=payload, headers={"x-vapi-secret": "test-only"})
     item = response.json()["results"][0]
     assert item["toolCallId"] == "call-1"
-    assert item["source_grounded"] and "4.5 liters" in item["result"]
+    assert item["source_grounded"] and "75.3 liters" in item["result"]
     assert client.post("/vapi-tool", json=payload).status_code == 401
 
 
@@ -354,19 +354,19 @@ def test_renamed_identical_document_does_not_duplicate(db):
         r.document_ref = "renamed"
     put(db, renamed)
     assert db.count(COLLECTION).count == 6
-    assert ask(db, "engine oil capacity with filter 6MT").records[0].source_file == "wrxOilAmount.pdf"
+    assert ask(db, "engine oil capacity with filter 6MT").records[0].source_file == "SIM-CAPACITY-SHEET.pdf"
 
 
 def test_split_header_never_copies_missing_variant_cell():
-    text = """## WRX CAPACITY
-| Model | | 2.4 L DOHC turbo | |
+    text = """## QZX CAPACITY
+| Model | | 8.8 L SimDrive | |
 | --- | --- | --- | --- |
 | | | 6MT | CVT |
-| Engine oil — When replacing engine oil and oil filter (L (US qt, Imp qt)) | | 4.5 (4.8, 4.0) | |
+| Engine oil — When replacing engine oil and oil filter (L (US qt, Imp qt)) | | 75.3 (79.6, 66.3) | |
 """
     records = extracted(text)
     assert len(records) == 2
-    assert records[0].transmission == "6mt" and records[0].numeric_value == "4.5"
+    assert records[0].transmission == "6mt" and records[0].numeric_value == "75.3"
     assert records[1].transmission == "cvt" and records[1].numeric_value is None
     assert evidence_errors(records[1], require_review=False)
 
@@ -388,10 +388,10 @@ def test_initial_final_torque_columns_are_ordered(db):
 
 def test_column_and_review_digest_binding():
     r = reviewed(extracted()[2])
-    r.source_value_column = "2.4 L DOHC turbo CVT"
+    r.source_value_column = "8.8 L SimDrive CVT"
     assert evidence_errors(r)
     r = extracted()[2]
-    r.numeric_value, r.raw_value = "4.3", "4.3 (4.5, 3.8)"
+    r.numeric_value, r.raw_value = "71.3", "71.3 (75.3, 62.7)"
     assert evidence_errors(r, require_review=False)
 
 
@@ -399,9 +399,9 @@ def test_page_evidence_requires_matching_pdf(db, monkeypatch, tmp_path):
     path, transcription = tmp_path / "input.pdf", tmp_path / "page.json"
     path.write_bytes(b"%PDF-synthetic")
     transcription.write_text(json.dumps({"pdf_sha256": "wrong", "transcribed_by": "test",
-        "pages": [{"page": 1, "markdown": OIL_TABLE}]}))
+        "pages": [{"page": 31, "markdown": OIL_TABLE}]}))
     with pytest.raises(ValueError, match="hash"):
-        asyncio.run(ingest.run_ingest(path, "2022", "subaru", "wrx", shop_id="shop_demo",
+        asyncio.run(ingest.run_ingest(path, "2020", "simmotors", "qzx", shop_id="shop_demo",
             page_evidence=transcription, client=db, embedding_model=Embeddings(), collection=COLLECTION))
     assert db.count(COLLECTION).count == 0
 
@@ -427,6 +427,19 @@ def test_validation_and_alias_cutover(db, monkeypatch):
         original(db, Embeddings(), COLLECTION, suite, require_indexes=False)
 
 
+def test_acceptance_suite_matches_the_synthetic_records(db):
+    """fixtures/synthetic-acceptance.json against the records of this file and of test_ride_height.py."""
+    from tests.test_ride_height import PAGE
+    suite = json.loads((Path(__file__).parent / "fixtures" / "synthetic-acceptance.json").read_text())
+    oil = [r for r in extracted(document_hash="51" * 32) if r.operation != "overhaul_fill"]
+    heights = [r for r in extract_records([PAGE], VEHICLE, document_ref="sim-suspension",
+                                          source_file="SIM-CHASSIS-SHEET.pdf", document_hash="52" * 32,
+                                          parser_version="test-source-transcription") if r.record_kind == "specification"]
+    put(db, [reviewed(r) for r in oil + heights])
+    report = validate_collection(db, Embeddings(), COLLECTION, suite, require_indexes=False)
+    assert (report["verified"], len(report["cases"])) == (9, 20)
+
+
 def test_nemotron_client_reused(monkeypatch):
     import openai
     factory_calls = []
@@ -441,8 +454,8 @@ def test_nemotron_client_reused(monkeypatch):
     monkeypatch.setattr(main, "_VISION_CLIENT", None)
     monkeypatch.setattr(main, "VISION_PROVIDER", "nemotron")
     async def twice():
-        first = await main.identify_component(b"test", "what is this?", "2022", "subaru", "wrx")
-        second = await main.identify_component(b"test", "what is this?", "2022", "subaru", "wrx")
+        first = await main.identify_component(b"test", "what is this?", "2020", "simmotors", "qzx")
+        second = await main.identify_component(b"test", "what is this?", "2020", "simmotors", "qzx")
         assert first["component"] == second["component"] == "wheel nut"
     asyncio.run(twice())
     assert len(factory_calls) == 1
@@ -454,7 +467,7 @@ def test_vision_refuses_missing_filter_without_inference(db, monkeypatch):
     main.app.state.qdrant, main.app.state.embedder = db, Embeddings()
     response = TestClient(main.app).post("/vision-query",
         files={"file": ("frame.jpg", b"\xff\xd8\xff\xe0demo", "image/jpeg")},
-        data={"question": "engine oil capacity 6MT", "session_id": "test", "year": "2022", "make": "subaru", "model": "wrx"})
+        data={"question": "engine oil capacity 6MT", "session_id": "test", "year": "2020", "make": "simmotors", "model": "qzx"})
     assert response.status_code == 404
     assert response.json()["status"] == "clarification"
     assert response.json()["source_grounded"] is False
@@ -498,7 +511,7 @@ def test_visual_and_language_hypotheses_cannot_authorize_values(db, monkeypatch)
     main.app.state.qdrant, main.app.state.embedder = db, Embeddings()
     response = TestClient(main.app).post("/vision-query",
         files={"file": ("fixture.jpg", b"\xff\xd8\xff\xe0demo", "image/jpeg")},
-        data={"question": "what torque for this?", "session_id": "test", "year": "2022", "make": "subaru", "model": "wrx"})
+        data={"question": "what torque for this?", "session_id": "test", "year": "2020", "make": "simmotors", "model": "qzx"})
     assert response.status_code == 404
     assert response.json()["source_grounded"] is False
     assert response.json()["component"]["request_interpretation"]["component"] == "wheel_fastener"

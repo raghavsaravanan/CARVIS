@@ -20,8 +20,8 @@ MiB = 1024 * 1024
 BOUNDARY = "carvis-limit-test"
 IMAGE_BODY_CAP = main.MAX_VISION_IMAGE_BYTES + MULTIPART_ENVELOPE_BYTES
 PHOTO_PATH = "/conversation/sessions/{session_id}/camera/{request_id}/photo"
-VISION_FIELDS = {"question": "ride height tolerance", "session_id": "s-1", "year": "2022", "make": "subaru",
-                 "model": "wrx"}
+VISION_FIELDS = {"question": "ride height tolerance", "session_id": "s-1", "year": "2020", "make": "simmotors",
+                 "model": "qzx"}
 
 
 def run(coro):
@@ -205,7 +205,7 @@ def test_unparseable_streamed_body_closes_the_connection(no_work):
 
 def test_accepted_requests_keep_the_connection_open(api):
     status, _, _ = run(raw_request("/conversation/sessions", [json.dumps(
-        {"owner_name": "Gabriel", "vehicle": {"year": "2022", "make": "Subaru", "model": "WRX"}}).encode()]))
+        {"owner_name": "Gabriel", "vehicle": {"year": "2020", "make": "SimMotors", "model": "QZX"}}).encode()]))
     assert status == 200
     assert "connection" not in raw_request.last_headers
 
@@ -227,7 +227,7 @@ def test_default_cap_applies_to_conversation_json(api):
 
 
 def test_body_exactly_at_the_default_cap_is_not_refused(api):
-    body_json = json.dumps({"owner_name": "Gabriel", "vehicle": {"year": "2022", "make": "Subaru", "model": "WRX"}})
+    body_json = json.dumps({"owner_name": "Gabriel", "vehicle": {"year": "2020", "make": "SimMotors", "model": "QZX"}})
     padded = body_json.encode() + b" " * (DEFAULT_BODY_LIMIT_BYTES - len(body_json))
     assert len(padded) == DEFAULT_BODY_LIMIT_BYTES
     status, body, _ = run(raw_request("/conversation/sessions", [padded]))

@@ -21,7 +21,7 @@ from tests.test_conversation import JPEG, SECRET, Phone, api, client, confirmed,
 CANARY = "zqxcanary"
 QUESTION = f"ride height tolerance {CANARY}"
 INTERNAL = "VISION_API_KEY is not configured at https://internal.invalid/v1"
-VISION_FORM = {"session_id": "s-1", "year": "2022", "make": "subaru", "model": "wrx"}
+VISION_FORM = {"session_id": "s-1", "year": "2020", "make": "simmotors", "model": "qzx"}
 
 
 def run(coro):
@@ -66,7 +66,7 @@ def test_missing_vision_setting_is_logged_by_name_not_message(monkeypatch, caplo
     monkeypatch.setattr(main, "_VISION_CLIENT", None)
     monkeypatch.delenv("NVIDIA_API_KEY", raising=False)
     with caplog.at_level(logging.DEBUG), pytest.raises(main.VisionConfigurationError) as raised:
-        run(main.identify_component(JPEG, "what is this", "2022", "subaru", "wrx"))
+        run(main.identify_component(JPEG, "what is this", "2020", "simmotors", "qzx"))
     assert (raised.value.code, raised.value.setting) == ("not_configured", "NVIDIA_API_KEY")
 
 
@@ -95,7 +95,7 @@ def test_legacy_tool_call_never_speaks_exception_text(monkeypatch):
         raise RuntimeError(INTERNAL)
     monkeypatch.setattr(main, "_search_top_chunk_sync", failing)
     call = {"id": "call-1", "function": {"arguments": json.dumps(
-        {"query": "ride height", "year": "2022", "make": "subaru", "model": "wrx"})}}
+        {"query": "ride height", "year": "2020", "make": "simmotors", "model": "qzx"})}}
     answer = main.handle_tool_call(call, 0, client=None, embedder=None)
     assert answer.ok is False
     assert answer.error == main.LOOKUP_UNAVAILABLE_DETAIL
@@ -120,7 +120,7 @@ def test_unexpected_lookup_failure_is_a_generic_503(api, monkeypatch):
 
 def test_legacy_vapi_lookup_never_logs_the_question(api, caplog):
     body = {"message": {"toolCallList": [{"id": "call-1", "function": {"arguments": json.dumps(
-        {"query": QUESTION, "year": "2022", "make": "subaru", "model": "wrx"})}}]}}
+        {"query": QUESTION, "year": "2020", "make": "simmotors", "model": "qzx"})}}]}}
 
     async def scenario():
         async with client() as http:
@@ -162,7 +162,7 @@ def test_refused_answer_numbers_stay_in_the_trace_but_not_the_log(caplog):
     import conversation
     from spec_schema import Vehicle
     session, _ = conversation.ConversationStore().create(
-        "Gabriel", Vehicle(shop_id="shop_demo", year="2022", make="subaru", model="wrx"))
+        "Gabriel", Vehicle(shop_id="shop_demo", year="2020", make="simmotors", model="qzx"))
     with caplog.at_level(logging.DEBUG):
         session.note("speech_rejected", numbers=["987.65"], request_id="0" * 32)
     assert session.trace[-1]["numbers"] == ["987.65"]
@@ -195,7 +195,7 @@ def test_spacetimedb_error_body_is_not_logged(monkeypatch, caplog):
     monkeypatch.setattr(main, "SPACETIMEDB_TOKEN", "test-only-token")
     monkeypatch.setattr(main.httpx, "AsyncClient", Client)
     with caplog.at_level(logging.DEBUG):
-        run(main._spacetime_call_reducer("start_shop_query", ["q", "s", "2022", "subaru", "wrx", QUESTION]))
+        run(main._spacetime_call_reducer("start_shop_query", ["q", "s", "2020", "simmotors", "qzx", QUESTION]))
     assert "returned 500" in caplog.text
     assert CANARY not in everything_logged(caplog)
     assert "test-only-token" not in everything_logged(caplog)
@@ -399,7 +399,7 @@ def test_vehicle_summary_is_not_logged(api, caplog):
 
 def test_legacy_webhook_free_form_fields_are_not_logged(api, caplog):
     body = {"message": {"toolCallList": [{"id": f"call {CANARY}", "function": {"arguments": json.dumps(
-        {"query": "ride height tolerance", "year": "2022", "make": f"subaru {CANARY}", "model": CANARY,
+        {"query": "ride height tolerance", "year": "2020", "make": f"simmotors {CANARY}", "model": CANARY,
          "shop_id": f"shop {CANARY}"})}}]}, f"extra {CANARY}": {"nested": CANARY}}
 
     async def scenario():
@@ -442,7 +442,7 @@ def test_phone_and_webhook_call_ids_are_fingerprinted(api, caplog, call_id):
             await other.start()
             await other.call(vapi_call_id=None)
             await http.post("/vapi-tool", headers={"x-vapi-secret": SECRET}, json=webhook(
-                ("c-1", "confirm_vehicle", {"year": "2022", "make": "subaru", "model": "wrx"}),
+                ("c-1", "confirm_vehicle", {"year": "2020", "make": "simmotors", "model": "qzx"}),
                 call_id=f"{call_id}-auto", variables=other.variables))  # webhook auto-bind
     with caplog.at_level(logging.DEBUG):
         run(scenario())
@@ -454,7 +454,7 @@ def test_phone_and_webhook_call_ids_are_fingerprinted(api, caplog, call_id):
 @pytest.mark.parametrize("value", [CANARY, "what.is.the.torque:for-the-zqxcanary_bolts"], ids=["token", "joined"])
 def test_legacy_single_token_identifiers_are_not_logged(api, caplog, value):
     body = {"message": {"toolCallList": [{"id": value, "function": {"arguments": json.dumps(
-        {"query": "ride height tolerance", "year": "2022", "make": "subaru", "model": "wrx",
+        {"query": "ride height tolerance", "year": "2020", "make": "simmotors", "model": "qzx",
          "shop_id": value})}}]}}
 
     async def scenario():
@@ -472,7 +472,7 @@ def test_spoken_variant_correction_reason_is_still_logged(caplog):
     import conversation
     from spec_schema import Vehicle
     session, _ = conversation.ConversationStore().create(
-        "Gabriel", Vehicle(shop_id="shop_demo", year="2022", make="subaru", model="wrx", transmission="6mt"))
+        "Gabriel", Vehicle(shop_id="shop_demo", year="2020", make="simmotors", model="qzx", transmission="6mt"))
     with caplog.at_level(logging.DEBUG):
         session.invalidate_work("vehicle corrected: transmission")
     [record] = [r for r in caplog.records if getattr(r, "carvis_fields", {}).get("stage") == "memory_invalidated"]
@@ -486,7 +486,7 @@ def test_upload_job_failure_logs_the_type_not_the_message(monkeypatch, caplog, t
     pdf = tmp_path / "manual.pdf"
     pdf.write_bytes(b"%PDF-1.4")
     with caplog.at_level(logging.DEBUG):
-        run(main._ingest_upload_job(pdf, "2022", "subaru", "wrx", "shop_demo", client=None, embedder=None))
+        run(main._ingest_upload_job(pdf, "2020", "simmotors", "qzx", "shop_demo", client=None, embedder=None))
     [record] = [r for r in caplog.records if r.getMessage() == "upload job failed"]
     assert record.carvis_fields == {"error": "RuntimeError", "shop_id": "shop_demo"}
     assert not record.exc_info, "no traceback: it would carry the exception message"

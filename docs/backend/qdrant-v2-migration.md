@@ -59,7 +59,7 @@ provenance and atomic applicability to become verified records safely.
 
 ```bash
 .venv/bin/python backend/ingest.py /absolute/path/manual.pdf \
-  --year 2022 --make subaru --model wrx --shop-id shop_demo \
+  --year 2020 --make simmotors --model qzx --shop-id shop_demo \
   --collection carvis_specs_v2 --export-dir .carvis_review
 ```
 
@@ -76,17 +76,17 @@ For batch ingestion, create a local JSON manifest:
     {
       "path": "manual-a.pdf",
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx",
-      "document_ref": "wrx-capacity"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx",
+      "document_ref": "sim-capacity"
     },
     {
       "path": "manual-b.pdf",
       "shop_id": "shop_demo",
-      "year": "2023",
-      "make": "subaru",
-      "model": "wrx",
+      "year": "2021",
+      "make": "simmotors",
+      "model": "qzx",
       "transmission": "6mt"
     }
   ]
@@ -137,7 +137,7 @@ only when the original source explicitly spans those variants.
 
 ```bash
 .venv/bin/python backend/ingest.py /absolute/path/manual.pdf \
-  --year 2022 --make subaru --model wrx --shop-id shop_demo \
+  --year 2020 --make simmotors --model qzx --shop-id shop_demo \
   --page-evidence /absolute/path/page-evidence.json \
   --export-dir .carvis_review/curated
 ```
@@ -176,24 +176,25 @@ evidence (for example, by correcting the transcription and re-ingesting) before 
 
 Create a local suite with positive cases for **every verified applicability and
 operation scope**, plus unsupported/conflicting/ambiguous cases. A successful
-case must include the actual source hash, location, quantity/unit and applicability:
+case must include the actual source hash, location, quantity/unit and applicability.
+The vehicle, document and numbers in this example are invented:
 
 ```json
 [
   {
-    "name": "WRX 6MT oil plus filter",
-    "vehicle": {"shop_id":"shop_demo","year":"2022","make":"subaru","model":"wrx"},
+    "name": "QZX 6MT oil plus filter",
+    "vehicle": {"shop_id":"shop_demo","year":"2020","make":"simmotors","model":"qzx"},
     "query": "engine oil capacity with filter 6MT",
     "expected": {
       "component":"engine_oil","operation":"oil_and_filter",
       "spec_type":"fluid_capacity","transmission":"6mt",
-      "numeric_value":"4.5","unit":"L","source_file":"wrxOilAmount.pdf",
-      "source_page":1,"source_document_hash":"REPLACE_WITH_ORIGINAL_PDF_SHA256"
+      "numeric_value":"75.3","unit":"L","source_file":"SIM-CAPACITY-SHEET.pdf",
+      "source_page":31,"source_document_hash":"REPLACE_WITH_ORIGINAL_PDF_SHA256"
     }
   },
   {
     "name":"Missing transmission",
-    "vehicle":{"shop_id":"shop_demo","year":"2022","make":"subaru","model":"wrx"},
+    "vehicle":{"shop_id":"shop_demo","year":"2020","make":"simmotors","model":"qzx"},
     "query":"engine oil capacity with filter",
     "refusal":"clarification"
   }
@@ -205,11 +206,13 @@ wheel-fastener torque. When wheel installation evidence becomes available, add
 its positive case and a camber-only negative case. For procedures, `expected` is an
 ordered array of per-stage expected objects, including `step_order`/`step_count`.
 
-The supplied oil PDF already has a source-bound 12-case suite at
-`backend/tests/fixtures/wrx-acceptance.json`. It is ready for use once those four
-records have been reviewed. Its source hash must match the actual PDF; update the
-suite through source review if the source changes. It intentionally expects a
-wheel-torque refusal until that installation source has been supplied and reviewed.
+`backend/tests/fixtures/synthetic-acceptance.json` is a complete 20-case example of
+such a suite. It is synthetic: its vehicle, documents, hashes and numbers are invented
+([fixtures README](../../backend/tests/fixtures/README.md)), and it runs only in the
+automated tests. Do not use it to validate or activate a collection of real records:
+write a suite for the reviewed sources, with the hash of each actual PDF, and update it
+through source review if a source changes. Expect a wheel-torque refusal until an
+installation source has been supplied and reviewed.
 
 ```bash
 .venv/bin/python backend/migrate_v2.py validate --collection carvis_specs_v2 \

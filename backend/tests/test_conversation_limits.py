@@ -16,7 +16,7 @@ from conversation import (MAX_BOUND_CALLS_PER_SESSION, SESSION_CREATE_WINDOW_SEC
                           SESSION_TTL_SECONDS, ConversationStore, SessionLimitExceeded)
 from tests.test_conversation import SECRET, VEHICLE, Phone, api, client, payload, run, vapi  # noqa: F401  (api is a fixture)
 
-CONFIRM = ("c-confirm", "confirm_vehicle", {"year": "2022", "make": "subaru", "model": "wrx"})
+CONFIRM = ("c-confirm", "confirm_vehicle", {"year": "2020", "make": "simmotors", "model": "qzx"})
 LOOKUP = ("c-lookup", "lookup_spec", {"query": "ride height tolerance"})
 
 
@@ -111,7 +111,7 @@ def test_webhook_before_bind_then_phone_bind_is_idempotent(store):
             [entry] = await vapi(http, CONFIRM, call_id="vapi-early", variables={"carvis_session_id": phone.id})
             assert payload(entry)["status"] == "confirmed"
             assert (await bind(http, phone, "vapi-early")).status_code == 200
-            correction = ("c-again", "confirm_vehicle", {"year": "2022", "make": "subaru", "model": "wrx",
+            correction = ("c-again", "confirm_vehicle", {"year": "2020", "make": "simmotors", "model": "qzx",
                                                          "transmission": "manual"})
             [entry] = await vapi(http, correction, call_id="vapi-early")
             return payload(entry)["status"], await phone.state()
