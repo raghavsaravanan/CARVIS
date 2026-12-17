@@ -366,3 +366,60 @@ def test_the_hourly_job_runs_the_backup_at_its_hour_and_reports_any_failure(scra
     assert ("backup stored" in result.stdout) == backs_up
     assert (tmp_path / "remote").exists() == backs_up
     assert result.returncode == (0 if retention_ok else 1)
+
+
+def test_a_load_that_does_not_match_the_dump_count_changes_nothing(scratch, dump_and_target, tmp_path):
+    """The count check inside the transaction: a load with one row fewer than the dump says is rolled back."""
+    dump, migration_login = dump_and_target
+    data = tmp_path / "data.sql"
+    subprocess.run(["pg_restore", "--data-only", "--schema=carvis", f"--file={data}", str(dump)], check=True)
+    lines = data.read_text().splitlines(keepends=True)
+    counts, table = {}, None
+    for line in lines:
+        if line.startswith("COPY carvis."):
+            table = line.split()[1].removeprefix("carvis.")
+            counts[table] = 0
+        elif line.rstrip("\n") == "\\.":
+            table = None
+        elif table:
+            counts[table] += 1
+    assert counts["audit_events"] >= 1
+    start = next(i for i, line in enumerate(lines) if line.startswith("COPY carvis.audit_events "))
+    del lines[start + 1]  # one event less than the dump holds; nothing references an event
+    data.write_text("".join(lines))
+    before, rows = state(scratch.db_admin), contents(scratch.db_admin)
+    expected = json.dumps(counts)
+    result = subprocess.run(["psql", "--no-psqlrc", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction",
+                             "-v", f"expected={expected}", f"--dbname={migration_login}",
+                             f"--file={OPS / 'restore-begin.sql'}", f"--file={data}", f"--file={OPS / 'restore-end.sql'}"],
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode != 0 and "does not hold the rows of the dump" in result.stderr
+    assert state(scratch.db_admin) == before and contents(scratch.db_admin) == rows
+
+
+def test_a_load_that_changes_row_security_is_rolled_back(scratch, dump_and_target, tmp_path):
+    """The final comparison: a load that leaves any table's row security, trigger or key timing changed is refused,
+    even where putting the suspended switches back would not notice it."""
+    dump, migration_login = dump_and_target
+    data = tmp_path / "data.sql"
+    subprocess.run(["pg_restore", "--data-only", "--schema=carvis", f"--file={data}", str(dump)], check=True)
+    data.write_text(data.read_text() + "\nALTER TABLE carvis.users DISABLE ROW LEVEL SECURITY;\n")
+    restore = (OPS / "restore.sh").read_text()
+    assert "--file=\"$here/restore-begin.sql\" --file=\"$work/data.sql\" --file=\"$here/restore-end.sql\"" in restore
+    before, rows = state(scratch.db_admin), contents(scratch.db_admin)
+    counts = {t: len(r) for t, r in contents(scratch.db_admin).items()}
+    lines, table = data.read_text().splitlines(), None
+    for line in lines:
+        if line.startswith("COPY carvis."):
+            table = line.split()[1].removeprefix("carvis.")
+            counts[table] = 0
+        elif line == "\\.":
+            table = None
+        elif table:
+            counts[table] += 1
+    result = subprocess.run(["psql", "--no-psqlrc", "-q", "-v", "ON_ERROR_STOP=1", "--single-transaction",
+                             "-v", f"expected={json.dumps(counts)}", f"--dbname={migration_login}",
+                             f"--file={OPS / 'restore-begin.sql'}", f"--file={data}", f"--file={OPS / 'restore-end.sql'}"],
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode != 0 and "differ from before" in result.stderr
+    assert state(scratch.db_admin) == before and contents(scratch.db_admin) == rows
