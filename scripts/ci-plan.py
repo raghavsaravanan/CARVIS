@@ -36,7 +36,8 @@ TESTS = "backend/tests"
 # of B5c (~100 s), with which db-1 took 13m57 in CI.
 # M2 B7b-1 adds test_b7b_loader_migration (~75 s) to db-8 and test_b7b_loader (~30 s) to db-9.
 # M2 B7a-2 adds db-11 with its two files (~235 s, 30 s of it one real wait); B7c adds its commands (~25 s).
-# M2 B7d adds its scope (~15 s) to db-10, and B7e its answer path and Stage S (~50 s).
+# M2 B7d adds its scope (~15 s) and B7e its answer path and Stage S (~50 s) to db-4, the shortest shard (db-10 with
+# them took 405 s locally).
 # A new real-PostgreSQL test file must
 # be added to a shard; left out, it runs in unit, which has no PostgreSQL and requires it, so it fails instead of
 # skipping. Add a shard when any shard exceeds about 8 minutes in CI (each job's timeout is 15 minutes).
@@ -44,7 +45,8 @@ DB_SHARDS = {
     "db-1": ["test_b1_migrations.py", "test_b2a_migrations.py", "test_b2a_runtime_login.py", "test_b2a_connection.py"],
     "db-2": ["test_b2b1_identity.py", "test_b2c_v1_postgres.py", "test_b6_evidence.py"],
     "db-3": ["test_b3a_garage.py", "test_b3b_migration.py", "test_b6_migration.py"],
-    "db-4": ["test_b3b_vehicles.py", "test_b2b2_context.py"],
+    "db-4": ["test_b3b_vehicles.py", "test_b2b2_context.py", "test_b7d_scope.py", "test_b7e_answer_path.py",
+             "test_b7e_stage_s.py"],
     "db-5": ["test_b4_migration.py"],
     "db-6": ["test_b4_concurrency.py", "test_b4_store.py"],
     "db-7": ["test_b6b_migration.py", "test_b6b_feedback.py", "test_b6_history.py",
@@ -53,8 +55,7 @@ DB_SHARDS = {
              "test_b7b_loader_migration.py"],
     "db-9": ["test_b7a_knowledge_migration.py", "test_b7a_knowledge.py", "test_b5b_conversation_start.py",
              "test_b7b_loader.py"],
-    "db-10": ["test_b5c_call_bind.py", "test_b5d_tool_webhook.py", "test_b7d_scope.py", "test_b7e_answer_path.py",
-              "test_b7e_stage_s.py"],
+    "db-10": ["test_b5c_call_bind.py", "test_b5d_tool_webhook.py"],
     "db-11": ["test_b7a2_decisions.py", "test_b7a2_decisions_migration.py", "test_b7c_updates.py"],
 }
 SHARDS = ("unit", *DB_SHARDS)
