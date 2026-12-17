@@ -40,7 +40,7 @@ import uuid
 from contextlib import asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Awaitable, Callable
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
@@ -63,6 +63,8 @@ ISOLATION_UNSUPPORTED = "isolation_unsupported"
 INVALID_INPUT = "invalid_input"
 CODES = (NOT_FOUND, VEHICLE_ARCHIVED, SNAPSHOT_STALE, CONVERSATION_ENDED, CALL_NOT_CURRENT, CONVERSATION_CONFLICT,
          ISOLATION_UNSUPPORTED, INVALID_INPUT)
+# Not the database's: the caller's last check in the turn's SAVEPOINT failed, and nothing of the turn was kept (M2 B7e).
+LAST_CHECK_FAILED = "last_check_failed"
 
 _REFUSALS: dict[str, str] = {"conversations_one_open_per_user": CONVERSATION_CONFLICT,
                              "conversations_ended_is_terminal": CONVERSATION_ENDED,
@@ -298,6 +300,10 @@ class Refused:
     code: str
 
 
+class _LastCheckFailed(Exception):
+    """Undoes the turn's SAVEPOINT."""
+
+
 # --- input checks (before any SQL) --------------------------------------------------------------------
 
 def _invalid() -> ConversationRefused:
@@ -425,6 +431,23 @@ def _state(changes: dict[str, Any]) -> dict[str, Any]:
         else:
             params[field] = None if value is None else _json_object(value, MAX_VISUAL_BYTES)
     return params
+
+
+def _turn(capture, tool_call_id, outcome, response, question_text, answer_text, refusal_reason, latency_ms, state,
+          evidence) -> tuple[dict, dict, dict, list]:
+    """The checked parameters of a turn, its event, its state and its references. Raises :class:`ConversationRefused`."""
+    params = {"call": capture.call_id, "tool_call_id": _key(tool_call_id),
+              "question_text": _text(question_text, MAX_QUESTION),
+              "answer_text": _text(answer_text, MAX_ANSWER),
+              "outcome": outcome if outcome in OUTCOMES else None,
+              "refusal_reason": _code(refusal_reason, _REASON), "latency_ms": latency_ms}
+    if params["outcome"] is None or (outcome == "answered" and refusal_reason is not None):
+        raise _invalid()
+    if latency_ms is not None and (isinstance(latency_ms, bool) or not isinstance(latency_ms, int)
+                                   or not 0 <= latency_ms <= PG_INT_MAX):
+        raise _invalid()
+    event = {"call": capture.call_id, "event_key": tool_call_id, "response": _json_object(response, MAX_RESPONSE_BYTES)}
+    return params, event, _state(state or {}), _evidence(evidence)
 
 
 def _user(user) -> ProvisionedUser:
@@ -633,26 +656,13 @@ class DurableConversationStore:
         no reference."""
         _capture(capture)
         try:
-            params = {"call": capture.call_id, "tool_call_id": _key(tool_call_id),
-                      "question_text": _text(question_text, MAX_QUESTION),
-                      "answer_text": _text(answer_text, MAX_ANSWER),
-                      "outcome": outcome if outcome in OUTCOMES else None,
-                      "refusal_reason": _code(refusal_reason, _REASON), "latency_ms": latency_ms}
-            if params["outcome"] is None or (outcome == "answered" and refusal_reason is not None):
-                raise _invalid()
-            if latency_ms is not None and (isinstance(latency_ms, bool) or not isinstance(latency_ms, int)
-                                           or not 0 <= latency_ms <= PG_INT_MAX):
-                raise _invalid()
-            encoded = _json_object(response, MAX_RESPONSE_BYTES)
-            changes = _state(state or {})
-            references = _evidence(evidence)
+            checked = _turn(capture, tool_call_id, outcome, response, question_text, answer_text, refusal_reason,
+                            latency_ms, state, evidence)
         except ConversationRefused as refused:
             return Refused(refused.code)
         started = time.monotonic()
         async with self._transaction(user, deadline) as session:
-            outcome_of = await self._persist(session, user, capture, INSERT_TURN, params,
-                                             {"call": capture.call_id, "event_key": tool_call_id,
-                                              "response": encoded}, changes, references)
+            outcome_of = await self._persist(session, user, capture, INSERT_TURN, *checked)
         # The transaction has committed: the response may leave the store.
         log_event(logger, logging.INFO, "turn_released", session=_session_prefix(capture.conversation_id),
                   generation=capture.generation, tool_call_id=tool_call_id,
@@ -662,6 +672,24 @@ class DurableConversationStore:
         if isinstance(outcome_of, Released) and not outcome_of.replayed:
             return Released(response, outcome_of.turn_id)
         return outcome_of
+
+    async def _release_in(self, session, user: ProvisionedUser, capture: Capture, *, tool_call_id: str, outcome: str,
+                         response: dict, question_text: str | None = None, answer_text: str | None = None,
+                         refusal_reason: str | None = None, latency_ms: int | None = None,
+                         evidence: tuple[EvidenceReference, ...] = (),
+                         last: Callable[[Any], Awaitable[bool]] | None = None) -> Released | Refused:
+        """``release`` in a transaction of :meth:`_transaction` that the caller commits: only ``brain.answer`` (M2 B7e, the
+        answer transaction), which reads the evidence in the transaction that records the turn. Private, so that no public
+        method takes a session (T-STORE-5).
+        ``last`` runs as the last statement in the turn's SAVEPOINT; if it says no, nothing of the turn is kept and the
+        result is ``Refused(LAST_CHECK_FAILED)``. Nothing may leave before the caller's commit has succeeded."""
+        _capture(capture)
+        try:
+            checked = _turn(capture, tool_call_id, outcome, response, question_text, answer_text, refusal_reason,
+                            latency_ms, None, evidence)
+        except ConversationRefused as refused:
+            return Refused(refused.code)
+        return await self._persist(session, user, capture, INSERT_TURN, *checked, last=last)
 
     async def record_event(self, user: ProvisionedUser, capture: Capture, event_key: str, response: dict,
                            state: dict[str, Any] | None = None, *,
@@ -684,7 +712,8 @@ class DurableConversationStore:
             return Released(response)
         return outcome_of
 
-    async def _persist(self, session, user, capture, turn_sql, turn_params, event_params, changes, references=()):
+    async def _persist(self, session, user, capture, turn_sql, turn_params, event_params, changes, references=(),
+                       last=None):
         workspaces = self._workspaces(session)
         turn_id = None
         updated = None
@@ -701,6 +730,10 @@ class DurableConversationStore:
                 updated = (await session.execute(text(update), {
                     "conversation": capture.conversation_id, "call": capture.call_id, "u": user.user_id,
                     "ws": workspaces, **changes})).first()
+                if last is not None and updated is not None and not await last(session):
+                    raise _LastCheckFailed
+        except _LastCheckFailed:
+            return Refused(LAST_CHECK_FAILED)
         except DBAPIError as exc:
             _, constraint = _diagnostics(exc)
             if constraint in DUPLICATE_KEYS:

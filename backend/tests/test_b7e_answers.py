@@ -286,6 +286,10 @@ def test_everything_that_is_cited_is_spoken_or_nothing_is(shelf, monkeypatch):
     for cited in ((), (*verdict.cited, shelf.records["rear"].id), verdict.cited[:1]):
         with pytest.raises(words.Uncompiled):
             words.answer(found, Verdict("verified", cited=cited), NAME, True)
+    for cls in (UNPUBLISHED, QUARANTINED):  # whatever the verdict says, the compiler speaks only published records
+        records = {**found.records, verdict.cited[0]: replace(found.records[verdict.cited[0]], cls=cls)}
+        with pytest.raises(words.Uncompiled):
+            words.answer(replace(found, records=records), verdict, NAME, True)
     monkeypatch.setattr(words, "MAX_TEXT", 100)
     with pytest.raises(words.Uncompiled):  # never shortened
         words.answer(found, verdict, NAME, True)
