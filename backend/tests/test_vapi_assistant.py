@@ -25,7 +25,7 @@ def test_one_system_prompt_and_no_scripted_first_line():
 def test_prompt_contains_no_specification_values_or_vehicles():
     prompt = vapi_assistant.PROMPT_PATH.read_text()
     assert not re.search(r"\d", prompt), "numbers belong in the manual, not the prompt"
-    assert not re.search(r"subaru|wrx|camry|toyota", prompt, re.I)
+    assert not re.search(r"subaru|wrx|camry|toyota|simmotors|qzx", prompt, re.I)
 
 
 def test_prompt_uses_the_session_variables_the_server_sends():

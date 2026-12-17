@@ -157,16 +157,14 @@ and M2 are not designed around hypothetical external providers.
 **B7 carry-forwards (owner, 2026-11-24).** Recorded here so the packages pick them up; none changes scope or authorizes
 work before its package.
 
-- **WRX regression tests and fixtures (B7a, B7e, B7f).** `test_specs_v2.py`, `test_ride_height.py` and
-  `backend/tests/fixtures/wrx-acceptance.json` are preserved unchanged for now (B7e's "unchanged and passing" criterion
-  stands). Provenance concerns: their values and source hashes derive from documents whose usage rights are not
-  established, and the corresponding live records were reviewed by AI agents, not a qualified human reviewer (D-17). Before
-  any of them is treated as acceptance evidence for a real scope, or kept long term, the owner decides whether to keep,
-  replace with synthetic equivalents, or re-source them from rights-cleared material. **Decided (owner, 2026-12-13):** they are
-  replaced with synthetic equivalents that keep the regression coverage. Only vehicle, values, names and hashes change; the test
-  cases and checks stay, and the mutations the old tests caught must still be caught. "Unchanged" in B7e and gate G2 then means
-  unchanged since that replacement. Git history is not rewritten without the owner's approval.
-  The old values stay in this public repository's history, and in the upstream repository; remediation is the owner's choice.
+- **Regression tests and fixtures (B7a, B7e, B7f).** Owner decision of 2026-12-13: the values in `test_specs_v2.py`,
+  `test_ride_height.py` and the acceptance fixture came from documents whose usage rights are not established, so they were
+  replaced with synthetic equivalents (an invented vehicle of the reserved make `simmotors`, invented documents, positions,
+  hashes and numbers), with the same coverage. The fixture is now `backend/tests/fixtures/synthetic-acceptance.json`. B7e's
+  "unchanged and passing" criterion applies to these versions. They prove behavior and are not acceptance evidence for a
+  real scope, which needs rights-cleared material and a qualified human reviewer (D-17). Git history was not rewritten, and
+  the live records are unchanged and stay quarantined. The old values stay in this public repository's history, and in
+  the upstream repository; remediation is the owner's choice.
 - **CAR-043 procedure extraction gap (B7b-2, B7d, B7e).** The existing extractor emits ordered prose steps without component,
   operation or applicability, so no procedure can reach a reviewable state on the legacy path (the incomplete case is
   detected only because `step_count` is unset). B7b-2 must produce typed `pending` procedure records (prerequisites, tools,

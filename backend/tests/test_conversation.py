@@ -20,7 +20,7 @@ from tests.test_ride_height import COLLECTION, Embeddings, records
 
 SECRET = "test-only"
 JPEG = b"\xff\xd8\xff\xe0demo-photo"
-VEHICLE = {"year": "2022", "make": "Subaru", "model": "WRX"}
+VEHICLE = {"year": "2020", "make": "SimMotors", "model": "QZX"}
 VISUAL = {"component": "front strut", "confidence": 0.8, "visual_context": "Coil spring over a damper.", "uncertainty": "partly hidden"}
 
 
@@ -103,7 +103,7 @@ async def confirmed(http, **vehicle):
     phone = Phone(http)
     await phone.start(**vehicle)
     await phone.call()
-    await vapi(http, ("c0", "confirm_vehicle", {"year": "2022", "make": "subaru", "model": "wrx"}))
+    await vapi(http, ("c0", "confirm_vehicle", {"year": "2020", "make": "simmotors", "model": "qzx"}))
     return phone
 
 
@@ -139,8 +139,8 @@ def test_call_variables_carry_the_profile_and_no_specifications(api):
             await phone.start()
             await phone.call()
             assert phone.variables["owner_first_name"] == "Gabriel"
-            assert phone.variables["vehicle_summary"] == "2022 Subaru WRX"
-            assert phone.variables["vehicle_model"] == "WRX"
+            assert phone.variables["vehicle_summary"] == "2020 Simmotors QZX"
+            assert phone.variables["vehicle_model"] == "QZX"
             assert phone.variables["vehicle_confirmed"] == "no"
             assert phone.variables["carvis_session_id"] == phone.id
     run(scenario())
@@ -168,10 +168,10 @@ def test_grounded_answer_is_spoken_verbatim_and_remembered(api):
             assert entry["name"] == "lookup_spec" and entry["toolCallId"] == "c1"
             assert body["status"] == "answered" and body["source_grounded"] is True
             assert entry["message"] == {"type": "request-complete", "role": "assistant", "content": body["answer"]}
-            assert "plus 24 millimeters, minus 12 millimeters" in entry["message"]["content"]
+            assert "plus 36 millimeters, minus 17 millimeters" in entry["message"]["content"]
             state = await phone.state()
             assert state["component"] == "suspension_height" and state["spec_type"] == "tolerance"
-            assert state["grounded_answer"]["sources"][0]["source_page"] == 14
+            assert state["grounded_answer"]["sources"][0]["source_page"] == 57
             assert state["pending_question"] is None
     run(scenario())
 
@@ -200,9 +200,9 @@ def test_confirmed_variants_are_used_for_lookup(api):
     async def scenario():
         async with client() as http:
             await confirmed(http)
-            await vapi(http, ("c1", "confirm_vehicle", {"wheel_size": "18 inch"}))
+            await vapi(http, ("c1", "confirm_vehicle", {"wheel_size": "43 inch"}))
             [entry] = await vapi(http, ("c2", "lookup_spec", {"query": "rear ride height"}))
-            assert "minus 9 millimeters" in entry["message"]["content"]
+            assert "minus 6 millimeters" in entry["message"]["content"]
     run(scenario())
 
 
@@ -212,11 +212,11 @@ def test_several_tools_in_one_turn_keep_their_own_results(api):
             await confirmed(http)
             results = await vapi(http, ("a", "lookup_spec", {"query": "ride height tolerance"}),
                                  ("b", "set_work_context", {"operation": "inspection"}),
-                                 ("c", "lookup_spec", {"query": "front ride height on the 17 inch model"}))
+                                 ("c", "lookup_spec", {"query": "front ride height on the 41 inch model"}))
             assert [r["toolCallId"] for r in results] == ["a", "b", "c"]
-            assert "plus 24" in results[0]["message"]["content"]
+            assert "plus 36" in results[0]["message"]["content"]
             assert "message" not in results[1]
-            assert "133 millimeters" in results[2]["message"]["content"]
+            assert "612 millimeters" in results[2]["message"]["content"]
     run(scenario())
 
 
@@ -225,7 +225,7 @@ def test_spoken_vehicle_correction_invalidates_dependent_memory(api):
         async with client() as http:
             phone = await confirmed(http)
             await vapi(http, ("c1", "lookup_spec", {"query": "ride height tolerance"}))
-            [entry] = await vapi(http, ("c2", "confirm_vehicle", {"year": "2023", "make": "subaru", "model": "wrx"}))
+            [entry] = await vapi(http, ("c2", "confirm_vehicle", {"year": "2023", "make": "simmotors", "model": "qzx"}))
             assert payload(entry)["changed"] == ["year"]
             state = await phone.state()
             assert state["vehicle"]["year"] == "2023" and state["vehicle_confirmed"] is True
@@ -238,9 +238,9 @@ def test_adding_a_missing_detail_keeps_what_was_already_established(api):
         async with client() as http:
             phone = await confirmed(http)
             await vapi(http, ("c1", "lookup_spec", {"query": "ride height tolerance"}))
-            await vapi(http, ("c2", "confirm_vehicle", {"wheel_size": "18-inch"}))
+            await vapi(http, ("c2", "confirm_vehicle", {"wheel_size": "43-inch"}))
             state = await phone.state()
-            assert state["vehicle"]["wheel_size"] == "18-inch"
+            assert state["vehicle"]["wheel_size"] == "43-inch"
             assert state["grounded_answer"] is not None
     run(scenario())
 
@@ -248,11 +248,11 @@ def test_adding_a_missing_detail_keeps_what_was_already_established(api):
 def test_changing_a_confirmed_detail_invalidates_what_depended_on_it(api):
     async def scenario():
         async with client() as http:
-            phone = await confirmed(http, wheel_size="18-inch")
+            phone = await confirmed(http, wheel_size="43-inch")
             await vapi(http, ("c1", "lookup_spec", {"query": "rear ride height"}))
-            await vapi(http, ("c2", "confirm_vehicle", {"wheel_size": "17-inch"}))
+            await vapi(http, ("c2", "confirm_vehicle", {"wheel_size": "41-inch"}))
             state = await phone.state()
-            assert state["vehicle"]["wheel_size"] == "17-inch"
+            assert state["vehicle"]["wheel_size"] == "41-inch"
             assert state["grounded_answer"] is None and state["component"] is None
     run(scenario())
 
@@ -260,11 +260,11 @@ def test_changing_a_confirmed_detail_invalidates_what_depended_on_it(api):
 def test_spoken_answers_do_not_repeat_the_vehicle(api):
     async def scenario():
         async with client() as http:
-            phone = await confirmed(http, wheel_size="18-inch")
+            phone = await confirmed(http, wheel_size="43-inch")
             reply = await vapi(http, ("c1", "lookup_spec", {"query": "rear ride height"}))
             spoken = reply[0]["message"]["content"]
-            assert "subaru" not in spoken.lower() and "wrx" not in spoken.lower() and "2022" not in spoken
-            assert "minus 9 millimeters" in spoken
+            assert "simmotors" not in spoken.lower() and "qzx" not in spoken.lower() and "2020" not in spoken
+            assert "minus 6 millimeters" in spoken
             assert (await phone.state())["grounded_answer"]["text"] == spoken
     run(scenario())
 
@@ -290,7 +290,7 @@ def test_memory_survives_across_calls_in_a_session(api):
             assert phone.variables["vehicle_confirmed"] == "yes"
             assert "suspension height" in phone.variables["memory_summary"]
             # The summary tells the model an answer exists without carrying its numbers.
-            assert "24" not in phone.variables["memory_summary"]
+            assert "36" not in phone.variables["memory_summary"]
     run(scenario())
 
 
@@ -322,7 +322,7 @@ def test_look_at_part_resolves_the_original_waiting_tool_call(api):
             assert "message" not in entry
             assert api.await_count == 1
             year, make, model = api.await_args.args[2:5]
-            assert (year, make, model) == ("2022", "subaru", "wrx")
+            assert (year, make, model) == ("2020", "simmotors", "qzx")
     run(scenario())
 
 
@@ -434,7 +434,7 @@ def test_phone_can_report_that_it_could_not_take_a_photo(api):
 
 def test_vision_guesses_at_measurements_never_reach_the_conversation(api):
     api.return_value = {"component": "strut", "confidence": 0.5, "uncertainty": "unclear",
-                        "visual_context": "A coil spring. Probably 133 mm tall. Painted black."}
+                        "visual_context": "A coil spring. Probably 612 mm tall. Painted black."}
     async def scenario():
         async with client() as http:
             phone = await confirmed(http)
@@ -451,7 +451,7 @@ def test_webhook_can_arrive_before_the_phone_binds_the_call(api):
             phone = Phone(http)
             await phone.start()
             await phone.call(vapi_call_id=None)
-            [entry] = await vapi(http, ("c1", "confirm_vehicle", {"year": "2022", "make": "subaru", "model": "wrx"}),
+            [entry] = await vapi(http, ("c1", "confirm_vehicle", {"year": "2020", "make": "simmotors", "model": "qzx"}),
                                  call_id="vapi-early", variables={"carvis_session_id": phone.id})
             assert payload(entry)["status"] == "confirmed"
             assert (await phone.state())["vehicle_confirmed"] is True
@@ -463,7 +463,7 @@ def test_editing_the_vehicle_in_the_app_requires_confirming_it_again(api):
         async with client() as http:
             phone = await confirmed(http)
             response = await http.put(f"/conversation/sessions/{phone.id}/vehicle", headers=phone.auth,
-                                      json={"year": "2021", "make": "subaru", "model": "wrx"})
+                                      json={"year": "2021", "make": "simmotors", "model": "qzx"})
             assert response.status_code == 200
             assert response.json()["vehicle_confirmed"] is False
     run(scenario())
@@ -473,7 +473,7 @@ def test_legacy_lookup_without_a_session_keeps_working(api):
     async def scenario():
         async with client() as http:
             payload_ = {"message": {"toolCallList": [{"id": "x", "function": {"name": "lookup_spec", "arguments": json.dumps(
-                {"query": "ride height tolerance", "year": "2022", "make": "subaru", "model": "wrx", "shop_id": "shop_demo"})}}]}}
+                {"query": "ride height tolerance", "year": "2020", "make": "simmotors", "model": "qzx", "shop_id": "shop_demo"})}}]}}
             response = await http.post("/vapi-tool", json=payload_, headers={"x-vapi-secret": SECRET})
             assert response.json()["results"][0]["source_grounded"] is True
     run(scenario())

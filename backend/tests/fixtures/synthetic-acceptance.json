@@ -1,11 +1,11 @@
 [
   {
-    "name": "WRX 6MT oil_and_filter",
+    "name": "QZX 6MT oil_and_filter",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     },
     "query": "engine oil capacity with filter 6mt",
     "expected": {
@@ -13,21 +13,21 @@
       "operation": "oil_and_filter",
       "spec_type": "fluid_capacity",
       "transmission": "6mt",
-      "numeric_value": "4.5",
+      "numeric_value": "75.3",
       "unit": "L",
-      "source_document_hash": "3ac3c9be7a509cfb52656b9043a3796f3fbe6afc4b3b759f150c5fdcaae25d33",
-      "source_file": "wrxOilAmount.pdf",
-      "source_page": 1,
-      "source_row": 3
+      "source_document_hash": "5151515151515151515151515151515151515151515151515151515151515151",
+      "source_file": "SIM-CAPACITY-SHEET.pdf",
+      "source_page": 31,
+      "source_row": 42
     }
   },
   {
-    "name": "WRX 6MT oil_only",
+    "name": "QZX 6MT oil_only",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     },
     "query": "engine oil capacity without filter 6mt",
     "expected": {
@@ -35,21 +35,21 @@
       "operation": "oil_only",
       "spec_type": "fluid_capacity",
       "transmission": "6mt",
-      "numeric_value": "4.3",
+      "numeric_value": "71.3",
       "unit": "L",
-      "source_document_hash": "3ac3c9be7a509cfb52656b9043a3796f3fbe6afc4b3b759f150c5fdcaae25d33",
-      "source_file": "wrxOilAmount.pdf",
-      "source_page": 1,
-      "source_row": 4
+      "source_document_hash": "5151515151515151515151515151515151515151515151515151515151515151",
+      "source_file": "SIM-CAPACITY-SHEET.pdf",
+      "source_page": 31,
+      "source_row": 43
     }
   },
   {
-    "name": "WRX CVT oil_and_filter",
+    "name": "QZX CVT oil_and_filter",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     },
     "query": "engine oil capacity with filter cvt",
     "expected": {
@@ -57,21 +57,21 @@
       "operation": "oil_and_filter",
       "spec_type": "fluid_capacity",
       "transmission": "cvt",
-      "numeric_value": "4.5",
+      "numeric_value": "75.3",
       "unit": "L",
-      "source_document_hash": "3ac3c9be7a509cfb52656b9043a3796f3fbe6afc4b3b759f150c5fdcaae25d33",
-      "source_file": "wrxOilAmount.pdf",
-      "source_page": 1,
-      "source_row": 3
+      "source_document_hash": "5151515151515151515151515151515151515151515151515151515151515151",
+      "source_file": "SIM-CAPACITY-SHEET.pdf",
+      "source_page": 31,
+      "source_row": 42
     }
   },
   {
-    "name": "WRX CVT oil_only",
+    "name": "QZX CVT oil_only",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     },
     "query": "engine oil capacity without filter cvt",
     "expected": {
@@ -79,12 +79,12 @@
       "operation": "oil_only",
       "spec_type": "fluid_capacity",
       "transmission": "cvt",
-      "numeric_value": "4.3",
+      "numeric_value": "71.3",
       "unit": "L",
-      "source_document_hash": "3ac3c9be7a509cfb52656b9043a3796f3fbe6afc4b3b759f150c5fdcaae25d33",
-      "source_file": "wrxOilAmount.pdf",
-      "source_page": 1,
-      "source_row": 4
+      "source_document_hash": "5151515151515151515151515151515151515151515151515151515151515151",
+      "source_file": "SIM-CAPACITY-SHEET.pdf",
+      "source_page": 31,
+      "source_row": 43
     }
   },
   {
@@ -93,9 +93,9 @@
     "refusal": "clarification",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     }
   },
   {
@@ -104,31 +104,31 @@
     "refusal": "clarification",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     }
   },
   {
-    "name": "Wheel torque unavailable in supplied documents",
+    "name": "Wheel torque unavailable in synthetic documents",
     "query": "wheel bolt torque",
     "refusal": "unavailable",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     }
   },
   {
-    "name": "Camber torque unavailable in supplied documents",
+    "name": "Camber torque unavailable in synthetic documents",
     "query": "camber bolt torque",
     "refusal": "unavailable",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     }
   },
   {
@@ -138,8 +138,8 @@
     "vehicle": {
       "shop_id": "shop_demo",
       "year": "2021",
-      "make": "subaru",
-      "model": "wrx"
+      "make": "simmotors",
+      "model": "qzx"
     }
   },
   {
@@ -148,9 +148,9 @@
     "refusal": "unavailable",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "forester"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzy"
     }
   },
   {
@@ -159,9 +159,9 @@
     "refusal": "ambiguous",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     }
   },
   {
@@ -170,18 +170,18 @@
     "refusal": "clarification",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     }
   },
   {
-    "name": "WRX suspension height tolerance",
+    "name": "QZX suspension height tolerance",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     },
     "query": "what is the ride height tolerance",
     "expected": {
@@ -190,21 +190,21 @@
       "spec_type": "tolerance",
       "transmission": null,
       "unit": "mm",
-      "source_document_hash": "e1f73d6ea5d91d186a179f4e55bac994248b08970ee1f78be4a256844001d3c2",
-      "source_file": "02_Suspension.pdf",
-      "source_page": 14,
-      "value_min": "-12",
-      "value_max": "+24"
+      "source_document_hash": "5252525252525252525252525252525252525252525252525252525252525252",
+      "source_file": "SIM-CHASSIS-SHEET.pdf",
+      "source_page": 57,
+      "value_min": "-17",
+      "value_max": "+36"
     }
   },
   {
-    "name": "WRX 17-inch front suspension height",
+    "name": "QZX 41-inch front suspension height",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx",
-      "wheel_size": "17-inch"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx",
+      "wheel_size": "41-inch"
     },
     "query": "front ride height",
     "expected": {
@@ -213,21 +213,21 @@
       "spec_type": "dimension",
       "transmission": null,
       "unit": "mm",
-      "source_document_hash": "e1f73d6ea5d91d186a179f4e55bac994248b08970ee1f78be4a256844001d3c2",
-      "source_file": "02_Suspension.pdf",
-      "source_page": 14,
-      "numeric_value": "133",
-      "wheel_size": "17-inch"
+      "source_document_hash": "5252525252525252525252525252525252525252525252525252525252525252",
+      "source_file": "SIM-CHASSIS-SHEET.pdf",
+      "source_page": 57,
+      "numeric_value": "612",
+      "wheel_size": "41-inch"
     }
   },
   {
-    "name": "WRX 17-inch rear suspension height",
+    "name": "QZX 41-inch rear suspension height",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx",
-      "wheel_size": "17-inch"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx",
+      "wheel_size": "41-inch"
     },
     "query": "rear ride height",
     "expected": {
@@ -236,21 +236,21 @@
       "spec_type": "dimension",
       "transmission": null,
       "unit": "mm",
-      "source_document_hash": "e1f73d6ea5d91d186a179f4e55bac994248b08970ee1f78be4a256844001d3c2",
-      "source_file": "02_Suspension.pdf",
-      "source_page": 14,
-      "numeric_value": "-14",
-      "wheel_size": "17-inch"
+      "source_document_hash": "5252525252525252525252525252525252525252525252525252525252525252",
+      "source_file": "SIM-CHASSIS-SHEET.pdf",
+      "source_page": 57,
+      "numeric_value": "-71",
+      "wheel_size": "41-inch"
     }
   },
   {
-    "name": "WRX 18-inch front suspension height",
+    "name": "QZX 43-inch front suspension height",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx",
-      "wheel_size": "18-inch"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx",
+      "wheel_size": "43-inch"
     },
     "query": "front ride height",
     "expected": {
@@ -259,21 +259,21 @@
       "spec_type": "dimension",
       "transmission": null,
       "unit": "mm",
-      "source_document_hash": "e1f73d6ea5d91d186a179f4e55bac994248b08970ee1f78be4a256844001d3c2",
-      "source_file": "02_Suspension.pdf",
-      "source_page": 14,
-      "numeric_value": "138",
-      "wheel_size": "18-inch"
+      "source_document_hash": "5252525252525252525252525252525252525252525252525252525252525252",
+      "source_file": "SIM-CHASSIS-SHEET.pdf",
+      "source_page": 57,
+      "numeric_value": "655",
+      "wheel_size": "43-inch"
     }
   },
   {
-    "name": "WRX 18-inch rear suspension height",
+    "name": "QZX 43-inch rear suspension height",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx",
-      "wheel_size": "18-inch"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx",
+      "wheel_size": "43-inch"
     },
     "query": "rear ride height",
     "expected": {
@@ -282,20 +282,20 @@
       "spec_type": "dimension",
       "transmission": null,
       "unit": "mm",
-      "source_document_hash": "e1f73d6ea5d91d186a179f4e55bac994248b08970ee1f78be4a256844001d3c2",
-      "source_file": "02_Suspension.pdf",
-      "source_page": 14,
-      "numeric_value": "-9",
-      "wheel_size": "18-inch"
+      "source_document_hash": "5252525252525252525252525252525252525252525252525252525252525252",
+      "source_file": "SIM-CHASSIS-SHEET.pdf",
+      "source_page": 57,
+      "numeric_value": "-6",
+      "wheel_size": "43-inch"
     }
   },
   {
     "name": "Ride height needs an axle",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     },
     "query": "what is the ride height",
     "refusal": "clarification"
@@ -304,9 +304,9 @@
     "name": "Rear ride height needs a wheel size",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     },
     "query": "what is the rear ride height",
     "refusal": "clarification"
@@ -315,9 +315,9 @@
     "name": "Ride height for another year is refused",
     "vehicle": {
       "shop_id": "shop_demo",
-      "year": "2022",
-      "make": "subaru",
-      "model": "wrx"
+      "year": "2020",
+      "make": "simmotors",
+      "model": "qzx"
     },
     "query": "2019 ride height tolerance",
     "refusal": "ambiguous"
