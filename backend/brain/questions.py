@@ -224,6 +224,8 @@ _WORDS = frozenset(word for phrase in (*HARDWARE, *PHRASES) for word in phrase)
 _TOKEN = re.compile(r"[a-z]+|[0-9]+|'[a-z]+|[^\s]")
 _STRAIGHT = str.maketrans({"’": "'", "‘": "'", "–": "-", "—": "-", "‑": "-", "·": " ", "_": " "})
 _YEAR = re.compile(r"(?:19|20|21)[0-9]{2}")
+# What a follow-up about another part may take from the last question: only what that part has.
+OF_THE_OIL, OF_THE_HEIGHT = {"fluid_capacity"}, {"dimension", "tolerance"}
 FASTENERS = {name for name in COMPONENTS if name.endswith("_fastener")} | {"oil_drain_plug"}
 
 
@@ -354,7 +356,7 @@ def _read(words: tuple[str, ...], vehicle: dict[str, Any], topic: Question | Non
                 unknown = word
             behind_the_car = False
         at += length
-    if unknown is not None and not (skip and unknown not in NOT_COVERED and "component" in said):
+    if unknown is not None and not (skip and "component" in said):
         return Unclear("not_covered" if unknown in NOT_COVERED else "word", unknown)
     return _question(said, topic)
 
@@ -391,7 +393,9 @@ def _question(said: dict[str, set[str]], topic: Question | None) -> Question | U
     elif topic and topic.component == q["component"] and len(q) == 1 and not soft:
         return Unclear("missing", "property")  # "when do I change the oil": nothing new is said that we understand
     else:
-        old = {"kind": topic.kind, "property": topic.property} if topic else {}
+        kept = {"engine_oil": {None} | OF_THE_OIL, "suspension_height": OF_THE_HEIGHT}.get(
+            q["component"], {None, "torque", "dimension", "tolerance"})  # None: a procedure
+        old = {"kind": topic.kind, "property": topic.property} if topic and topic.property in kept else {}
         if topic and topic.component == q["component"]:
             old = {f.name: getattr(topic, f.name) for f in fields(topic)}
     component = q.get("component") or old["component"]

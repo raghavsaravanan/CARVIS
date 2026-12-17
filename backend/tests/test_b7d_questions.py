@@ -153,6 +153,34 @@ def test_follow_ups():
         unclear(text, "missing", "component")
 
 
+def test_what_a_follow_up_keeps_and_what_it_does_not():
+    same("the left lug nuts", LUGS, component="wheel_fastener", property="torque", axle="front", side="left")
+    same("the oil, how much", component="engine_oil", property="fluid_capacity")
+    height = Question("specification", "suspension_height", "tolerance", axle="rear")
+    same("and the height", height, component="suspension_height", property="dimension", axle="rear")
+    plug = Question("specification", "oil_drain_plug", "torque")
+    for text, topic in (("and the wheel", plug), ("what about the height", LUGS), ("and the engine", LUGS),
+                        ("what torque for the wheels at the inspection", None)):
+        unclear(text, "missing", "component", topic)
+
+
+def test_another_part_takes_only_a_property_that_it_has():
+    """"Ride height up front" after a procedure is the height, not a procedure, and the oil has no torque."""
+    steps = Question("procedure", "wheel_fastener", operation="installation")
+    for topic in (steps, OIL, LUGS):
+        same("ride height up front", topic, component="suspension_height", property="dimension", axle="front")
+    tolerance = Question("specification", "wheel_fastener", "tolerance")
+    same("and the ride height", tolerance, component="suspension_height", property="tolerance")
+    unclear("and the engine oil", "missing", "property", LUGS)
+    unclear("and the drain plug", "missing", "property", OIL)
+    same("and the drain plug", steps, kind="procedure", component="oil_drain_plug")
+    same("and the engine oil", steps, kind="procedure", component="engine_oil")
+    height = Question("specification", "suspension_height", "dimension", axle="rear")
+    same("and the lug nuts", height, component="wheel_fastener", property="dimension")
+    same("and the lug nuts", Question("specification", "suspension_height", "tolerance"), component="wheel_fastener",
+         property="tolerance")
+
+
 def test_a_follow_up_says_something_new():
     unclear("when do i change the oil", "missing", "property", OIL)
     unclear("and the flange", "word", "flange", LUGS)
@@ -193,6 +221,16 @@ def test_two_things_at_once():
     unclear("the oil is out, what is the drain plug torque", "several", "component",
             offer=Question("specification", "oil_drain_plug", "torque"))
     unclear("how much oil and the drain plug torque", "several")
+
+
+def test_no_offer_when_it_would_be_a_guess(monkeypatch):
+    unclear("what do we got for torque on the filter, the oil one", "word", "filter")  # half of a listed name
+    unclear("lug nut torque for the m 8", "word", "m")
+    unclear("lug nut torque 42", "word", "42")
+    unclear("the froobly caliper, lug nut torque", "not_covered", "caliper")  # the part is named, not the other word
+    unclear("the oil and the drain plug dimension", "several", "component")
+    monkeypatch.setattr(q, "_near", lambda word: {"front", "rear"})
+    unclear("frear, lug nut torque", "word", "frear")
 
 
 def test_yes():
