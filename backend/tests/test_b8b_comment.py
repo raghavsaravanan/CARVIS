@@ -60,10 +60,19 @@ KINDS = {
                n + (SELECT count(*) FROM carvis.turns), gen_random_uuid(), 'q', 'answered', {at}
         FROM carvis.calls k JOIN carvis.conversations c ON c.id = k.conversation_id, generate_series(1, {n}) n""",
              "carvis.turns WHERE question_text IS NOT NULL"),
+    # Each report on its own turn without text: PostgreSQL checks the turn of a row that this transaction inserted
+    # again when the purge updates it.
     "comment": ("2112 hours", """
+        WITH t AS (
+          INSERT INTO carvis.turns (id, workspace_id, conversation_id, call_id, vehicle_snapshot_id, seq, tool_call_id,
+                                    outcome, created_at)
+          SELECT gen_random_uuid(), k.workspace_id, k.conversation_id, k.id, c.vehicle_snapshot_id,
+                 n + (SELECT count(*) FROM carvis.turns), gen_random_uuid(), 'answered', {at}
+          FROM carvis.calls k JOIN carvis.conversations c ON c.id = k.conversation_id, generate_series(1, {n}) n
+          RETURNING id, workspace_id, conversation_id, created_at)
         INSERT INTO carvis.feedback (workspace_id, conversation_id, turn_id, user_id, kind, comment, created_at)
-        SELECT c.workspace_id, c.id, gen_random_uuid(), c.user_id, 'missing', 'words', {at}
-        FROM carvis.conversations c, generate_series(1, {n}) n""", "carvis.feedback WHERE comment IS NOT NULL"),
+        SELECT t.workspace_id, t.conversation_id, t.id, c.user_id, 'missing', 'words', t.created_at
+        FROM t JOIN carvis.conversations c ON c.id = t.conversation_id""", "carvis.feedback WHERE comment IS NOT NULL"),
     "event": ("336 hours", """
         INSERT INTO carvis.webhook_events (workspace_id, call_id, event_key, response, received_at)
         SELECT k.workspace_id, k.id, gen_random_uuid(), '{{}}', {at} FROM carvis.calls k, generate_series(1, {n}) n""",
@@ -134,8 +143,9 @@ def test_each_kind_goes_at_its_own_limit_and_not_a_second_earlier(scratch, one_c
             conn.execute("RESET ROLE")
             assert left(conn, kind) == 1
         # A cleared turn and a cleared report stay, and are not counted again.
-        assert conn.execute("SELECT (SELECT count(*) FROM carvis.turns), (SELECT count(*) FROM carvis.feedback "
-                            "WHERE kind = 'missing')").fetchone() == (2, 2)
+        assert conn.execute("SELECT (SELECT count(*) FROM carvis.turns WHERE question_text IS NULL "
+                            "AND id NOT IN (SELECT turn_id FROM carvis.feedback)), "
+                            "(SELECT count(*) FROM carvis.feedback WHERE kind = 'missing')").fetchone() == (1, 2)
         assert conn.execute(EVENTS).fetchall() == [(0,), (1,), (1,), (1,), (1,)]
 
 

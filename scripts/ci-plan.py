@@ -40,11 +40,14 @@ TESTS = "backend/tests"
 # them took 405 s locally).
 # M2 B10 adds test_b10_database_tls (~10 s) to db-9 and cases to test_b2a_runtime_login (~30 s).
 # M2 B10 staging preparation adds test_b10_backup_restore (~140 s locally) to db-11, the shortest shard (201 s).
+# M2 B8b adds test_b8b_comment (~210 s locally) to db-9 and test_b8b_migration (~65 s) to db-1, the shortest shards after
+# B8d's export (shard times on #52's run).
 # A new real-PostgreSQL test file must
 # be added to a shard; left out, it runs in unit, which has no PostgreSQL and requires it, so it fails instead of
 # skipping. Add a shard when any shard exceeds about 8 minutes in CI (each job's timeout is 15 minutes).
 DB_SHARDS = {
-    "db-1": ["test_b1_migrations.py", "test_b2a_migrations.py", "test_b2a_runtime_login.py", "test_b2a_connection.py"],
+    "db-1": ["test_b1_migrations.py", "test_b2a_migrations.py", "test_b2a_runtime_login.py", "test_b2a_connection.py",
+             "test_b8b_migration.py"],
     "db-2": ["test_b2b1_identity.py", "test_b2c_v1_postgres.py", "test_b6_evidence.py"],
     "db-3": ["test_b3a_garage.py", "test_b3b_migration.py", "test_b6_migration.py"],
     "db-4": ["test_b3b_vehicles.py", "test_b2b2_context.py", "test_b7d_scope.py", "test_b7e_answer_path.py",
@@ -56,7 +59,8 @@ DB_SHARDS = {
     "db-8": ["test_b5a_migration.py", "test_b5a_isolation.py", "test_b5a_ownership.py",
              "test_b7b_loader_migration.py"],
     "db-9": ["test_b7a_knowledge_migration.py", "test_b7a_knowledge.py", "test_b5b_conversation_start.py",
-             "test_b7b_loader.py", "test_b10_database_tls.py"],
+             "test_b7b_loader.py", "test_b10_database_tls.py",
+             "test_b8b_comment.py"],
     "db-10": ["test_b5c_call_bind.py", "test_b5d_tool_webhook.py"],
     "db-11": ["test_b7a2_decisions.py", "test_b7a2_decisions_migration.py", "test_b7c_updates.py", "test_b10_backup_restore.py"],
 }

@@ -43,7 +43,7 @@ JWKS path, claims), which B2 tests only against a fake JWKS.
 | --- | --- | --- |
 | `carvis_owner` | Migrations only; table owner | Not used at runtime |
 | `carvis_app` | API runtime | Not superuser, not owner, no `BYPASSRLS` |
-| `carvis_worker` | Tenant-scoped jobs | Reads per workspace. On `conversations`, `turns` and `webhook_events` it has column grants only, without the five columns that hold what a user said or was told (N-8, "Policy scope") |
+| `carvis_worker` | Tenant-scoped jobs | Reads per workspace. On `conversations`, `turns` and `webhook_events` it has column grants only, without the five columns that hold what a user said or was told (N-8, "Policy scope"), and on `feedback` without `comment` (B8b) |
 | `carvis_bootstrap` | Bootstrap transaction (B2a) | `NOLOGIN`; `USAGE` on `carvis` and `EXECUTE` on `carvis.ensure_principal` only; no table privileges |
 | `carvis_provisioner` | Owner of `ensure_principal` (B2a) | `NOLOGIN`; owns no tables; no permanent member with `SET` or `INHERIT`, and no runtime login is a member in any form; the only permanent membership is the migration login's automatic ADMIN-only grant (see "Function ownership and migration membership"); `USAGE` on `carvis` plus only the column grants and policies in "Provisioning" (`CREATE` on `carvis` only inside the migration that creates its function, revoked in the same migration) |
 | `carvis_cascade` | Owner of `vehicles_end_conversations` (B5a) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Sees only what the current transaction archived, and may only end it ("Policy scope") |
@@ -276,13 +276,20 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
 
 `carvis.purge_expired()` (B8a, migration `0013_retention`) is the one write that crosses tenants without a user.
 
-- It takes no argument and returns a count. One call sets both texts of at most 1000 turns older than 2112 hours (88
-  days) to NULL and adds one `retention_purge` audit event with the number. `carvis_app` may call it at any time, with
-  or without a tenant context: it can only do what is due.
-- It waits for a turn that another transaction holds and never skips one, so 0 means that nothing was due. If the wait
-  ends in an error, so does the call.
-- `carvis_maintenance` has `SELECT (id, created_at)` and `UPDATE (question_text, answer_text)` on `turns`. Its two
-  policies show it only turns that are due and refuse an update that leaves any text.
+- It takes no argument and returns a count. One call has four steps of at most 1000 rows each: it sets both texts of
+  turns older than 2112 hours (88 days) to NULL, and (B8b, `0017_feedback_comment`) the comment of feedback older than
+  2112 hours, deletes `webhook_events` older than 336 hours (14 days) and `idempotency_keys` older than 24 hours. It
+  adds one `retention_purge` audit event with the sum. `carvis_app` may call it at any time, with or without a tenant
+  context: it can only do what is due.
+- 0 means that nothing was due. Turns and comments are locked first: the call waits for a row that another transaction
+  holds, and a row that the other one cleared is passed over for the next one. `carvis_maintenance` cannot lock events
+  or keys, so two calls can choose the same rows; the second deletes none of them and repeats its step while a due row
+  exists (each statement sees what the other committed). If a wait ends in an error, so does the call.
+- `carvis_maintenance` has `SELECT (id, created_at)` and `UPDATE (question_text, answer_text)` on `turns`;
+  `SELECT (id, created_at)` and `UPDATE (comment)` on `feedback`; `SELECT (id, received_at)` and `DELETE` on
+  `webhook_events`; `SELECT (ctid, created_at)` and `DELETE` on `idempotency_keys` (a key row has no ID, and its key is
+  the client's text). Its policies show it only rows that are due and refuse an update that leaves any text. It cannot
+  read a text, a comment, a stored response or a key.
 - `carvis_app` may add one other audit event, `call_bind_conflict`, only for a call of the current user. Nobody reads,
   changes or deletes an event as a runtime role, and forced row security shows `carvis_owner` none: the B10 alert reads them
   with the read-only backup login (`BYPASSRLS`, `pg_read_all_data`; [staging runbook](../backend/staging-runbook.md)),
@@ -357,7 +364,7 @@ user_id = app.user_id`): `idempotency_keys` (B3b) and `feedback` (B6b). They are
 a runtime role, `carvis_app`, may DELETE: a user's own report, and on `idempotency_keys` only rows whose
 operation is `create_feedback` (deleting a report deletes its key, [05](05-api-v1.md)). PostgreSQL has no
 column-level DELETE, so that policy is what protects the other operations' rows. `carvis_worker` reads
-`feedback` per workspace for the pilot report. The catalog check compares every policy on these two tables
+`feedback` per workspace for the pilot report, without its comment (B8b). The catalog check compares every policy on these two tables
 exactly, because permissive policies are OR-ed and one more could widen a DELETE unnoticed.
 
 ## Validation (real PostgreSQL in CI, no mocks)

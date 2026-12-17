@@ -49,6 +49,10 @@ Roadmap D-4, approved. The owner's words:
 Implementation note (B8a, 2026-12-13): turn text is cleared at 88 days, by the API process itself. The audit events' year is
 not enforced yet; the rest of B8 does it before the first event is a year old.
 
+Implementation note (B8b, 2026-12-17): the same purge sets a feedback comment to NULL at 88 days (the category stays),
+deletes stored webhook results after 14 days and Idempotency-Key rows after 24 hours (the contract's minimum; no
+document names another). There is no `jobs` table, so "jobs after 30 days" has nothing to purge.
+
 Reconciliation
 work is assigned in [`12-m2-roadmap.md`](../architecture/12-m2-roadmap.md) (B5, B8, B10).
 
