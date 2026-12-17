@@ -1,0 +1,95 @@
+{
+  "schema": "carvis-draft/1",
+  "revision": {
+    "label": "2",
+    "page_count": 24,
+    "parser": "manual",
+    "parser_version": "1"
+  },
+  "fragments": [
+    {
+      "name": "torque-table",
+      "kind": "table",
+      "page": 12,
+      "section": "Wheels",
+      "locator": "Tightening torques",
+      "original_text": "Fastener | Front axle torque (N·m) | Rear axle torque (N·m)\nWheel nut | 137 | 151"
+    }
+  ],
+  "records": [
+    {
+      "name": "wheel-torque-front",
+      "kind": "specification",
+      "subject": {
+        "component": "wheel_fastener",
+        "operation": "installation",
+        "property": "torque",
+        "axle": "front"
+      },
+      "applicability": {
+        "make": "simmotors",
+        "model": "sim_one",
+        "year_from": 2020,
+        "year_to": 2021
+      },
+      "unresolved": [],
+      "source": {
+        "fragments": [
+          "torque-table"
+        ],
+        "page": 12,
+        "section": "Wheels",
+        "table": "Tightening torques",
+        "row": 1,
+        "excerpt": "Wheel nut | 137 | 151",
+        "header": "Fastener | Front axle torque (N·m) | Rear axle torque (N·m)",
+        "value_column": "Front axle torque (N·m)"
+      },
+      "body": {
+        "raw_value": "137",
+        "quantity": {
+          "form": "value",
+          "value": "137",
+          "unit": "N·m"
+        }
+      }
+    },
+    {
+      "name": "wheel-torque-rear",
+      "kind": "specification",
+      "subject": {
+        "component": "wheel_fastener",
+        "operation": "installation",
+        "property": "torque",
+        "axle": "rear"
+      },
+      "applicability": {
+        "make": "simmotors",
+        "model": "sim_one",
+        "year_from": 2020,
+        "year_to": 2021
+      },
+      "unresolved": [],
+      "source": {
+        "fragments": [
+          "torque-table"
+        ],
+        "page": 12,
+        "section": "Wheels",
+        "table": "Tightening torques",
+        "row": 1,
+        "excerpt": "Wheel nut | 137 | 151",
+        "header": "Fastener | Front axle torque (N·m) | Rear axle torque (N·m)",
+        "value_column": "Rear axle torque (N·m)"
+      },
+      "body": {
+        "raw_value": "151",
+        "quantity": {
+          "form": "value",
+          "value": "151",
+          "unit": "N·m"
+        }
+      }
+    }
+  ]
+}
