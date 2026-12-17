@@ -90,9 +90,9 @@ user principal exists before claiming more. New authorization work needs, at min
 Use fakes for identity, the store, and Qdrant. SpacetimeDB reducers currently have only typechecking;
 say so rather than implying authorization tests ran.
 
-## 6. Risk tiers, mutation checks, and read-only runs
+## 6. Risk classes, mutation checks, and read-only runs
 
-The task's risk tier (`docs/development-workflow.md`, "Risk tiers") adds to everything above and
+The task's risk tier (`docs/development-workflow.md`, "Risk classes") adds to everything above and
 never removes a check. In short: T2 adds success and failure tests for new behavior; T3 adds
 section 5's isolation and authorization negatives, migration up and down on a scratch store, and
 `scripts/check-runtime-lock.sh` for dependency changes; T4 adds section 3's pipeline preservation
@@ -110,7 +110,7 @@ Run mutation checks safely (`docs/development-workflow.md`, "Local run hygiene")
 1. Run `scripts/check-disk-space.sh` first and stop on exit 1. Never prune data or Docker volumes to
    make room; ask the owner.
 2. Record `git status` and `git diff` before the run.
-3. Before each mutation, copy the file to the task's continuation checkpoint and record its hash.
+3. Before each mutation, copy the file to a checkpoint folder outside the repository and record its hash.
 4. After each mutation, restore the original and verify its hash before the next one; a mismatch
    stops the run.
 5. Write results to the checkpoint, not a temporary directory.

@@ -108,25 +108,18 @@ if rollback is empty or vague. A rollback entry names the exact revert or disabl
 schema implications, and what is irreversible. Required status checks must be green and the branch
 up to date with `main` before human-approved squash merge.
 
-Also confirm: the PR states a risk tier no lower than the minimum `review-scope.sh` reports, and
-the evidence shows every requirement of that tier (`docs/development-workflow.md`, "Risk tiers").
-For T3 and T4 that includes:
-- the specification matrix, where one applies;
-- the adversarial pre-review record;
-- a class analysis for each correction.
-
-Confirm also that the "Review and workflow record" names the reviewed candidate SHA, and that the PR's current
-`headRefOid` equals it, or differs only by a clean update: `review-scope.sh --since <reviewed SHA>`
-exits 0, listing no task-file changes and no merged-in T3+ file. Any other later change makes earlier reviews stale until
-they are renewed.
+Also confirm: the PR states a risk class (A, B or C) no lower than the floor `review-scope.sh` reports
+(A = T4, B = T3), meets that class's tests and mutation check (`docs/development-workflow.md`, "Risk classes"), and
+its "Review record" names the reviewed candidate SHA. A later push that changes the design needs a new review; any
+other later change needs only green CI.
 
 ## 4. Report
 
 Findings first, most severe first, each with `file:line`, the concrete failure scenario, a
-suggested fix, VERIFIED or INFERRED, and the finding format of `docs/development-workflow.md`,
-"Review budget, findings and stopping": reproducible evidence, severity, affected scope, the requirement violated,
-and BLOCKING or NONBLOCKING, classified with that section's severity rubric. Nonblocking findings alone never make the verdict "needs
-changes". Then:
+suggested fix, VERIFIED or INFERRED, and the rules of `docs/development-workflow.md`,
+"Findings and severity": a finding is BLOCKING only with a failing test or an exact reproduction and one of that
+section's five kinds; everything else is NONBLOCKING and deferred. Nonblocking findings alone never make the verdict
+"needs changes". The report is at most one page. Then:
 
 - **Reviewed:** effective base and candidate SHAs, tier, and every changed file with "finding" or
   "no finding".
