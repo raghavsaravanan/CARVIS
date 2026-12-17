@@ -132,6 +132,12 @@ runbook must keep:
 - **The reason of a withdrawal is a safety decision.** `incorrect_extraction` and `superseded` remove a contradiction, so the
   other record may be spoken; `suspect_conflict` keeps blocking. So only a reviewer withdraws.
 
+As built (B7a-2): the database enforces 13 §6.1 itself ([04](04-identity-tenancy-rls.md) "Deciding about evidence").
+Two limits, both failing safe: `publish` needs everything that the record requires to be published for every kind
+of record, not only a procedure or warning; and an update's text may have at most 4 MB, so a `recover`, which names every record, works up to
+about 30,000 records. The commands of 13 §6 and §7 are `python -m brain.updates` (B7c, [configuration](../backend/configuration.md));
+`brain.entries load` does not register a file, so operators load with `brain.updates load`.
+
 ## Scope schema generation
 
 The new path uses the record's `scope_id` in PostgreSQL (B7a-1), where the prototype uses the Qdrant payload's `shop_id`,
@@ -141,7 +147,7 @@ as an additive schema generation, activated only through the full acceptance sui
 
 ## Knowledge model (logical)
 
-Physical tables are those of B7a-1 (`0011_knowledge`, [03](03-data-model.md)) and the content contract is
+Physical tables are those of B7a-1 (`0011_knowledge`) and B7a-2 (`0016_evidence_decisions`, the decisions), [03](03-data-model.md), and the content contract is
 `backend/brain/contracts.py`; this is the logical contract they must satisfy ([ADR-0010](../decisions/0010-brain-knowledge-model-and-retrieval.md)).
 
 - **Source document and revision:** origin, rights basis and permitted processing and presentation,

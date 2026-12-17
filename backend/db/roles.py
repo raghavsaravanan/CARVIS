@@ -44,6 +44,13 @@ MARKER_0013 = "carvis:managed-by-migration:0013"
 # no runtime login is a member (``db.runtime_login`` refuses one that is).
 LOADER_ROLE = "carvis_loader"
 MARKER_0015 = "carvis:managed-by-migration:0015"
+# M2 B7a-2 (revision 0016_evidence_decisions): operators' logins that decide about evidence hold the first two WITH INHERIT TRUE.
+# The third owns only the functions that check and record an update, and has no member.
+REVIEWER_ROLE = "carvis_reviewer"
+PUBLISHER_ROLE = "carvis_publisher"
+KEEPER_ROLE = "carvis_keeper"
+DECISION_ROLES = (REVIEWER_ROLE, PUBLISHER_ROLE, KEEPER_ROLE)
+MARKER_0016 = "carvis:managed-by-migration:0016"
 # Issuer and host roles that may exist on a hosted PostgreSQL (Supabase); they must hold nothing on
 # CARVIS objects (ADR-0002). Revoked only where they exist.
 ISSUER_ROLES = ("anon", "authenticated", "service_role")

@@ -40,6 +40,7 @@ from webhook_auth import LOCAL, require_webhook_secret_at_boot
 DATABASE_URL_ENV = "CARVIS_DATABASE_URL"
 MIGRATION_DATABASE_URL_ENV = "CARVIS_MIGRATION_DATABASE_URL"
 LOADER_DATABASE_URL_ENV = "CARVIS_LOADER_DATABASE_URL"  # an operator's, for ``brain.entries``; no server reads it
+OPERATOR_DATABASE_URL_ENV = "CARVIS_OPERATOR_DATABASE_URL"  # a reviewer's or publisher's, for ``brain.updates``; likewise
 PSYCOPG_DRIVER = "postgresql+psycopg"
 SUPPORTED_SCHEMES = frozenset({"postgresql", "postgres", PSYCOPG_DRIVER})
 READINESS_TIMEOUT_SECONDS = 2.0

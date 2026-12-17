@@ -120,6 +120,33 @@ phone-supplied reasons, caller-chosen IDs or exception messages. Uvicorn's own a
   Keep the workspace and entry files: they hold the IDs, and running the last two commands again restores missing rows
   and changes nothing else. `build` and `--new` never overwrite a file. Only synthetic sources are accepted.
 
+## Deciding about evidence (M2 B7a-2, B7c)
+
+- `CARVIS_OPERATOR_DATABASE_URL`: a reviewer's or publisher's own login (doc 04, "Deciding about evidence"), for
+  `brain.updates` only. No server reads it. It must be a direct connection or a session-mode pooler: the lock that lets
+  one command write at a time belongs to the session.
+- `CARVIS_BRAIN_REGISTER`: the absolute path of the register folder, which holds every entry file and update file that
+  was ever sent, in order. Keep it on storage that is backed up apart from the database: after a restore it is what
+  `replay` adds back. Never edit it by hand. A command that loads also needs `CARVIS_LOADER_DATABASE_URL`.
+
+From `backend/` (the accepted protocol, doc 13, sections 6 and 7):
+
+```bash
+../.venv/bin/python -m brain.updates load sim-one.json            # instead of brain.entries load: registers the file
+../.venv/bin/python -m brain.updates review                       # what waits for a decision
+../.venv/bin/python -m brain.updates prepare decisions.json update.json
+../.venv/bin/python -m brain.updates open                         # stops technical answers
+../.venv/bin/python -m brain.updates apply update.json            # waits 30 s, prints CARVIS_BRAIN_PIN=…
+../.venv/bin/python -m brain.updates finish --pin <head>          # once every running copy shows that pin
+../.venv/bin/python -m brain.updates check                        # changes nothing; exit 1 names what differs
+../.venv/bin/python -m brain.updates replay                       # after a restore or a command that died
+../.venv/bin/python -m brain.updates recover given-up.json --pin-removed   # only when replay cannot
+```
+
+All operators use the register through one system account, because its files are readable by that account only.
+`publish` needs a different login from the one that verified. One `recover` names every record, so it is limited to
+about 30,000 records by the 4 MB size of an update.
+
 ## VIN decoding (M2 B3b)
 
 - `CARVIS_VIN_DECODER`: `vpic` (default; NHTSA vPIC, owner-approved 2026-11-25) or `none` (decode answers 503
