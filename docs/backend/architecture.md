@@ -55,7 +55,10 @@ There is no cross-vehicle fallback, inferred vehicle identity, model-generated n
 
 ## API contracts
 
-`/vision-query` retains file/question/year/make/model/session_id. Optional form fields are shop_id, transmission, engine_code, trim, market, component, operation, spec_type. Success retains answer, vehicle, component and source, and adds sources/status/source_grounded/timings_ms. Refusals retain HTTP 404 with error/component and add a machine-readable status.
+`/vision-query`, `/conversation/sessions…` and the lookup behind `/vapi-tool` answer only with `CARVIS_ENV=local`
+([configuration](configuration.md#environment-and-startup-guards)). They use the server's shop and ignore a `shop_id` in the request.
+
+`/vision-query` retains file/question/year/make/model/session_id. Optional form fields are transmission, engine_code, trim, market, component, operation, spec_type. Success retains answer, vehicle, component and source, and adds sources/status/source_grounded/timings_ms. Refusals retain HTTP 404 with error/component and add a machine-readable status.
 
 `/vapi-tool` accepts flat JSON, nested parameters, and existing Vapi tool-call shapes. Variants may be in structured fields or the question. It preserves results/toolCallId/result and adds source evidence. It never passes numeric answers through the legacy free-text torque formatter.
 
@@ -94,7 +97,7 @@ Request limits, errors and logs (M2 A6). These leave request and success shapes 
     - **Measurements and flags.**
     - **Exact shapes** for server-generated values: 8-hex session prefixes, 32-hex camera request IDs, setting names, lowercase codes and exception type names.
     - **Closed vocabularies** registered by their owning module: component, operation, spec type, tool name, internal reasons, vehicle fields, and the configured default shop.
-    - **Fingerprints** for caller-supplied identifiers (Vapi call IDs, tool-call IDs, any other `shop_id`): `fp:` plus 12 hex digits of an HMAC-SHA-256 of the field name and value, keyed with a random per-process salt. A fingerprint correlates lines for one field within one process and cannot be reversed. A log reader cannot confirm a guessed value, but someone who can also send requests can, by sending the guess and comparing. Fingerprints protect content, not secrets.
+    - **Fingerprints** for caller-supplied identifiers (Vapi call IDs, tool-call IDs, an uploading operator's `shop_id`): `fp:` plus 12 hex digits of an HMAC-SHA-256 of the field name and value, keyed with a random per-process salt. A fingerprint correlates lines for one field within one process and cannot be reversed. A log reader cannot confirm a guessed value, but someone who can also send requests can, by sending the guess and comparing. Fingerprints protect content, not secrets.
   - Any other name is dropped (`dropped_fields`). A value that fails its rule becomes `"[redacted]"` (`redacted_fields`). Nested payloads, free text, model output and exception messages never pass.
   - **Request paths log no conversation content.** The `/vapi-tool`, vision-query, camera, conversation, retrieval and upload-job paths log through `log_event` or with fixed messages, exception type names and counts. Exception messages and tracebacks are no longer logged there. The vision errors log a code and the missing setting's name instead.
   - **What is no longer logged:**
@@ -113,7 +116,7 @@ Request limits, errors and logs (M2 A6). These leave request and success shapes 
   - **The phone's trace is separate.** `GET /conversation/sessions/{id}` still returns every note detail to the phone, unchanged.
   - **Tests.** `backend/tests/test_logging_privacy.py` puts canaries in the question and in the other request-controlled fields and fails if one reaches any log record, at any level, from any logger.
     - Free-text fields: the camera and call-end reasons, work context, vision output and vehicle trim.
-    - Identifiers, tested as a sentence, as a single token, and joined by `.:-_`: tool names, phone-bind and webhook call IDs, and legacy `shop_id` and tool-call IDs.
+    - Identifiers, tested as a sentence, as a single token, and joined by `.:-_`: tool names, phone-bind and webhook call IDs, and legacy tool-call IDs.
   - **Residual limits.**
     - Plain `logger.*` calls bypass the policy. The remaining ones on request paths carry only type names, counts, constants or server timings, and a new request-path log must use `log_event`.
     - Loggers Carvis does not configure are outside the policy: uvicorn's `uvicorn` and `uvicorn.access`, httpx and openai. Uvicorn access lines carry each request's path and query string as sent, including session IDs and any caller-chosen text in them. Uvicorn's "Exception in ASGI application" traceback for an unhandled error can quote that error's message. httpx logs provider request URLs at INFO. Configuring these is still open; it is not part of the B1 contract.

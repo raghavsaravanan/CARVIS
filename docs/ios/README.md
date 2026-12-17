@@ -7,6 +7,9 @@ The **Ask Carvis** screen takes a photo with the glasses camera, sends it to Car
 `POST /vision-query` with the question and the explicit vehicle (2022 / subaru / wrx), and
 shows and speaks the manual-grounded answer or refusal.
 
+Until the app uses `/v1`, it works only against a local server: the routes it calls answer 404 when
+`CARVIS_ENV` is not `local` ([backend configuration](../backend/configuration.md#environment-and-startup-guards)).
+
 The glasses code follows Meta's official CameraAccess sample and the Wearables Device Access
 Toolkit (`MWDATCore`, `MWDATCamera`) 1.0.1 interfaces. No SDK calls are invented.
 
@@ -62,8 +65,8 @@ paused in this build.
 2. Select the Carvis target, choose your team, and keep or change the bundle ID.
 3. In `Carvis-Info.plist`, set `CarvisBaseURL` to the backend. It defaults to a Mac on the same
    Wi-Fi (`http://<mac-name>.local:8000`); for that, run Carvis with
-   `CARVIS_ENV=local uvicorn main:app --host 0.0.0.0 --port 8000` from `backend/`. Use the HTTPS Render URL once
-   deployed.
+   `CARVIS_ENV=local uvicorn main:app --host 0.0.0.0 --port 8000` from `backend/`.
+   A deployed server refuses this app until the app uses `/v1`.
 4. For a phone call, add a car and follow [Voice setup](#setup), then tap **Talk to Carvis**.
    For camera questions, connect Meta glasses in the app and use **Snap and ask**.
 

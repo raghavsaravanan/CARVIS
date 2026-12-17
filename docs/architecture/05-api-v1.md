@@ -161,7 +161,8 @@ POST /v1/calls/01JD…/bind
 ## Legacy endpoints (protected boundaries)
 
 `/vapi-tool`, `/upload`, `/vision-query`, `/health`, `/conversation/sessions…` keep their status
-codes and shapes until a versioned migration is approved. Planned changes: `/vapi-tool` fails closed
+codes and shapes with `CARVIS_ENV=local`. Everywhere else `/vision-query`, `/conversation/sessions…` and the
+legacy lookup behind `/vapi-tool` answer 404 until the cutover (legacy containment). Planned changes: `/vapi-tool` fails closed
 (Track A1); `/upload` becomes operator-gated (A2); `/conversation/sessions…` gets interim abuse
 limits (A3); `/vision-query`, `/upload` and session creation require authentication in Track B9, at the
 cutover inside M4 (decision D-3); until then [12](12-m2-roadmap.md) "Legacy containment" applies.

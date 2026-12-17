@@ -114,11 +114,13 @@ def test_active_spacetimedb_requires_an_explicit_database(boot, monkeypatch, spa
 
 
 @pytest.mark.parametrize("environment", [None, "production", "staging"])
-def test_boot_with_explicit_settings_succeeds(boot, monkeypatch, environment):
+def test_boot_with_explicit_settings_succeeds(boot, monkeypatch, caplog, environment):
     if environment:
         monkeypatch.setenv("CARVIS_ENV", environment)
     set_env(monkeypatch, REQUIRED)
-    assert boot()
+    with caplog.at_level("INFO", logger="carvis.main"):
+        assert boot()
+    assert "legacy_routes=off" in caplog.text
     assert boot.embedder.called
 
 
@@ -182,6 +184,7 @@ def test_local_boots_with_the_previous_defaults(boot, monkeypatch, caplog):
         assert boot()
     for name in (DEFAULT_SHOP_ENV, COLLECTION_ENV):
         assert f"{name} is not set; using its local default" in caplog.text
+    assert "legacy_routes=on" in caplog.text
     assert default_shop_id() == "shop_demo"
     assert spacetimedb_db_name() == "hackutd"
     assert deployment_config.LOCAL_COLLECTION == "george_specs"
@@ -211,7 +214,7 @@ def test_configured_values_reach_the_api_module():
     script = ("import main, inspect; "
               "print(main.DEFAULT_SHOP_ID, main.COLLECTION_NAME, main.SPACETIMEDB_DB_NAME, "
               "inspect.signature(main.search_top_chunk).parameters['shop_id'].default, "
-              "main.VehicleBody(year='2022', make='a', model='b').shop_id)")
+              "main.VehicleBody(year='2022', make='a', model='b').to_vehicle().shop_id)")
     result = subprocess.run([sys.executable, "-c", script], cwd=BACKEND, env=env, capture_output=True,
                             text=True, timeout=120)
     assert result.returncode == 0, result.stderr
