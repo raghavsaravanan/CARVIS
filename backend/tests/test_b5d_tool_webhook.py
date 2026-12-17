@@ -27,7 +27,7 @@ from spec_extract import extract_records
 from spec_retrieval import SpecificationRefusal, lookup
 from spec_schema import Vehicle
 from tests.test_b1_migrations import _sql, admin_url, scratch  # noqa: F401
-from tests.test_b2a_migrations import migrator  # noqa: F401
+from tests.test_b2a_migrations import migrator, ok, run_alembic  # noqa: F401
 from tests.test_b4_migration import (add_conversation, add_snapshot, admin, app, login,  # noqa: F401
                                      people, tenant_connection, wait_until_blocked)
 from tests.test_b5c_call_bind import CHANGES, calling, forced, head, moved, stored  # noqa: F401
@@ -1097,6 +1097,7 @@ def test_no_replay_for_a_call_that_is_over(scratch, head, login, people, server)
 
 def test_the_texts_are_in_two_columns_until_they_are_purged(scratch, head, login, people):
     """T-RET-1, T-PUR-2 (I-31, I-42): also as the API and the history show it. After the purge a replay says nothing."""
+    ok(run_alembic(head, "upgrade", "0017_feedback_comment"))  # history reads the feedback comment (M2 B8b)
     c = job(scratch, people)
 
     async def scenario(phone, provider):

@@ -258,7 +258,9 @@ def test_no_context_means_no_rows(scratch, login, people):
     _, (turn,) = turns(scratch, people)
     assert sequence(login, (post, (turn,), {}))[0].status_code == 201
     for role in ("carvis_app", "carvis_worker"):
-        assert as_role(scratch.db_admin, role, ["SELECT * FROM carvis.feedback"], fetch=True) == []
+        # From 0017 the worker may not read the comment, so not every column (M2 B8b).
+        assert as_role(scratch.db_admin, role, ["SELECT id, turn_id, user_id, kind FROM carvis.feedback"],
+                       fetch=True) == []
     as_role(scratch.db_admin, "carvis_app", ["DELETE FROM carvis.feedback"])
     assert len(reports(scratch)) == 1
 
