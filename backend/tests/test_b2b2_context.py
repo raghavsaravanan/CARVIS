@@ -635,7 +635,7 @@ def test_temp_schema_relation_is_never_used(scratch, login):
 # --- C14b: the closed statement allow-list ---------------------------------------------------------
 
 KEYWORDS = {"SELECT", "FROM", "AS", "SET", "LOCAL", "ROLE", "TRANSACTION", "ISOLATION", "LEVEL", "READ",
-            "COMMITTED", "COALESCE", "true"}
+            "COMMITTED", "COALESCE", "true", "REPEATABLE", "ONLY"}  # M2 B8d: SET_SNAPSHOT
 NAMES = {"carvis_bootstrap", "carvis_app", "p", "m", "p.user_id", "p.status", "m.workspace_id",
          "carvis.memberships", "carvis.ensure_principal", "pg_catalog.set_config", "pg_catalog.array_agg",
          "pg_catalog.text",
@@ -680,7 +680,7 @@ def test_emitted_sql_is_exactly_the_approved_statements(scratch, login):
 
     emitted = run(login, scenario)
     assert unapproved(emitted) == [], emitted
-    assert set(emitted) == set(APPROVED_STATEMENTS) - {RESOLVE_CALL}
+    assert set(emitted) == set(APPROVED_STATEMENTS) - {RESOLVE_CALL, SET_SNAPSHOT}  # SET_SNAPSHOT: the B8d test above
 
 
 def _typed_bind_rendering() -> str:
