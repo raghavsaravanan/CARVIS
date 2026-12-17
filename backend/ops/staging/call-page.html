@@ -1,0 +1,120 @@
+<!doctype html>
+<!-- The live voice test page (M2 B10, staging plan part B). Served only by call_page.py on 127.0.0.1; not a product UI.
+     No key is stored here: the tester types the Vapi public key and the assistant ID each time. Invented data only. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
+<title>Carvis staging call</title>
+<style>
+  body { font: 15px/1.45 -apple-system, sans-serif; max-width: 46rem; margin: 2rem auto; padding: 0 1rem; }
+  label { display: block; margin: .4rem 0; } input { width: 100%; font: inherit; }
+  button { font: inherit; margin: .3rem .3rem .3rem 0; } #log { white-space: pre-wrap; background: #f4f4f4; padding: .6rem; }
+  .stop { background: #b00020; color: #fff; }
+</style>
+</head>
+<body>
+<h1>Carvis staging call</h1>
+<p>Invented vehicle and data only. Say no real name, vehicle or number. <strong>End call</strong> stops everything.</p>
+
+<label>Vapi public key <input id="publicKey" type="password" autocomplete="off"></label>
+<label>Staging assistant ID <input id="assistantId" autocomplete="off"></label>
+
+<h2>Calls 1 and 2: recording</h2>
+<p>The server is the recorder. The call carries two invented variables in the shape of the real ones.</p>
+<button id="record">Start recording call</button>
+
+<h2>Calls 3 to 5: real answers</h2>
+<button id="prepare">Prepare the invented vehicle and a conversation</button>
+<button id="start">Start call</button>
+<button id="end" class="stop">End call</button>
+
+<h2>Script</h2>
+<ol>
+  <li>"What is the engine oil capacity with filter?" &mdash; approved: <em>engine oil (oil and filter): 7.7 liters</em></li>
+  <li>The same question again &mdash; approved: the same sentence</li>
+  <li>"What is the engine oil capacity at overhaul?" &mdash; approved: no value</li>
+  <li>"What is the engine oil capacity with filter on a 2029 one?" &mdash; approved: no value</li>
+</ol>
+<div id="log"></div>
+
+<script type="module">
+// [?] Pin the exact @vapi-ai/web version and add its integrity hash while preparing step B4; the page has not been
+// loaded against Vapi yet.
+const VAPI_SDK = "https://cdn.jsdelivr.net/npm/@vapi-ai/web@2/+esm";
+const VEHICLE = { year: 2030, make: "Carvis", model: "Testbed", source: "manual" };
+const state = { vapi: null, conversationId: null, callId: null };
+const $ = (id) => document.getElementById(id);
+const log = (text) => { $("log").textContent += new Date().toISOString().slice(11, 19) + " " + text + "\n"; };
+
+async function api(path, body) {
+  const response = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                                       body: JSON.stringify(body ?? {}) });
+  const data = response.status === 204 ? {} : await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(path.split("/").slice(-1)[0] + " " + response.status + " " + (data.code ?? ""));
+  return data;
+}
+
+async function vapiClient() {
+  const key = $("publicKey").value.trim();
+  if (!key || !$("assistantId").value.trim()) throw new Error("public key and assistant ID are required");
+  const { default: Vapi } = await import(VAPI_SDK);
+  const vapi = new Vapi(key);
+  vapi.on("call-end", () => log("call ended"));
+  vapi.on("error", () => log("Vapi reported an error"));
+  return vapi;
+}
+
+// Only these two variables, as the server's start returns them (vapi/client.py refuses any other override).
+function overrides(carvisCallId, bindNonce) {
+  return { variableValues: { carvis_call_id: carvisCallId, bind_nonce: bindNonce } };
+}
+
+function randomNonce() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+}
+
+$("record").onclick = async () => {
+  try {
+    state.vapi = await vapiClient();
+    await state.vapi.start($("assistantId").value.trim(), overrides(crypto.randomUUID(), randomNonce()));
+    log("recording call started");
+  } catch (error) { log("not started: " + error.message); }
+};
+
+$("prepare").onclick = async () => {
+  try {
+    const vehicle = await api("/api/vehicles", VEHICLE);
+    const snapshot = await api(`/api/vehicles/${vehicle.id}/confirm`, { version: vehicle.version });
+    const conversation = await api("/api/conversations", { vehicle_snapshot_id: snapshot.id });
+    state.conversationId = conversation.id;
+    log("prepared: invented vehicle confirmed, conversation open");
+  } catch (error) { log("not prepared: " + error.message); }
+};
+
+$("start").onclick = async () => {
+  try {
+    if (!state.conversationId) throw new Error("prepare first");
+    state.vapi = await vapiClient();
+    const started = await api(`/api/conversations/${state.conversationId}/calls`);
+    state.callId = started.call_id;
+    const v = started.vapi_variables;
+    const call = await state.vapi.start($("assistantId").value.trim(), overrides(v.carvis_call_id, v.bind_nonce));
+    if (!call || !call.id) throw new Error("Vapi returned no call");
+    await api(`/api/calls/${state.callId}/bind`, { vapi_call_id: call.id, bind_nonce: v.bind_nonce });
+    log("call started and bound");
+  } catch (error) { log("not started: " + error.message); if (state.vapi) state.vapi.stop(); }
+};
+
+$("end").onclick = async () => {
+  if (state.vapi) state.vapi.stop();
+  log("end requested");
+  if (state.callId) {
+    try { await api(`/api/calls/${state.callId}/end`); log("call ended at the server"); }
+    catch (error) { log("server end failed: " + error.message); }
+  }
+};
+</script>
+</body>
+</html>
