@@ -284,8 +284,9 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
 - `carvis_maintenance` has `SELECT (id, created_at)` and `UPDATE (question_text, answer_text)` on `turns`. Its two
   policies show it only turns that are due and refuse an update that leaves any text.
 - `carvis_app` may add one other audit event, `call_bind_conflict`, only for a call of the current user. Nobody reads,
-  changes or deletes an event as a runtime role, and forced row security shows `carvis_owner` none: reading them (B10's
-  alert) needs its own role and policy.
+  changes or deletes an event as a runtime role, and forced row security shows `carvis_owner` none: the B10 alert reads them
+  with the read-only backup login (`BYPASSRLS`, `pg_read_all_data`; [staging runbook](../backend/staging-runbook.md)),
+  so no role or policy of its own.
 - The API process calls it ([09](09-deployment-operations.md), "Retention").
 
 ### Loading evidence

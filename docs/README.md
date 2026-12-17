@@ -61,7 +61,7 @@ as a plan.
 | What does the code do now? | The code and its tests | Implementation truth |
 | How do we branch, test, review, coordinate agents, and open PRs? | [`development-workflow.md`](development-workflow.md) | Current workflow |
 | Which working rules has the owner accepted for the engineering workflow? | [`decisions/operational-decisions.md`](decisions/operational-decisions.md) | Owner-accepted; resolves no decision |
-| How is the backend built and operated? | [`backend/architecture.md`](backend/architecture.md) and [`backend/configuration.md`](backend/configuration.md) | Current backend architecture and configuration |
+| How is the backend built and operated? | [`backend/architecture.md`](backend/architecture.md), [`backend/configuration.md`](backend/configuration.md) and [`backend/staging-runbook.md`](backend/staging-runbook.md) | Current backend architecture and configuration; staging backup, restore, alert and live-test tooling |
 | What is the V1 production backend design? | [`architecture/README.md`](architecture/README.md) and decision records 0001–0011 in [`decisions/`](decisions/) | Milestone M1 design. ADR-0001 to ADR-0004 and ADR-0009 are accepted; ADR-0006 and ADR-0010 are accepted at the architectural level and amended by accepted ADR-0011, the detailed evidence protocol (roadmap D-13); the others stay proposed until the owner accepts them. Each record's status line is authoritative |
 
 Conflict rule (from the contract): the PRD and owner-approved decisions define desired behavior;
