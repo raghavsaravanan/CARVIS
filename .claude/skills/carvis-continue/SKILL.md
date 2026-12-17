@@ -1,6 +1,6 @@
 ---
 name: carvis-continue
-description: Advance the CARVIS M2 roadmap by exactly one task. Verify the previous M2 PR merged, check the worktree, pick the next roadmap row, implement it on a fresh branch (or the branch an Orca coordinator assigned), commit a candidate, run regression checks and independent review of that exact candidate, open a draft PR, confirm CI, then stop for owner review. Runs only when the user invokes /carvis-continue or explicitly says "continue M2", directly or through an Orca task contract that records that instruction; never automatically. Never merges.
+description: Advance the CARVIS M2 roadmap by exactly one task. Verify the previous M2 PR merged, check the worktree, pick the next roadmap row, implement it on a fresh branch (or the branch an Orca coordinator assigned), commit a candidate, run regression checks and independent review of that exact candidate, open a draft PR, confirm CI, then stop for owner review. Runs only when the user invokes /carvis-continue or explicitly says "continue M2", directly or through a coordinator handoff that records that instruction; never automatically. Never merges.
 argument-hint: "[roadmap row, e.g. A3 — blank selects the next one]"
 disable-model-invocation: true
 ---
@@ -15,10 +15,11 @@ and opening a draft PR for that task only. It never authorizes a merge, a deploy
 to live infrastructure.
 
 **Modes.** In **standalone** mode the owner invokes the skill in a session, and the skill creates
-the task branch. In **Orca** mode an Orca coordinator assigned this task through a task contract
+the task branch. In **Orca** mode an Orca coordinator assigned this task through its handoff
 ([`docs/development-workflow.md`](../../../docs/development-workflow.md), "Agent workflow"). The
-contract's `Authorization` line must record the owner's invocation of this skill for this row; if
-it does not, stop before step 1. In Orca mode the coordinator owns the branch, the worktree, and
+handoff must record the owner's invocation of this skill for this row; if it does not, stop before
+step 1. The preflight requires that no M2 pull request is open, so this skill is for one-off runs;
+stacked work follows "One loop per package" in the workflow instead. In Orca mode the coordinator owns the branch, the worktree, and
 every review, and this skill never creates a branch, a worktree, a subagent or another worker.
 
 Before starting, read `AGENTS.md`, the scoped `AGENTS.md` for each area you will touch, and
@@ -63,7 +64,7 @@ checkout, or the external reference checkout.
 Take rows in roadmap order: Track A from A1 to A6, then Track B by its dependency column. A row
 is done only when two things hold: the preflight lists a merged PR for that row, and `origin/main`
 contains the change. If those disagree, stop and report. If the user names a
-row as an argument, use it only when its dependencies are merged. In Orca mode the contract names
+row as an argument, use it only when its dependencies are merged. In Orca mode the handoff names
 the row; stop if it disagrees with the roadmap order or its dependencies are not merged.
 
 Implement only the engineering part of a row. Any part marked "owner action" (for example A5's

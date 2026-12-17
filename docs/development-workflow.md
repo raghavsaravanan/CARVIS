@@ -114,7 +114,9 @@ data contract independently.
 
 Adopted by the owner on 2026-12-16 for M2 and M3. **Quality comes from design and executable checks; review is one
 confirming pass, not a negotiation.** Claude is the coordinator and implementer, and a fresh Claude subagent reviews.
-Codex reviews only when the owner asks for it or to settle a disagreement.
+Codex reviews only when the owner asks for it. Pick the model by the work: Opus for design and class A, Sonnet for
+mechanical work and class B reviews where it suffices; one fresh session per pull request or small group, handing over
+through a short `checkpoints/HANDOFF.md`.
 
 ### Roles and authority
 
@@ -124,9 +126,10 @@ Codex reviews only when the owner asks for it or to settle a disagreement.
 | Implementer (coordinator) | Designs, builds, tests and opens pull requests for the approved roadmap; commissions each review; fixes blocking findings | Merges, deploys, contacts live providers, or lowers a class without the owner |
 | Reviewer | Reviews one pinned candidate once and reports findings | Edits, commits, pushes, or reads the implementer's conclusions first |
 
-Within M2 and M3 the owner's standing authorization covers commit, push to `origin`, and opening pull requests for
-roadmap work (2026-12-12, 2026-12-16). It never covers merging, marking a release ready, deployment, or any live,
-paid or production action.
+Within M2 and M3 the owner's standing authorization covers commit, push to `origin`, opening pull requests for
+roadmap work, and marking the next mergeable pull request ready for review (2026-12-12, 2026-12-16, 2026-12-17). It
+never covers merging, activation, deployment, or any live, paid or production action. Interrupt the owner only for a
+merge-ready pull request, a reserved decision, an external authorization or a genuine blocker.
 
 ### Risk classes
 
@@ -178,7 +181,10 @@ approval. The owner accepted D-13's remaining risks for isolated Stage S with sy
    mutation check); CI confirms. A second review happens only when a fix changes the design, and that is a redesign,
    not a round.
 5. **Pull request** with green CI and a five-line plain summary. Up to four pull requests may be open, stacked in
-   dependency order; the owner merges them in order.
+   dependency order; the owner merges them in order. Only the bottom pull request targets `main` and is ready for
+   review; each one above it is a draft whose base is the branch below. The repository keeps merged branches, so
+   GitHub does not retarget a stacked pull request: after each merge, rebase the next one onto `main`, change its base
+   with `gh pr edit <n> --base main`, and mark it ready only when its CI is green.
 
 **Stop rule.** A second blocking finding in the same area means the design is too complex: simplify it, rather than
 patch it, and say so in the pull request. Stop for the owner only for a decision reserved to the owner, a scope change
@@ -247,7 +253,8 @@ procedural controls until the owner changes them.
 
 ### Concurrency and recovery
 
-- Work in parallel worktrees, one package each, with disjoint files. Up to four pull requests open, stacked in order.
+- Work in parallel worktrees, one package each, with disjoint files. Up to four pull requests open, stacked in order
+  (step 5 of "One loop per package").
 - A lost worker: confirm it stopped before anyone touches its worktree. Partial work stays on its branch; nothing is
   reset, stashed or deleted to recover.
 

@@ -46,8 +46,8 @@ switches, or creates branches. For a PR, compare its `headRefOid` with the local
 they differ: the review would be of the wrong revision. `review-scope.sh` lists every changed file
 with its type and mode, flags symlinks, binary files, mode changes, archive moves, quality-gate
 and dependency changes and shared git hooks, enforces the path-based minimum tier, and reports
-integration drift. Review at the highest of the tier argument, the tier the PR or task contract
-declares, and the minimum it prints.
+integration drift. Review at the highest of the tier argument, the class the PR
+declares (A = T4, B = T3), and the minimum it prints.
 
 Read the full diff of every listed file, each changed file's nearest `AGENTS.md`, and the
 unchanged callers, contracts and tests the change affects. Report on every listed file, even when
