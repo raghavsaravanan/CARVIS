@@ -23,8 +23,10 @@ the root `render.yaml` describes the legacy service and is unchanged.
   exit. The bucket deletes files after 14 days.
 - Both use `BACKUP_DATABASE_URL`, the read-only `backup_reader` login (`pg_read_all_data`, `BYPASSRLS`, plan step A6).
   It is also the alert's reader, so the alert needs no role of its own.
-- Outside `CARVIS_ENV=local` every database address must name `sslmode=verify-full` exactly once, as the API's rule
-  requires. No script prints an address.
+- Outside `CARVIS_ENV=local` every database address must be a `postgresql://` URL whose query names
+  `sslmode=verify-full` exactly once, as the API's rule requires. The query must be written plainly (no `%`, space, `#`
+  or `service`), so that libpq reads it exactly as the check does; percent-encoding in the user name or password is
+  fine. A certificate path with a space is refused: use a path without one. No script prints an address.
 - One failure never skips the other step; the job exits 1 if either failed. Act on a failure e-mail the same day: one
   backup a day meets the 24-hour objective only while it succeeds.
 - **Suspending staging** means suspending the cron job too: without the API no pass runs, and the alert would fire every

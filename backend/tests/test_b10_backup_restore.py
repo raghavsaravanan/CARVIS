@@ -268,7 +268,17 @@ def test_a_file_that_is_not_a_dump_is_refused(scratch, dump_and_target, tmp_path
 
 @pytest.mark.parametrize("url", ["postgresql://u@db.example/postgres", "postgresql://u@db.example/postgres?sslmode=require",
                                  "postgresql://u@db.example/postgres?sslmode=verify-full&sslmode=disable",
-                                 "postgresql://u@db.example/postgres?sslmode=verify-fullx"])
+                                 "postgresql://u@db.example/postgres?sslmode=verify-fullx",
+                                 # Review B1: what libpq uses, not the text. A percent-encoded name, a later duplicate,
+                                 # the key=value form, or a service that brings its own sslmode.
+                                 "postgresql://u@db.example/postgres?sslmode=verify-full&ssl%6Dode=disable",
+                                 "postgresql://u@db.example/postgres?sslmode=verify-full&%73slmode=disable",
+                                 "host=db.example dbname=d sslmode=verify-full sslmode = disable",
+                                 "host=db.example sslmode=verify-full",
+                                 "postgresql://u@db.example/postgres?service=x&sslmode=verify-full",
+                                 "postgresql://u@db.example/postgres?sslmode=verify-full&x=a%20b",
+                                 "postgresql://u@db.example/postgres?sslmode=verify-full#x",
+                                 "postgresql://u@db.example/postgres?sslmode=verify-full&sslmode=verify-full"])
 @pytest.mark.parametrize("script,setting", [("backup.sh", "BACKUP_DATABASE_URL"), ("retention-check.sh", "BACKUP_DATABASE_URL"),
                                             ("restore.sh", "RESTORE_DATABASE_URL")])
 def test_outside_local_every_script_requires_verified_tls(tmp_path, script, setting, url):
@@ -423,3 +433,12 @@ def test_a_load_that_changes_row_security_is_rolled_back(scratch, dump_and_targe
                             capture_output=True, text=True, timeout=120)
     assert result.returncode != 0 and "differ from before" in result.stderr
     assert state(scratch.db_admin) == before and contents(scratch.db_admin) == rows
+
+
+@pytest.mark.parametrize("url", ["postgresql://u:p%40ss@db.example:5432/postgres?sslmode=verify-full",
+                                 "postgres://u@db.example/postgres?sslrootcert=/etc/secrets/ca.crt&sslmode=verify-full",
+                                 "postgresql://u@db.example/postgres?sslmode=verify-full&sslrootcert=/etc/secrets/ca.crt"])
+def test_a_plain_verified_url_passes_the_tls_rule(url):
+    result = subprocess.run(["sh", "-c", '. "$1/common.sh"; require_verified_tls X "$2" && echo ACCEPTED', "_", str(OPS),
+                             url], capture_output=True, text=True, env={"PATH": os.environ["PATH"]})
+    assert result.stdout.strip() == "ACCEPTED", result.stderr
