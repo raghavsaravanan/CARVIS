@@ -152,7 +152,8 @@ reads the evidence, and records the turn with its references in one transaction.
 "Simulated data." and is spoken as it is; it is sent only within 5 s of the transaction's start, otherwise the result is
 `brain_unavailable`. A repeated ID is evaluated again: the stored text is sent only if the new evaluation cites the same
 records, versions and digests and compiles the same text; otherwise the new refusal, or `unverified`. The pin is
-`V1Runtime.brain_pin`, which no setting fills before B7f; without it every such question is `brain_unavailable`. Follow-up
+`V1Runtime.brain_pin`, filled from `CARVIS_BRAIN_PIN` (B7f, off by default; [configuration](../backend/configuration.md)); without it
+every such question is `brain_unavailable`. Follow-up
 questions and offers that a "yes" confirms need state between turns and come later; each question stands alone. Every other
 workspace keeps today's lookup.
 
