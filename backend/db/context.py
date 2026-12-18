@@ -5,7 +5,8 @@ Each ``/v1`` request runs two transactions on the pooled runtime login, each und
 1. **Bootstrap** (:func:`provision`): ``carvis_bootstrap`` calls ``carvis.ensure_principal`` for the verified
    principal, in READ COMMITTED, and commits ``(user_id, status)``.
 2. **Tenant** (:func:`tenant_session`): ``carvis_app`` with ``app.user_id`` set and ``app.workspace_ids`` derived
-   from the caller's memberships under row-level security, all before the caller's first query.
+   from the caller's memberships under row-level security, all before the caller's first query. The export (M2 B8d)
+   uses :func:`snapshot_session`: the same, read only, with every statement reading one and the same moment.
 
 A webhook has no principal. It starts with a **resolver** transaction (:func:`resolve_call`, M2 B5b): ``carvis_app``
 with no user and no workspace set, where row-level security shows no row of any table and the one call is
@@ -43,6 +44,7 @@ WORKSPACES_KEY = "carvis.workspace_ids"
 
 # The complete set of SQL this module sends (driver form, psycopg pyformat placeholders).
 SET_READ_COMMITTED = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED"
+SET_SNAPSHOT = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
 SET_BOOTSTRAP_ROLE = f"SET LOCAL ROLE {BOOTSTRAP_ROLE}"
 ENSURE_PRINCIPAL = ("SELECT p.user_id, p.status FROM carvis.ensure_principal(%(issuer)s, %(subject)s, %(email)s) "
                     "AS p")
@@ -54,8 +56,8 @@ SET_WORKSPACE_IDS = ("SELECT pg_catalog.set_config('app.workspace_ids', "
 RESOLVE_CALL = ("SELECT r.call_id, r.workspace_id, r.user_id, r.generation "
                 "FROM carvis.resolve_call(%(vapi_call_id)s) AS r")
 USER_STATUS = "SELECT u.status FROM carvis.users AS u"  # row-level security: the user of the context, or nothing
-APPROVED_STATEMENTS = (SET_READ_COMMITTED, SET_BOOTSTRAP_ROLE, ENSURE_PRINCIPAL, SET_APP_ROLE, SET_USER_ID,
-                       SET_WORKSPACE_IDS, RESOLVE_CALL, USER_STATUS)
+APPROVED_STATEMENTS = (SET_READ_COMMITTED, SET_SNAPSHOT, SET_BOOTSTRAP_ROLE, ENSURE_PRINCIPAL, SET_APP_ROLE,
+                       SET_USER_ID, SET_WORKSPACE_IDS, RESOLVE_CALL, USER_STATUS)
 VAPI_CALL_ID = re.compile(r"[A-Za-z0-9-]{1,128}")
 
 
@@ -92,6 +94,7 @@ class ProvisionedUser:
 @dataclass(frozen=True)
 class TenantContext:
     user_id: uuid.UUID
+    snapshot: bool = False  # read only, in one snapshot (REPEATABLE READ)
 
     def __post_init__(self) -> None:
         if not isinstance(self.user_id, uuid.UUID):
@@ -124,6 +127,8 @@ def _after_begin(session: Session, transaction, connection) -> None:
         connection.exec_driver_sql(SET_READ_COMMITTED)  # must precede any query in the transaction
         connection.exec_driver_sql(SET_BOOTSTRAP_ROLE)
     elif isinstance(context, TenantContext):
+        if context.snapshot:
+            connection.exec_driver_sql(SET_SNAPSHOT)  # the next query takes the snapshot; PostgreSQL refuses it later
         connection.exec_driver_sql(SET_APP_ROLE)
         connection.exec_driver_sql(SET_USER_ID, {"user_id": str(context.user_id)})
         row = connection.exec_driver_sql(SET_WORKSPACE_IDS).one()
@@ -168,11 +173,20 @@ def bootstrap_session(factory: async_sessionmaker[AsyncSession], context: Bootst
 
 def tenant_session(factory: async_sessionmaker[AsyncSession], user: ProvisionedUser):
     """A tenant unit of work for an active provisioned user; the workspace set is in ``info[WORKSPACES_KEY]``."""
+    return _session_with(factory, _tenant_context(user))
+
+
+def snapshot_session(factory: async_sessionmaker[AsyncSession], user: ProvisionedUser):
+    """:func:`tenant_session` that only reads, with every statement in one snapshot (the export, M2 B8d)."""
+    return _session_with(factory, _tenant_context(user, snapshot=True))
+
+
+def _tenant_context(user: ProvisionedUser, snapshot: bool = False) -> TenantContext:
     if not isinstance(user, ProvisionedUser):
-        raise TypeError("tenant_session takes a ProvisionedUser")
+        raise TypeError("a tenant transaction takes a ProvisionedUser")
     if user.status != "active":
         raise InactivePrincipal("tenant transaction refused for a non-active user")
-    return _session_with(factory, TenantContext(user.user_id))
+    return TenantContext(user.user_id, snapshot)
 
 
 async def provision(factory: async_sessionmaker[AsyncSession], context: BootstrapContext) -> ProvisionedUser:

@@ -118,7 +118,9 @@ REASONS = ("v1_not_started", "auth_unconfigured", "database_unconfigured", "miss
            "ingress_not_v2", "conversation_ended", "call_not_found", "stale_generation", "bind_conflict",
            "bind_unverified", "bind_rate_limited",
            # M2 B8b
-           "feedback_comment_disabled")
+           "feedback_comment_disabled",
+           # M2 B8d
+           "export_rate_limited", "export_busy", "export_failed")
 register_values("reason", REASONS)
 
 
