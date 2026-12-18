@@ -1,3 +1,4 @@
+# ci-shard: db-3
 """M2 B3a: vehicles and immutable vehicle snapshots with forced RLS, on real PostgreSQL 16.
 
 Covers the design's invariants I1–I9 at database level: tenant isolation (doc 04 "Validation" 1, 2, 6, 7 worker

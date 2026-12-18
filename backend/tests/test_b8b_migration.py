@@ -1,3 +1,4 @@
+# ci-shard: db-1
 """M2 B8b: migration 0017 and its catalog rules (test 21 of the B8 design). Drift is applied by the superuser in a
 transaction that is rolled back. Same server requirements as ``test_b1_migrations.py``.
 """

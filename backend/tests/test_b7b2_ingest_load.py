@@ -1,3 +1,4 @@
+# ci-shard: db-1
 """M2 B7b-2 on real PostgreSQL 16: an extracted draft loads through the B7b-1 loader, as ``carvis_loader``, and every record
 it adds is ``pending`` (no decision about it exists) and inert. Loading it again changes nothing."""
 from __future__ import annotations

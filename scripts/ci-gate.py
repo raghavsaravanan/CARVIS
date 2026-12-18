@@ -15,10 +15,9 @@ import sys
 
 # gate -> {job id: category output of plan that justifies skipping it (None: the job must always succeed)}
 GATES = {
-    "backend": {"hygiene": None, "lockfile": "lockfile", "unit": "backend", "db-1": "backend", "db-2": "backend",
-                "db-3": "backend", "db-4": "backend", "db-5": "backend", "db-6": "backend",
-                "db-7": "backend", "db-8": "backend", "db-9": "backend", "db-10": "backend",
-                "db-11": "backend"},
+    # The database shards are those of scripts/ci-plan.py (ci-workflow-test.py checks that the two agree).
+    "backend": {"hygiene": None, "lockfile": "lockfile", "unit": "backend",
+                **{f"db-{n}": "backend" for n in range(1, 13)}},
     "swift": {"swift": "ios"},
     "spacetimedb": {"spacetimedb": "spacetimedb"},
 }

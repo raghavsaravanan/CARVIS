@@ -1,3 +1,4 @@
+# ci-shard: db-4
 """M2 B7e: the answer transaction (``brain/answer.py``) on real PostgreSQL 16 at revision 0016, as ``carvis_app``.
 
 Each test names its case of ``docs/architecture/13-evidence-protocol.md`` section 8. An answer is stopped at a step of
