@@ -1,11 +1,11 @@
 """M2 follow-up: the B7a-1 contract gaps that B7b-2 deferred (``brain.contracts``; docs/architecture/07-brain.md).
 
-1. Limit words in another script or in fullwidth form ("ｍａｘ", Cyrillic "mах") are limit words: the lists are matched on
-   compatibility-folded text, and a letter of another script than Latin is refused, since it can stand for a Latin one.
+1. Limit words in another script or in fullwidth form ("ｍａｘ", Cyrillic "mах") cannot hide: the words around a value may
+   hold only ASCII and the known unit and sign characters; any other character refuses it.
 2. Lowercase "nm" is not N·m (it may be nanometres): only a capital N names newton metres.
 3. A negation beside a value ("not max. 12 mm", "never 12 mm") refuses it.
-4. A further stage in another cell of the row (an angle, or a stage, step or pass column) refuses a torque or a sequence:
-   the value is then one stage of several.
+4. A further stage beside a torque or a sequence refuses it (an angle or a stage word in another cell, a stage column, or a
+   stage word in the excerpt): the value is then one stage of several.
 """
 from __future__ import annotations
 
@@ -58,10 +58,17 @@ def test_a_limit_word_in_another_script_in_the_section_or_table_is_refused():
     refused(prose("max. 12 mm", limit("max", "12", "mm"), section="Ｍａｘｉｍｕｍ runout"))
 
 
-def test_latin_letters_with_accents_and_unit_signs_stay_accepted():
-    assert parse(prose("20 N·m", NM20, "Écrou de roue: 20 N·m")).body.quantity.value == "20"
-    assert parse(prose("12 mm", MM12, "Runout: 12 mm", section="Bremsscheibe Rundlauf")).body.quantity.value == "12"
-    assert parse(cell("Bolt | Torque (N·m)", "Tête | 20", "Torque (N·m)", "20", NM20)).body.quantity.value == "20"
+def test_the_allowed_unit_and_sign_characters_stay_accepted():
+    assert parse(prose("20 N·m", NM20, "Wheel nut: 20 N·m", table="Wheels \u2013 front")).body.quantity.value == "20"
+    assert parse(prose("12 mm", MM12, "Runout: 12 mm", section="Disc runout \u2014 front")).body.quantity.value == "12"
+    assert parse(cell("Bolt | Torque (N·m)", "Head | 20", "Torque (N·m)", "20", NM20)).body.quantity.value == "20"
+    assert parse(prose("max. 12 mm", limit("max", "12", "mm"), "Runout: max. 12 mm")).body.quantity
+
+
+def test_accented_latin_letters_are_refused_now():
+    """Simplified on review: an accented letter can make a limit word ("máx"), so any letter outside ASCII refuses."""
+    refused(prose("20 N·m", NM20, "Écrou de roue: 20 N·m"))
+    refused(cell("Bolt | Torque (N·m)", "Tête | 20", "Torque (N·m)", "20", NM20))
 
 
 # --- 2. lowercase nm ---------------------------------------------------------------------------------------------------
@@ -171,3 +178,57 @@ def test_an_angle_in_a_neutral_column_is_a_further_stage(extra):
     refused(cell("Bolt | Torque (N·m) | Extra", f"Head | 20 | {extra}", "Torque (N·m)", "20", NM20))
     refused(cell("Bolt | Torque | Extra", f"Head | 20 N·m + 90° | {extra}", "Torque", "20 N·m + 90°",
                  sequence(("20", "N·m"), ("90", "degree"))))
+
+
+# --- Review findings (Opus, on 405754b) --------------------------------------------------------------------------------
+# B1 and B2 were the second blocking finding on the word lists, so the design was simplified: the words around a value
+# may hold only ASCII and the known unit and sign characters (ALLOWED); any other character refuses it, whatever it looks
+# like. B3: a lowercase n names no newton metres whatever the case of the m.
+
+NM40 = {"form": "value", "value": "40", "unit": "N·m"}
+
+
+@pytest.mark.parametrize("note", ["90º", "90˚", "90⁰", "tighten a 1/4 turn more", "a quarter turn"])
+def test_review_b1_an_angle_written_otherwise_is_a_further_stage(note):
+    refused(cell("Part | Torque, N·m | Note", f"Head bolt | 40 | {note}", "Torque, N·m", "40", NM40))
+    refused(cell("Bolt | Torque | Note", f"Head | 20 N·m + 90° | {note}", "Torque", "20 N·m + 90°",
+                 sequence(("20", "N·m"), ("90", "degree"))))
+
+
+@pytest.mark.parametrize("excerpt", ["Head bolt: 40 N·m. Tighten a quarter turn more", "Head bolt: 40 N·m, final pass"])
+def test_review_n3_a_further_stage_in_prose_is_refused(excerpt):
+    refused(prose("40 N·m", NM40, excerpt))
+
+
+@pytest.mark.parametrize("excerpt,note", [
+    ("Runout ᴍᴀx 12 mm", "ᴍᴀxɪᴍᴜᴍ"), ("Runout máx 12 mm", "máximo"), ("Runout máx 12 mm", "máximo"),
+    ("Runout: 12 mm (Écrou)", "Écrou"),
+])
+def test_review_b2_any_character_outside_the_allowed_set_is_refused(excerpt, note):
+    refused(prose("12 mm", MM12, excerpt))
+    refused(cell("Item | Runout (mm) | Note", f"Disc | 12 | {note}", "Runout (mm)", "12", MM12))
+
+
+@pytest.mark.parametrize("raw", ["20 nM", "20 n·M", "20 n.M"])
+def test_review_b3_a_lowercase_n_with_a_capital_m_is_not_newton_metres(raw):
+    refused(prose(raw, NM20))
+    refused(cell("Part | Value", f"Nut | {raw}", "Value", raw, NM20))
+    refused(cell("Bolt | Torque (nM)", "Head | 20", "Torque (nM)", "20", NM20))
+
+
+@pytest.mark.parametrize("raw,quantity", [
+    ("max. １２ mm", limit("max", "12", "mm")), ("max. ١٢ mm", limit("max", "12", "mm")),
+    ("２０ N·m + 90°", sequence(("20", "N·m"), ("90", "degree"))),
+    ("max. 150 N\u2009m", limit("max", "150", "N·m")),  # a space outside ASCII inside the unit
+    ("20 N\u00a0m + 90°", sequence(("20", "N·m"), ("90", "degree"))),
+])
+def test_a_limit_or_sequence_with_other_digits_is_refused(raw, quantity):
+    refused(prose(raw, quantity, f"Bolt: {raw}"))
+
+
+@pytest.mark.parametrize("excerpt,raw,quantity", [
+    ("Head bolt: max. 40 N·m, final pass", "max. 40 N·m", limit("max", "40", "N·m")),
+    ("Head bolt: 20 N·m + 90°, final pass", "20 N·m + 90°", sequence(("20", "N·m"), ("90", "degree"))),
+])
+def test_a_stage_word_beside_a_limit_or_sequence_in_prose_is_refused(excerpt, raw, quantity):
+    refused(prose(raw, quantity, excerpt))

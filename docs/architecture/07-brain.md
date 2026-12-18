@@ -204,9 +204,10 @@ publish the coverage manifest; monitor gaps and supersede or withdraw.
   maps words with B7d's reviewed list and tokenizer (`brain.terms`: a text resolves whole or not at all) and extracts
   typed records into the same draft file (`brain.extract`), never across a page break and never with a guessed value,
   variant or step link. The content contract reads limits (`max.`, `min.`, `≤`, `≥`) and torque-then-torque-or-angle
-  sequences (`20 N·m + 90°`); every neighbouring form stays refused. Its word lists match compatibility-folded text and
-  refuse letters of another script (Cyrillic `mах`), a negation beside the value (`not max. 12 mm`), lowercase `nm`
-  (only `N` names newton metres) and a torque whose row holds a further stage (an angle or a stage column). One
+  sequences (`20 N·m + 90°`); every neighbouring form stays refused. The words around a value may hold only ASCII and a
+  few unit and sign characters (so no lookalike such as Cyrillic `mах` or `90º` hides a limit word or an angle); it also
+  refuses a negation beside the value (`not max. 12 mm`), `nm` with a lowercase `n` (only `N` names newton metres) and
+  a torque or sequence beside a further stage (an angle or a stage word in its row, or a stage word in its excerpt). One
   fragment still serves one table row. Query normalization is unchanged: what both sides share is the term list and its
   tokenizer.
 - The original source is the evidence, not the generated extraction. Synthetic fixtures are never

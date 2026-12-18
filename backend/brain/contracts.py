@@ -15,10 +15,11 @@ serving both go through :func:`parse` again, so a row that was inserted around i
     code knows (so cut it to one value), and directly beside it stand only ordinary words.
 - What a source says *in words* is found with fixed lists: limits and further stages (:data:`LIMIT`; B7b-2 accepts exactly the forms of
   :func:`limit_or_sequence`), variants of the vehicle (:data:`VARIANT_LABELS`, :data:`VARIANT_WORDS`, which must be set or unresolved) and
-  the axle of the value's column. They match compatibility-folded text (fullwidth "ｍａｘ" is "max"), and a letter of another
-  script than Latin beside a value is refused (Cyrillic "mах"). A negation beside a value (:data:`NEGATION`) refuses it, and
-  so does a further stage in a torque's row (:func:`_further_stage`); lowercase "nm" is not N·m. They are a net, not proof:
-  the reviewer compares the record with the page.
+  the axle of the value's column. The words around a value may hold only :data:`ALLOWED` characters (ASCII and a few unit
+  and sign characters), so no lookalike can hide a word or a sign of the lists ("ｍａｘ", Cyrillic "mах", "máx", "90º"). A
+  negation beside a value (:data:`NEGATION`) refuses it, and so does a further stage beside a torque or a sequence (a stage
+  word or an angle in its row, :func:`_further_stage`, or a stage word in its excerpt); "nm" with a lowercase n is not
+  N·m. They are a net, not proof: the reviewer compares the record with the page.
 - A quantity in prose (the title, text, warnings and conditions of a procedure, a step or a warning, and every ``when``) is
   a placeholder ``{value:N}`` for the Nth entry of ``requires``. :func:`prose_problem` is a fixed list, not proof that a
   text states no quantity: the reviewer confirms that. A specification's own conditions, warnings and notes are the
@@ -263,15 +264,18 @@ BODIES: dict[str, type[_Model]] = {"specification": SpecificationBody, "procedur
 # Words of a limit, a sign or a further stage.
 LIMIT = re.compile(r"\b(?:max|min|maximum|minimum|limits?|least|most|up\s+to|exceed\w*|than|or\s+(?:less|more|greater|higher|"
                    r"lower)|below|above|under|over|within|between|approx\w*|about|minus|neg|negative|then|plus|followed|further|"
-                   r"additional|another)\b|[±<>≤≥≦≧⩽⩾≲≳≪≫~≈∼≃]", re.I)
+                   r"additional|another)\b|[±<>≤≥~≈]", re.I)
 SECTION_LIMIT = re.compile(r"\b(?:max|min|maximum|minimum|limits?)\b", re.I)
 # A negation beside a value says it is not the value ("not max. 12 mm", "do not use 12 mm"); checked wherever LIMIT is.
 NEGATION = re.compile(r"\b(?:not|never|nor|none|without|except|unless|cannot)\b|\bno\b(?!\.)|n['’]t\b", re.I)
-# Words of a column that holds one stage of several, or a further stage of a torque (an angle).
-STAGE_HEADER = re.compile(r"\b(?:stages?|steps?|pass(?:es)?|first|second|third|final|initial|angle|turns?|rotations?|then|"
+# Words of one stage of several, or of a further stage of a torque (an angle), in a header, another cell or the excerpt.
+STAGE_WORDS = re.compile(r"\b(?:stages?|steps?|pass(?:es)?|first|second|third|final|initial|angle|turns?|rotations?|then|"
                           r"\d+(?:st|nd|rd|th))\b", re.I)
-# Lowercase "nm" may be nanometres: only a capital N names newton metres.
-LOWER_NM = re.compile(r"(?<![^\W\d_])n\s*[·•⋅.]?\s*m(?![^\W\d_])")
+# "nm" with a lowercase n may be nanometres: only a capital N names newton metres, whatever the case of the m.
+LOWER_NM = re.compile(r"(?<![^\W\d_])n\s*[·•⋅.]?\s*[mM](?![^\W\d_])")
+# The only characters that the words around a value may hold: any other one may stand for a letter or a sign of the lists
+# above without matching them (Cyrillic "mах", small capital "ᴍᴀx", "máx", "90º"), so it refuses the value.
+ALLOWED = frozenset(map(chr, range(0x20, 0x7F))) | frozenset("\t\n·⋅•°–—≤≥±")
 NUMBER = r"\d+(?:\.\d+)?"
 PLAIN = re.compile(rf"[+-]?{NUMBER}(?:\s*[–—-]\s*[+-]?{NUMBER})?")
 # "+0.1 -0.2" and "0 -0.05" are two offsets, not a range: their unit must stand behind both (``Tolerance``).
@@ -321,25 +325,23 @@ def _unit(text: str) -> str | None:
     return None if unit == "N·m" and LOWER_NM.search(text) else unit
 
 
-def _wording_problem(texts: list[str], section: str, scripts: list[str]) -> str | None:
-    """Why the words around a value refuse it: a limit word or a stage (:data:`LIMIT`), a negation, or a letter of another
-    script than Latin anywhere in ``texts``, ``section`` or ``scripts`` (it can stand for a Latin one: Cyrillic "mах").
-    The lists are matched on compatibility-folded text, so fullwidth "ｍａｘ" is "max"."""
-    folded = [unicodedata.normalize("NFKC", text) for text in (*texts, section, *scripts)]
-    if any(ch.isalpha() and not unicodedata.name(ch, "").startswith("LATIN") for text in folded for ch in text):
-        return "a letter of another script"
-    words, section = folded[:len(texts)], folded[len(texts)]
-    if any(LIMIT.search(text) for text in words) or SECTION_LIMIT.search(section):
+def _wording_problem(texts: list[str], section: str, raw: str) -> str | None:
+    """Why the words around a value refuse it: a character outside :data:`ALLOWED` anywhere in ``texts``, ``section`` or
+    ``raw``, a limit word or a stage (:data:`LIMIT`), or a negation (:data:`NEGATION`)."""
+    if any(ch not in ALLOWED for text in (*texts, section, raw) for ch in text):
+        return "a character outside the allowed set"
+    if any(LIMIT.search(text) for text in texts) or SECTION_LIMIT.search(section):
         return "a limit or a sequence"
-    if any(NEGATION.search(text) for text in (*words, section)):
+    if any(NEGATION.search(text) for text in (*texts, section)):
         return "a negation"
     return None
 
 
 def _further_stage(row: dict[str, str], value_column: str) -> bool:
-    """The row holds a further stage of a torque: a stage column (its own included), or an angle in another cell."""
-    return any(STAGE_HEADER.search(unicodedata.normalize("NFKC", header)) for header in row) or any(
-        header != value_column and ("°" in cell or _words(cell) & {"degree", "degrees", "deg"}) for header, cell in row.items())
+    """The row holds a further stage of a torque: a stage word in any header or another cell, or an angle in another cell."""
+    others = [cell for header, cell in row.items() if header != value_column]
+    return any(STAGE_WORDS.search(text) for text in (*row, *others)) or any(
+        "°" in cell or _words(cell) & {"degree", "degrees", "deg"} for cell in others)
 
 
 def _names_a_unit(text: str) -> bool:
@@ -428,13 +430,15 @@ def _special_unit(source: Source, raw: str, special: Limit | Sequence) -> str:
             raise ValueError("the value is not the cell of its column")
         others = [cell for header, cell in row.items() if header != source.value_column]
     texts = [rest, *others, source.table or "", source.value_column or ""]
-    problem = _wording_problem(texts, source.section, [raw])
+    problem = _wording_problem(texts, source.section, raw)
     if problem:
         raise ValueError(problem)
     if any(unicodedata.category(ch) == "Cf" for ch in "".join((raw, source.excerpt, *texts)) + source.section):
         raise ValueError("an invisible character")
     own = special.unit if isinstance(special, Limit) else special.stages[0].unit
     if source.header is None:
+        if own in TORQUE_UNITS and STAGE_WORDS.search(f"{before} {after}"):
+            raise ValueError("a further stage beside the value")
         beside = f"{before} | {after}"
         if found and BEFORE.search(before) and AFTER.match(after) and not _names_a_unit(beside) \
                 and not _words(after) & {"column", "water"} \
@@ -460,7 +464,7 @@ def outside_unit(source: Source, raw: str) -> str | None:
     if special is not None:
         return _special_unit(source, raw, special)
     texts = [text or "" for text in (raw, source.excerpt, source.table, source.value_column)]
-    problem = _wording_problem(texts, source.section, [])
+    problem = _wording_problem(texts, source.section, "")
     if problem:
         raise ValueError(problem)
     if any(unicodedata.category(ch) == "Cf" for ch in "".join(texts) + source.section):
@@ -474,6 +478,8 @@ def outside_unit(source: Source, raw: str) -> str | None:
         raise ValueError("the value has no known form")
     if source.header is None:
         before, found, after = source.excerpt.partition(raw)
+        if own in TORQUE_UNITS and STAGE_WORDS.search(f"{before} {after}"):
+            raise ValueError("a further stage beside the value")
         beside = f"{before} | {after}"
         if found and BEFORE.search(before) and AFTER.match(after) and not _names_a_unit(beside) \
                 and not _words(after) & {"column", "water"} \
