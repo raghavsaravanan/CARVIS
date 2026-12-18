@@ -1,0 +1,102 @@
+{
+  "Body": [
+    {
+      "ApplicationID": 900001,
+      "BaseVehicle": {"BaseVehicleID": 990001, "Year": 2021, "MakeName": "SimMotors", "ModelName": "Sim One"},
+      "Taxonomy": {"Name": "Wheel nut installation torque"},
+      "Position": "Front",
+      "Qualifiers": [],
+      "AttributeMappings": [],
+      "IsActive": true,
+      "Items": [
+        {"SpecificationID": 1, "Value": "143", "MinValue": null, "MaxValue": null, "UnitOfMeasure": "N·m", "Notes": null},
+        {"SpecificationID": 2, "Value": "105", "MinValue": null, "MaxValue": null, "UnitOfMeasure": "ft-lb", "Notes": null},
+        {"SpecificationID": 3, "Value": "61", "MinValue": null, "MaxValue": null, "UnitOfMeasure": "kPa", "Notes": null}
+      ]
+    },
+    {
+      "ApplicationID": 900002,
+      "BaseVehicle": {"BaseVehicleID": 990001, "Year": 2021, "MakeName": "SimMotors", "ModelName": "Sim One"},
+      "Taxonomy": {"Name": "Oil drain plug installation torque"},
+      "Position": null,
+      "Qualifiers": null,
+      "AttributeMappings": null,
+      "IsActive": true,
+      "Items": [
+        {"SpecificationID": 4, "Value": null, "MinValue": 31.5, "MaxValue": 34, "UnitOfMeasure": "Nm", "Notes": "Fit a new sealing washer."}
+      ]
+    },
+    {
+      "ApplicationID": 900003,
+      "BaseVehicle": {"BaseVehicleID": 990001, "Year": 2021, "MakeName": "SimMotors", "ModelName": "Sim One"},
+      "Taxonomy": {"Name": "Ride height inspection dimension"},
+      "Position": "Rear",
+      "Qualifiers": [],
+      "AttributeMappings": [],
+      "IsActive": false,
+      "Items": [
+        {"SpecificationID": 5, "Value": "688", "MinValue": null, "MaxValue": null, "UnitOfMeasure": "mm", "Notes": null}
+      ]
+    },
+    {
+      "ApplicationID": 900004,
+      "BaseVehicle": {"BaseVehicleID": 990001, "Year": 2021, "MakeName": "SimMotors", "ModelName": "Sim One"},
+      "Taxonomy": {"Name": "Wheel nut installation torque"},
+      "Position": "Rear",
+      "Qualifiers": ["With simulated alloy wheels"],
+      "AttributeMappings": [],
+      "IsActive": true,
+      "Items": [
+        {"SpecificationID": 6, "Value": "151", "MinValue": null, "MaxValue": null, "UnitOfMeasure": "N·m", "Notes": null}
+      ]
+    },
+    {
+      "ApplicationID": 900005,
+      "BaseVehicle": {"BaseVehicleID": 990001, "Year": 2021, "MakeName": "SimMotors", "ModelName": "Sim One"},
+      "Taxonomy": {"Name": "Oil drain plug installation torque"},
+      "Position": null,
+      "Qualifiers": [],
+      "AttributeMappings": [{"AttributeType": "EN", "AttributeID": 990101}],
+      "IsActive": true,
+      "Items": [
+        {"SpecificationID": 7, "Value": "29", "MinValue": null, "MaxValue": null, "UnitOfMeasure": "N·m", "Notes": null}
+      ]
+    },
+    {
+      "ApplicationID": 900006,
+      "BaseVehicle": {"BaseVehicleID": 990001, "Year": 2021, "MakeName": "SimMotors", "ModelName": "Sim One"},
+      "Taxonomy": {"Name": "Ride height inspection dimension"},
+      "Position": "Front",
+      "Qualifiers": [],
+      "AttributeMappings": [{"AttributeType": "WB", "AttributeID": 990201}],
+      "IsActive": true,
+      "Items": [
+        {"SpecificationID": 8, "Value": "702", "MinValue": null, "MaxValue": null, "UnitOfMeasure": "mm", "Notes": null}
+      ]
+    },
+    {
+      "ApplicationID": 900007,
+      "BaseVehicle": {"BaseVehicleID": 990002, "Year": 2021, "MakeName": "SimMotors", "ModelName": "Sim Two"},
+      "Taxonomy": {"Name": "Wheel nut installation torque"},
+      "Position": "Front",
+      "Qualifiers": [],
+      "AttributeMappings": [],
+      "IsActive": true,
+      "Items": [
+        {"SpecificationID": 9, "Value": "127", "MinValue": null, "MaxValue": null, "UnitOfMeasure": "N·m", "Notes": null}
+      ]
+    },
+    {
+      "ApplicationID": 900008,
+      "BaseVehicle": {"BaseVehicleID": 990001, "Year": 2021, "MakeName": "SimMotors", "ModelName": "Sim One"},
+      "Taxonomy": {"Name": "Simulated widget clearance"},
+      "Position": null,
+      "Qualifiers": [],
+      "AttributeMappings": [],
+      "IsActive": true,
+      "Items": [
+        {"SpecificationID": 10, "Value": "3", "MinValue": null, "MaxValue": null, "UnitOfMeasure": "mm", "Notes": null}
+      ]
+    }
+  ]
+}

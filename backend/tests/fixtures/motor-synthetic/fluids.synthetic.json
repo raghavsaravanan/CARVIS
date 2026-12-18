@@ -1,0 +1,13 @@
+{
+  "Body": [
+    {
+      "ApplicationID": 900101,
+      "BaseVehicle": {"BaseVehicleID": 990001, "Year": 2021, "MakeName": "SimMotors", "ModelName": "Sim One"},
+      "Taxonomy": {"Name": "Engine oil capacity"},
+      "IsActive": true,
+      "Capacity": {"Value": "4.7", "Unit": "L", "IncludesFilter": true},
+      "Viscosity": "SIM-7W-77",
+      "Grade": "SIMGRADE-Q"
+    }
+  ]
+}
