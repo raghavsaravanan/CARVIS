@@ -99,6 +99,15 @@ RECORD = f"{S}.brain_updates_record()"
 COMPLETE = f"{S}.evidence_records_complete()"
 
 
+def _me() -> str:
+    """The current role as a quoted name, read at the moment of use.
+
+    ``GRANT ... TO CURRENT_USER`` crashes the server process under Supabase's ``supautils`` (rehearsal on
+    supabase/postgres 17.6.1.064, 2026-12-18), so grants and revokes name the role explicitly instead.
+    """
+    return op.get_bind().execute(text("SELECT pg_catalog.quote_ident(current_user)")).scalar_one()
+
+
 def _refuse(name: str, message: str, code: str = "23514") -> str:
     return f"RAISE EXCEPTION USING ERRCODE = '{code}', CONSTRAINT = '{name}', MESSAGE = 'update refused: {message}';"
 
@@ -423,12 +432,12 @@ def _as_keeper() -> Iterator[None]:
     """Run as ``carvis_keeper`` through a temporary ``INHERIT FALSE, SET TRUE`` membership (doc 04; as 0010)."""
     superuser = _scalar("SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user")
     if not superuser:
-        _exec(f"GRANT {KEEPER_ROLE} TO CURRENT_USER WITH INHERIT FALSE, SET TRUE")
+        _exec(f"GRANT {KEEPER_ROLE} TO {_me()} WITH INHERIT FALSE, SET TRUE")
     with as_role(op.get_bind(), KEEPER_ROLE):
         yield
     # Revoked only after success; on failure the transaction rollback removes the grant too.
     if not superuser:
-        _exec(f"REVOKE {KEEPER_ROLE} FROM CURRENT_USER GRANTED BY CURRENT_USER")
+        _exec(f"REVOKE {KEEPER_ROLE} FROM {_me()} GRANTED BY {_me()}")
 
 
 def _count(table: str, what: str = "count(*)") -> int:

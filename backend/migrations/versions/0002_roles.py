@@ -38,6 +38,15 @@ class RoleMigrationError(RuntimeError):
     """The database cannot take this revision safely. Names roles and privileges only."""
 
 
+def _me() -> str:
+    """The current role as a quoted name, read at the moment of use.
+
+    ``GRANT ... TO CURRENT_USER`` crashes the server process under Supabase's ``supautils`` (rehearsal on
+    supabase/postgres 17.6.1.064, 2026-12-18), so grants and revokes name the role explicitly instead.
+    """
+    return op.get_bind().execute(text("SELECT pg_catalog.quote_ident(current_user)")).scalar_one()
+
+
 def _scalar(sql: str, **params):
     return op.get_bind().execute(text(sql), params).scalar()
 
@@ -113,7 +122,7 @@ def upgrade() -> None:
                               "NOBYPASSRLS"))
             bind.execute(text(f"COMMENT ON ROLE {role} IS '{MARKER}'"))
     if not superuser:
-        bind.execute(text(f"GRANT {OWNER_ROLE} TO CURRENT_USER WITH INHERIT FALSE, SET TRUE"))
+        bind.execute(text(f"GRANT {OWNER_ROLE} TO {_me()} WITH INHERIT FALSE, SET TRUE"))
 
     bind.execute(text(f"CREATE SCHEMA {SCHEMA} AUTHORIZATION {OWNER_ROLE}"))
     with as_owner(bind):
@@ -139,7 +148,7 @@ def downgrade() -> None:
     with as_owner(bind):
         bind.execute(text(f"DROP SCHEMA {SCHEMA} RESTRICT"))
     if not superuser:
-        bind.execute(text(f"REVOKE {OWNER_ROLE} FROM CURRENT_USER GRANTED BY CURRENT_USER"))
+        bind.execute(text(f"REVOKE {OWNER_ROLE} FROM {_me()} GRANTED BY {_me()}"))
 
     marked = _rows("SELECT rolname FROM pg_roles WHERE rolname = ANY(:roles) "
                    "AND shobj_description(oid, 'pg_authid') = :marker", roles=list(ROLES), marker=MARKER)

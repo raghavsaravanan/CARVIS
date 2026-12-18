@@ -129,6 +129,15 @@ class RetentionMigrationError(RuntimeError):
     """The database cannot take this revision safely. Names objects and conditions only."""
 
 
+def _me() -> str:
+    """The current role as a quoted name, read at the moment of use.
+
+    ``GRANT ... TO CURRENT_USER`` crashes the server process under Supabase's ``supautils`` (rehearsal on
+    supabase/postgres 17.6.1.064, 2026-12-18), so grants and revokes name the role explicitly instead.
+    """
+    return op.get_bind().execute(text("SELECT pg_catalog.quote_ident(current_user)")).scalar_one()
+
+
 def _scalar(sql: str, **params):
     return op.get_bind().execute(text(sql), params).scalar()
 
@@ -149,13 +158,13 @@ def _as_maintenance() -> Iterator[None]:
     """Run as ``carvis_maintenance`` through a temporary ``INHERIT FALSE, SET TRUE`` membership (doc 04; as 0012)."""
     superuser = _scalar("SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user")
     if not superuser:
-        _exec(f"GRANT {MAINTENANCE_ROLE} TO CURRENT_USER WITH INHERIT FALSE, SET TRUE")
+        _exec(f"GRANT {MAINTENANCE_ROLE} TO {_me()} WITH INHERIT FALSE, SET TRUE")
     with as_role(op.get_bind(), MAINTENANCE_ROLE):
         yield
     _maybe_fail("temporary_grant")
     # Revoked only after success; on failure the transaction rollback removes the grant too.
     if not superuser:
-        _exec(f"REVOKE {MAINTENANCE_ROLE} FROM CURRENT_USER GRANTED BY CURRENT_USER")
+        _exec(f"REVOKE {MAINTENANCE_ROLE} FROM {_me()} GRANTED BY {_me()}")
 
 
 def _check_catalog(target: str, message: str) -> None:

@@ -19,7 +19,7 @@
 
 **V1 focus:** Phone-based natural conversation; confirmed vehicle; verified source/citation; correct clarification and refusal; useful follow-ups; durable history; feedback; privacy and secure access. A connected Bluetooth headset may be used as the active call's audio route. **Custom AirPods always-listening wake and Meta glasses remain outside V1.** Meta is presented as “Coming Soon” only if that entry is noninteractive and clear.
 
-**Do not modify the proven voice-to-verification core without a demonstrated necessity.** Preserve Vapi, the VoiceSessionController/ConversationMachine boundary, FastAPI Vapi webhook contracts, Qdrant verification, and optional wearable adapters.
+**Do not modify the proven voice-to-verification core without a demonstrated necessity.** Preserve Vapi, the VoiceSessionController/ConversationMachine boundary, FastAPI Vapi webhook contracts, Qdrant verification until B7f (after which V1 evidence comes only from PostgreSQL, ADR-0011), and optional wearable adapters. Providers and their V1 status: [V1 integration baseline](../architecture/14-integration-baseline.md).
 
 ## 1. Decision register
 
