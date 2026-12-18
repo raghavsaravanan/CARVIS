@@ -60,10 +60,24 @@ ISSUER_ROLES = ("anon", "authenticated", "service_role")
 def as_role(connection: Connection, role: str) -> Iterator[None]:
     """Like :func:`as_owner`, for any CARVIS role the login may ``SET ROLE`` to."""
     connection.execute(text(f"SET LOCAL ROLE {role}"))
+    with _resetting(connection):
+        yield
+
+
+@contextmanager
+def _resetting(connection: Connection) -> Iterator[None]:
+    """``RESET ROLE`` afterwards, without hiding an error from inside: a failed statement aborts the transaction, so the
+    reset fails too (``InFailedSqlTransaction``) and would replace the real error. ``SET LOCAL`` ends with the
+    transaction, which then rolls back, so a reset that fails after an error is dropped; the error is raised."""
     try:
         yield
-    finally:
-        connection.execute(text("RESET ROLE"))
+    except BaseException:
+        try:
+            connection.execute(text("RESET ROLE"))
+        except Exception:  # noqa: BLE001 - the transaction is aborted; the original error matters
+            pass
+        raise
+    connection.execute(text("RESET ROLE"))
 
 
 @contextmanager
@@ -74,7 +88,5 @@ def as_owner(connection: Connection) -> Iterator[None]:
     login before Alembic updates the version table, which ``carvis_owner`` has no rights on.
     """
     connection.execute(text(f"SET LOCAL ROLE {OWNER_ROLE}"))
-    try:
+    with _resetting(connection):
         yield
-    finally:
-        connection.execute(text("RESET ROLE"))
