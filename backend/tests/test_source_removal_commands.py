@@ -119,6 +119,20 @@ def test_the_register_keeps_the_file_until_no_backup_needs_it(desk, monkeypatch)
     assert "the right to this document has ended" in desk.run("load", desk.file(as_json(desk.entry)), code=1)
 
 
+def test_the_register_keeps_the_file_while_the_database_holds_text(desk, monkeypatch):
+    """Past the wait, a file still stays while the database holds text of its document (it is the proof of what to erase)."""
+    document, _ = loaded(desk)
+    desk.window(("end_rights", document))
+    item = next(i for i in desk.register.items() if i.type == "entry")
+    with psycopg.connect(desk.database.db_admin) as conn:
+        conn.execute("SET LOCAL session_replication_role = replica")
+        conn.execute("UPDATE carvis.source_documents SET title = 'T' WHERE id = %s", (document,))
+    later = updates._now() + timedelta(days=updates.BACKUP_DAYS + 1, minutes=1)
+    monkeypatch.setattr(updates, "_now", lambda: later)
+    assert "waits until" in desk.run("erase")
+    assert (desk.register.files / f"{item.sha256}.json").exists() and not desk.register.is_erased(item)
+
+
 def test_the_database_refuses_an_ended_document_without_the_register(desk):
     document, _ = loaded(desk)
     desk.window(("end_rights", document))
