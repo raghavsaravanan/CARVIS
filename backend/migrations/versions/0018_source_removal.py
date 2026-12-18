@@ -156,10 +156,14 @@ BEGIN
         ON c.relname = t.name
       WHERE c.oid IS NULL OR (c.relrowsecurity AND (
         NOT EXISTS (SELECT 1 FROM pg_catalog.pg_policy AS p WHERE p.polrelid = c.oid AND p.polpermissive
-                      AND p.polcmd IN (t.command::"char", '*') AND p.polroles && ARRAY[0::oid, v_me]
+                      AND p.polcmd IN (t.command::"char", '*')
+                      AND EXISTS (SELECT 1 FROM pg_catalog.unnest(p.polroles) AS g(o)
+                                  WHERE g.o = 0 OR pg_catalog.pg_has_role(v_me, g.o, 'USAGE'))
                       AND pg_catalog.pg_get_expr(p.polqual, p.polrelid) = 'true')
         OR EXISTS (SELECT 1 FROM pg_catalog.pg_policy AS p WHERE p.polrelid = c.oid AND NOT p.polpermissive
-                     AND p.polcmd IN (t.command::"char", '*') AND p.polroles && ARRAY[0::oid, v_me])))) THEN
+                     AND p.polcmd IN (t.command::"char", '*')
+                     AND EXISTS (SELECT 1 FROM pg_catalog.unnest(p.polroles) AS g(o)
+                                 WHERE g.o = 0 OR pg_catalog.pg_has_role(v_me, g.o, 'MEMBER')))))) THEN
     {_refuse("brain_erase_sight", "erasure refused: it cannot see every row it must change")}
   END IF;
   v_records := ARRAY(SELECT r.id FROM {S}.evidence_records AS r JOIN {S}.document_revisions AS v ON v.id = r.revision_id

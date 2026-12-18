@@ -242,7 +242,10 @@ def test_an_ended_document_is_never_stored_again(brain):
     "ALTER POLICY turns_keeper_erase ON carvis.turns USING (outcome = 'answered')",
     "CREATE POLICY narrow ON carvis.turns AS RESTRICTIVE FOR SELECT TO carvis_keeper USING (outcome = 'answered')",
     "CREATE POLICY narrow ON carvis.evidence_records AS RESTRICTIVE FOR ALL TO PUBLIC USING (true)",
-    "DROP POLICY evidence_references_keeper_read ON carvis.evidence_references"])
+    "DROP POLICY evidence_references_keeper_read ON carvis.evidence_references",
+    # A policy reaches the keeper through a role it is a member of, too.
+    "CREATE ROLE sr_narrow NOLOGIN; GRANT sr_narrow TO carvis_keeper; "
+    "CREATE POLICY narrow ON carvis.turns AS RESTRICTIVE FOR UPDATE TO sr_narrow USING (false)"])
 def test_the_erasing_role_sees_every_row_or_refuses(brain, drift):
     close(brain)
     shelf = Shelf(brain)
@@ -253,6 +256,7 @@ def test_the_erasing_role_sees_every_row_or_refuses(brain, drift):
             "ALTER POLICY turns_keeper_erase": "ALTER POLICY turns_keeper_erase ON carvis.turns USING (true)",
             "CREATE POLICY narrow ON carvis.turns": "DROP POLICY narrow ON carvis.turns",
             "CREATE POLICY narrow ON carvis.evidence_records": "DROP POLICY narrow ON carvis.evidence_records",
+            "CREATE ROLE sr_narrow": "DROP POLICY narrow ON carvis.turns; DROP ROLE sr_narrow",
             "DROP POLICY": "CREATE POLICY evidence_references_keeper_read ON carvis.evidence_references FOR SELECT "
                            "TO carvis_keeper USING (true)"}
     brain.connection().execute(drift)

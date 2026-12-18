@@ -139,6 +139,26 @@ def test_an_erased_document_stops_the_downgrade(scratch, previous):
     assert result.returncode != 0 and "Fix forward" in result.stderr
 
 
+def test_the_upgrade_erases_a_document_that_ended_before_it(scratch, previous):
+    """A right that ended at 0017 left its text; the upgrade erases it (review finding 3)."""
+    ok(run_alembic(previous, "upgrade", PREVIOUS))
+    document = _source(scratch, True)
+    _sql(scratch.db_admin, "SET session_replication_role = replica; "
+         f"INSERT INTO carvis.document_revisions (id, document_id, label, sha256, media_type) VALUES "
+         f"('{document}', '{document}', 'L', repeat('a', 64), 'application/pdf'); "
+         f"INSERT INTO carvis.source_fragments (revision_id, kind, original_text, section, locator, parser, parser_version) "
+         f"VALUES ('{document}', 'text', 'Torque 103 N·m', 'S', 'p. 1', 'test', '1'); "
+         f"INSERT INTO carvis.brain_updates (number, previous, kind, content, head, login, created_at, xact) VALUES "
+         f"(1, repeat('0', 64), 'open', '{{}}', repeat('1', 64), 'x', now(), '1'); "
+         f"INSERT INTO carvis.brain_ended_documents VALUES ('{document}', 1)")
+    ok(run_alembic(previous, "upgrade", HEAD))
+    rows = _sql(scratch.db_admin,
+                f"SELECT d.title, d.publisher, d.provenance, v.label, f.original_text, f.section, f.locator "
+                f"FROM carvis.source_documents AS d JOIN carvis.document_revisions AS v ON v.document_id = d.id "
+                f"JOIN carvis.source_fragments AS f ON f.revision_id = v.id WHERE d.id = '{document}'", fetch=True)
+    assert rows == [(None,) * 7]
+
+
 def test_every_drift_is_reported(scratch, head):
     keeper_on = lambda table: [f"table_privileges:{KEEPER_ROLE}:{table}"]  # noqa: E731
     cases = [

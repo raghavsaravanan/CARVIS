@@ -658,7 +658,7 @@ ERASURE_FUNCTION_DIGESTS = {
     f"{SCHEMA}.brain_erase_guard()": "5c21ebd775d58e38d0deabdfc698133949343b9caa5c0a6872bff31ce8dd924c",
     f"{SCHEMA}.brain_source_admit()": "00bfd226d4afc8a0cf64e6d733f46df2147c3ce6ea9e4ad7a5c8ee6d6411d542",
     f"{SCHEMA}.brain_ended_documents_erase()": "3603a0c0f9a70d9fa94b480e198a225a71c59c9eba833fb79f40a1566ce2acf3",
-    f"{SCHEMA}.brain_erase(pg_catalog.uuid)": "6e3d5c394c6656e632d9bac9dd338eabe4fab0b9c673d0a8e9b69cdd5f9efa4d",
+    f"{SCHEMA}.brain_erase(pg_catalog.uuid)": "b0cebc4e1ddd48c57d1d0cd775a3c836f17d811ecb2d81653252343bd526e27d",
 }
 # table -> ``pg_get_triggerdef`` of its deferred owner check, and the one function (as in BRAIN_FUNCTIONS).
 OWNER_TRIGGERS = {
