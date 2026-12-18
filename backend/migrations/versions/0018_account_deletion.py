@@ -419,6 +419,12 @@ def _check_catalog(target: str, message: str) -> None:
         raise AccountMigrationError(f"{message}: " + ", ".join(found))
 
 
+def _me() -> str:
+    """The current role as a quoted name, read when it is used (as 0017 since #62: ``GRANT ... TO CURRENT_USER`` crashes
+    the server process under Supabase's ``supautils``)."""
+    return op.get_bind().execute(text("SELECT pg_catalog.quote_ident(current_user)")).scalar_one()
+
+
 def _close(what: str) -> None:
     """No PUBLIC and no issuer role on a new routine."""
     issuers = [row[0] for row in op.get_bind().execute(
@@ -434,13 +440,13 @@ def _as_definer(role: str) -> Iterator[None]:
         _exec(f"GRANT CREATE ON SCHEMA {S} TO {role}")
     superuser = _scalar("SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user")
     if not superuser:
-        _exec(f"GRANT {role} TO CURRENT_USER WITH INHERIT FALSE, SET TRUE")
+        _exec(f"GRANT {role} TO {_me()} WITH INHERIT FALSE, SET TRUE")
     with as_role(op.get_bind(), role):
         yield
     _maybe_fail("temporary_grant")
     # Revoked only after success; on failure the transaction rollback removes both grants too.
     if not superuser:
-        _exec(f"REVOKE {role} FROM CURRENT_USER GRANTED BY CURRENT_USER")
+        _exec(f"REVOKE {role} FROM {_me()} GRANTED BY {_me()}")
     with as_owner(op.get_bind()):
         _exec(f"REVOKE CREATE ON SCHEMA {S} FROM {role}")
 
