@@ -25,6 +25,7 @@ from pydantic import BaseModel
 from sqlalchemy import exc as sa_exc
 
 import api_v1.auth as v1auth
+import api_v1.export as v1export
 import api_v1.routes as v1routes
 import main
 from api_v1.auth import LoginGate, V1Runtime, bearer_token, build_v1_runtime, database_errors
@@ -612,6 +613,8 @@ def test_fixtures_match_the_response_models():
     me = v1routes.Me.model_validate_json((FIXTURES / "me.json").read_text())
     page = v1routes.WorkspacePage.model_validate_json((FIXTURES / "workspaces.json").read_text())
     ErrorEnvelope.model_validate_json((FIXTURES / "error.json").read_text())
+    exported = json.loads((FIXTURES / "export.json").read_text())
+    assert v1export.Export.model_validate(exported).model_dump(mode="json") == exported  # no field missing or unknown
     assert stamp.fullmatch(me.created_at)
     assert page.items and all(stamp.fullmatch(item.created_at) for item in page.items)
     if page.next_cursor is not None:
