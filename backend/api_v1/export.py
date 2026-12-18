@@ -75,7 +75,7 @@ TURNS = ("SELECT t.id, t.conversation_id, t.call_id, t.seq, t.tool_call_id, t.cr
 EVIDENCE = ("SELECT e.turn_id, e.ordinal, e.evidence_id, e.state_version FROM carvis.evidence_references AS e "
             "JOIN carvis.conversations AS c ON c.id = e.conversation_id AND c.workspace_id = e.workspace_id "
             "WHERE e.turn_id = ANY(:ids) AND c.user_id = :u ORDER BY e.turn_id, e.ordinal")
-FEEDBACK = ("SELECT f.turn_id, f.id, f.kind, f.created_at FROM carvis.feedback AS f "
+FEEDBACK = ("SELECT f.turn_id, f.id, f.kind, f.comment, f.created_at FROM carvis.feedback AS f "
             "WHERE f.turn_id = ANY(:ids) AND f.user_id = :u")
 
 
@@ -173,7 +173,8 @@ async def _turns_with_details(session, user: uuid.UUID, rows):
     for row in (await session.execute(text(EVIDENCE), params)).all():
         evidence.setdefault(row.turn_id, []).append(EvidenceItem(
             ordinal=row.ordinal, evidence_id=row.evidence_id, version=row.state_version, status="unresolved"))
-    feedback = {row.turn_id: FeedbackView(id=row.id, kind=row.kind, created_at=utc_timestamp(row.created_at))
+    feedback = {row.turn_id: FeedbackView(id=row.id, kind=row.kind, comment=row.comment,
+                                          created_at=utc_timestamp(row.created_at))
                 for row in (await session.execute(text(FEEDBACK), params)).all()}
     return _turn_item(evidence, feedback)
 

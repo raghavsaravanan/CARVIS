@@ -52,7 +52,7 @@ EXPORTED = {
     "turns": {"id", "conversation_id", "call_id", "seq", "tool_call_id", "question_text", "answer_text", "outcome",
               "refusal_reason", "latency_ms", "created_at"},
     "evidence_references": {"ordinal", "evidence_id", "state_version"},
-    "feedback": {"id", "kind", "created_at"},
+    "feedback": {"id", "kind", "comment", "created_at"},
 }
 CONTAINER = "the item it is inside, or linked to, shows it"
 LEFT_OUT = {
@@ -108,7 +108,8 @@ def own_work(scratch, login, people, who, snapshot) -> dict:
         {"tool": f"{mark}-tool-{snapshot[-6:]}", "question_text": f"{mark} Frage?", "answer_text": f"{mark} Antwort “é”",
          "evidence": (ev(), ev(version=4))},
         {"outcome": "refused", "refusal_reason": "no_evidence", "question_text": f"{mark} again?"}])
-    app(scratch, people, who, f"INSERT INTO carvis.feedback (turn_id, kind) VALUES ('{first}', 'incorrect')", fetch=False)
+    app(scratch, people, who, "INSERT INTO carvis.feedback (turn_id, kind, comment) "
+                              f"VALUES ('{first}', 'incorrect', '{mark} Kommentar “é”')", fetch=False)
     set_state(scratch, people, who, conversation, first)
     forced(scratch,
            f"UPDATE carvis.turns SET latency_ms = 42 WHERE id = '{first}'",
@@ -201,7 +202,7 @@ def refused_503(response) -> None:
 # --- complete and own ---------------------------------------------------------------------------------------------
 
 def test_every_column_is_exported_or_left_out_for_a_reason(scratch, head):
-    """The export of a later column (the first: ``feedback.comment``) must be decided here, and then in the document."""
+    """The export of a later column must be decided here, and then in the document."""
     for table, exported in EXPORTED.items():
         columns = {r[0] for r in admin(scratch, "SELECT attname FROM pg_attribute WHERE attnum > 0 AND NOT attisdropped "
                                                 f"AND attrelid = 'carvis.{table}'::regclass")}
