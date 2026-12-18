@@ -38,7 +38,7 @@ Rights detail for each data source is kept in the private source register, outsi
 | NHTSA vPIC (VIN decode) | C: public API, no key; built in `garage/vpic.py`, `POST /v1/vehicles/decode` | Federal public data; identity context only, never repair evidence | **Real** (approved 2026-11-25) |
 | NHTSA recalls, manufacturer communications, complaints; Transport Canada recalls | C: public | Notices only, never procedures or values | **Deferred** to after M4 (D-18) |
 | EPA FuelEconomy.gov | C: public | Context only (variant hints) | **Deferred** to after M4 (approved in principle 2026-11-24; never scheduled; no V1 journey needs it) |
-| **MOTOR DaaS** | **No account, contract or key of our own** (repo, private register, local config and mail checked 2026-12-18). MOTOR publishes a shared sandbox key on its site | Sandbox terms: internal evaluation only, not for commercial release, not to be republished. Production needs a license | **Deferred** (PRD deferrals: limited licensed pilot data is an owner decision). The sandbox is not usable for Stage S or any stored corpus |
+| **MOTOR DaaS** | **No account, contract or key of our own** (repo, private register, local config and mail checked 2026-12-18). MOTOR publishes a shared sandbox key on its site | Sandbox terms: internal evaluation by employees and contractors only; no republishing; no storage right beyond use; not for commercial release. Production needs a license | **Preferred initial commercial provider** (owner, decision 15, 2026-12-18), with no paid license committed. One proof-of-concept adapter maps MOTOR's documented specification shape to draft entry files and is tested only on independently written synthetic responses. A sandbox call happens only with the owner's acceptance of the sandbox terms, in memory, never stored, never sent to a model. Not a V1 or M4 dependency |
 | ALLDATA | N: partner enquiry only, no public API | None published; the pilot shop's subscription is not permission to copy or index | **Excluded** without a license (PRD; contract §6.5) |
 | Mitchell 1 ProDemand | N: launch-only integrations, partner request form | None for content | **Excluded** without a license |
 | HaynesPro WorkshopData | N: licensed web services, no sandbox | License-based | **Excluded** without a license |
@@ -64,7 +64,8 @@ One path serves both synthetic and real evidence. Only the source and the worksp
 3. **Replacing a simulation with an authorized provider needs no schema change.**
    - A licensed source is registered with its rights row before transmission (B7b-2).
    - It is parsed by an adapter that writes the same draft entry files: the LlamaParse adapter for licensed PDFs, or a structured
-     adapter for an API such as MOTOR's specification data, written only when a license exists.
+     adapter for an API such as MOTOR's specification data (the decision-15 proof of concept; production adds credentials, a
+   `licensed` rights row and the contract widenings the proof of concept reports).
    - Then it goes through the same review and publication steps, in a non-synthetic workspace.
 4. **What must exist before the first real source:**
    - the **Source removal** package (roadmap), which also drops `source_documents_synthetic_only`;
@@ -88,4 +89,5 @@ One path serves both synthetic and real evidence. Only the source and the worksp
 | iOS `/v1` client, Supabase sign-in, Sign in with Apple | M4 (D-3 cutover) | Planned with the owner's UI work |
 | Error tracker, uptime check, crash reports | M5 | Vendor decision |
 
-No connector is built for MOTOR, ALLDATA, Mitchell 1, HaynesPro, Tekmetric or any other unlicensed provider.
+No generalized connector framework is built. Apart from the single MOTOR proof-of-concept adapter (decision 15), no connector is built
+for ALLDATA, Mitchell 1, HaynesPro, Tekmetric or any other unlicensed provider.
