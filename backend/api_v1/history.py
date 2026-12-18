@@ -20,7 +20,7 @@ opaque 11-character position cursor.
 (the version is never resolved to a later one). Its ``status`` is always ``unresolved`` in this server version: it
 does not resolve the source record, revision or review state, and nothing is ever presented as verified (D-13, D-20).
 
-**Feedback** (M2 B6b). Each turn shows the caller's own report on it, or null.
+**Feedback** (M2 B6b). Each turn shows the caller's own report on it, or null, with its comment while one is held (B8b).
 
 **Text.** ``question_text`` and ``answer_text`` are returned while they exist; ``text_available: false`` means no text
 is held (never recorded, or removed under the 90-day rule; this version cannot say which). The list ``preview`` is the
@@ -105,7 +105,7 @@ REFERENCES = ("SELECT e.turn_id, e.ordinal, e.evidence_id, e.state_version FROM 
               "WHERE e.turn_id = ANY(:ids) AND c.user_id = :u AND c.workspace_id = :ws "
               "ORDER BY e.turn_id, e.ordinal")
 
-FEEDBACK = ("SELECT f.turn_id, f.id, f.kind, f.created_at FROM carvis.feedback AS f "
+FEEDBACK = ("SELECT f.turn_id, f.id, f.kind, f.comment, f.created_at FROM carvis.feedback AS f "
             "WHERE f.turn_id = ANY(:ids) AND f.workspace_id = :ws AND f.user_id = :u")
 
 # The turn's own snapshot, through turns.vehicle_snapshot_id (equal to its conversation's by constraint).
@@ -137,6 +137,7 @@ class EvidenceItem(BaseModel):
 class FeedbackView(BaseModel):
     id: uuid.UUID
     kind: Literal["incorrect", "unhelpful", "missing"]
+    comment: str | None  # null: none was written, or it was removed under the 90-day rule (B8b)
     created_at: str
 
 
@@ -273,7 +274,8 @@ async def _feedback(session, turn_ids: list[uuid.UUID], workspace: uuid.UUID,
     if not turn_ids:
         return {}
     rows = (await session.execute(text(FEEDBACK), {"ids": turn_ids, "u": user, "ws": workspace})).all()
-    return {row.turn_id: FeedbackView(id=row.id, kind=row.kind, created_at=utc_timestamp(row.created_at))
+    return {row.turn_id: FeedbackView(id=row.id, kind=row.kind, comment=row.comment,
+                                      created_at=utc_timestamp(row.created_at))
             for row in rows}
 
 

@@ -183,6 +183,15 @@ about 30,000 records by the 4 MB size of an update.
 - `VAPI_WEBHOOK_SECRET_PREVIOUS` (optional, M2 B5d): a second secret that version 2 of `/vapi-tool` also accepts, for a
   rotation. `legacy` never reads it.
 
+## Feedback comment (M2 B8b)
+
+- `CARVIS_FEEDBACK_COMMENTS`: `off` (default) or `on`: whether `POST /v1/turns/{id}/feedback` accepts an optional
+  `comment`. Any other value refuses boot outside `local` and means `off` in `local`. `GET /v1/me` reports it as
+  `features.feedback_comment`, so the app can hide the field. While it is `off`, a valid comment is 422
+  `feedback_comment_disabled` and nothing is stored.
+- Turning it off does not remove comments already stored; the retention purge sets each one to NULL at 88 days
+  ([09](../architecture/09-deployment-operations.md), "Retention").
+
 ## Runtime roles, runtime login and JWT verification (M2 B2a)
 
 - Migration `0003_runtime_roles` adds `carvis_bootstrap` and `carvis_provisioner` (`NOLOGIN`), revokes

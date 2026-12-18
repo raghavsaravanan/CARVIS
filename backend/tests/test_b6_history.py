@@ -27,7 +27,7 @@ from tests.test_b4_migration import (add_snapshot, add_vehicle, admin, app, chai
 from tests.test_b4_store import NoSql, U, fake_capture
 from tests.test_b6_migration import DIGEST, made_up_citations, ref_in, tenant_only_policies, turn_in  # noqa: F401
 
-HEAD = "0014_call_bind"  # the store's statements need the columns of 0014 (M2 B5c)
+HEAD = "0017_feedback_comment"  # the feedback statements need the column of 0017 (M2 B8b)
 ZERO = "00000000-0000-7000-8000-000000000000"
 
 

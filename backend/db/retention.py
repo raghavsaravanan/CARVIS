@@ -1,4 +1,5 @@
-"""The retention purge (M2 B8a; D-4: turn text is gone before it is 90 days old).
+"""The retention purge (M2 B8a; D-4: turn text is gone before it is 90 days old). Since 0017 (B8b) it also clears feedback
+comments at 88 days and deletes webhook results after 14 days and Idempotency-Key rows after 24 hours.
 
 The API process runs it: one pass at the start, then one every hour, whether or not the last one succeeded. There is no
 worker, scheduler or job table, and V1 has one API instance (D-7). A second one would do no harm.
@@ -11,7 +12,7 @@ Each batch writes one ``retention_purge`` audit event with its count. So a compl
 "no 0 for three hours" is what the alert looks for (B10). Logs carry counts and exception type names only.
 
 By hand, without a server: ``python -m db.retention`` (needs ``CARVIS_DATABASE_URL``, and ``CARVIS_ENV`` as the server
-has it: unset means production, which requires verified TLS, :mod:`db.conninfo`). It prints the number of turns cleared,
+has it: unset means production, which requires verified TLS, :mod:`db.conninfo`). It prints the number of rows cleared,
 and fails with a non-zero exit code if a batch fails or the database has no ``purge_expired()``.
 """
 from __future__ import annotations
@@ -77,7 +78,7 @@ async def purge_batch(conninfo: str, resolver: SharedResolver, deadline_seconds:
 
 
 async def run_pass(batch: Callable[[], Awaitable[int]]) -> int:
-    """Batches until one finds nothing due. Returns how many turns lost their text."""
+    """Batches until one finds nothing due. Returns how many rows were cleared or deleted."""
     total = 0
     while cleared := await batch():
         total += cleared
@@ -149,7 +150,7 @@ def main() -> int:
         print(f"{DATABASE_URL_ENV} is not a supported PostgreSQL URL.", file=sys.stderr)
         return 2
     try:
-        print(f"turns cleared: {asyncio.run(_command(url))}")
+        print(f"rows cleared: {asyncio.run(_command(url))}")
     except NotShipped:
         print("This database has no carvis.purge_expired(); migrate it to 0013_retention first.", file=sys.stderr)
         return 1

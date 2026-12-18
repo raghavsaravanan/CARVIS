@@ -91,7 +91,8 @@ def test_first_request_provisions_and_both_routes_answer(scratch, login):
     me, again, workspaces, no_email = run(login, scenario)
     assert me.status_code == 200 and me.headers["cache-control"] == "no-store"
     body = me.json()
-    assert set(body) == {"id", "email", "display_name", "created_at"}
+    assert set(body) == {"id", "email", "display_name", "created_at", "features"}
+    assert body["features"] == {"feedback_comment": False}
     assert body["email"] == "tech@example.test" and body["display_name"] is None
     assert STAMP.fullmatch(body["created_at"])
     assert again.json() == body and body["id"] == user_id_of(scratch, "tech-a")

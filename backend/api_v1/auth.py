@@ -163,6 +163,7 @@ class V1Runtime:
     bind_total: PerSecond = field(default_factory=lambda: PerSecond(BINDS_PER_SECOND))
     tool_limit: PerMinute = field(default_factory=lambda: PerMinute(TOOL_CALLS_PER_MINUTE))
     tool_total: PerSecond = field(default_factory=lambda: PerSecond(TOOL_REQUESTS_PER_SECOND))
+    feedback_comments: bool = False  # CARVIS_FEEDBACK_COMMENTS (M2 B8b)
     tool_waiting: set[str] = field(default_factory=set)  # Vapi calls with a webhook request that waits for their bind
     # The version 2 ingress: a vapi.client.VapiClient. No setting builds one before live validation (M2 B5e); until then
     # only tests set it. Without it a call can be neither started nor bound, and /vapi-tool is the legacy handler.
@@ -187,7 +188,8 @@ def build_v1_runtime(settings) -> V1Runtime:
     from db.context import create_request_session_factory
     from webhook_auth import LOCAL
 
-    runtime = V1Runtime(settings.environment, None, None, None)
+    runtime = V1Runtime(settings.environment, None, None, None,
+                        feedback_comments=getattr(settings, "feedback_comments", False))
     if settings.auth.configured:
         client = httpx.AsyncClient(trust_env=False, follow_redirects=False)
         runtime.closers.append(client.aclose)

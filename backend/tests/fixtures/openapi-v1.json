@@ -693,9 +693,37 @@
         "title": "EvidenceItem",
         "type": "object"
       },
+      "Features": {
+        "properties": {
+          "feedback_comment": {
+            "title": "Feedback Comment",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "feedback_comment"
+        ],
+        "title": "Features",
+        "type": "object"
+      },
       "FeedbackCreate": {
         "additionalProperties": false,
         "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "pattern": "^[^\\u0000]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional; not only white space. Null is the same as no comment. Accepted only while `features.feedback_comment` of GET /v1/me is true.",
+            "title": "Comment"
+          },
           "kind": {
             "enum": [
               "incorrect",
@@ -749,6 +777,17 @@
       },
       "FeedbackView": {
         "properties": {
+          "comment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -771,6 +810,7 @@
         "required": [
           "id",
           "kind",
+          "comment",
           "created_at"
         ],
         "title": "FeedbackView",
@@ -848,6 +888,9 @@
             ],
             "title": "Email"
           },
+          "features": {
+            "$ref": "#/components/schemas/Features"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -858,7 +901,8 @@
           "id",
           "email",
           "display_name",
-          "created_at"
+          "created_at",
+          "features"
         ],
         "title": "Me",
         "type": "object"
@@ -2499,7 +2543,7 @@
         "summary": "Delete your report on one of your answers"
       },
       "post": {
-        "description": "One report per turn. To change the category, delete the report and send a new one.",
+        "description": "One report per turn. To change the category or the comment, delete the report and send a new one. The response does not repeat the comment. While comments are turned off, one is 422 `feedback_comment_disabled` and nothing is stored.",
         "operationId": "create_feedback",
         "parameters": [
           {

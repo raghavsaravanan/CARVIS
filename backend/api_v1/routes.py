@@ -70,11 +70,16 @@ def decode_cursor(cursor: str) -> uuid.UUID:
     return uuid.UUID(bytes=raw)
 
 
+class Features(BaseModel):
+    feedback_comment: bool  # whether a feedback report may hold a comment now (M2 B8b)
+
+
 class Me(BaseModel):
     id: uuid.UUID
     email: str | None
     display_name: str | None
     created_at: str
+    features: Features
 
 
 class Workspace(BaseModel):
@@ -97,7 +102,8 @@ async def get_me(request: Request, caller: Caller = Depends(current_caller)) -> 
     if len(rows) != 1:
         raise ApiError(SERVER_ERROR, "unhandled_error")  # the context invariant is broken; never guess a row
     row = rows[0]
-    return Me(id=row.id, email=row.email, display_name=row.display_name, created_at=utc_timestamp(row.created_at))
+    return Me(id=row.id, email=row.email, display_name=row.display_name, created_at=utc_timestamp(row.created_at),
+              features=Features(feedback_comment=caller.runtime.feedback_comments))
 
 
 @router.get("/workspaces", response_model=WorkspacePage, responses=_ERRORS_WITH_QUERY,

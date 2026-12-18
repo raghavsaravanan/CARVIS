@@ -71,20 +71,21 @@ tool error shape; no pin, another head than the pin or an open update window ⇒
 
 ## Retention
 
-The API process clears expired turn text itself (B8a): one pass when it starts and one every hour,
+The API process clears expired data itself (B8a; B8b added the last three kinds): turn text and feedback comments at 88
+days, stored webhook results after 14 days and Idempotency-Key rows after 24 hours. One pass when it starts and one every hour,
 whenever `CARVIS_DATABASE_URL` is valid. There is no worker or scheduler. A pass runs `carvis.purge_expired()` in
-committed batches of 1000 until one returns 0. It never delays or stops the start of the server. (B5e adds the v2 mode, and
+committed batches (at most 1000 rows of each kind) until one returns 0. It never delays or stops the start of the server. (B5e adds the v2 mode, and
 with it the rule that a v2 server does not start before its first pass has succeeded.)
 
 - **What is seen.** Each batch adds a `retention_purge` audit event, so each complete pass adds one with a count of 0.
   The alert (B10) fires when there is no such event for three hours; a pass that hangs or fails fires it too. It is the
   hourly staging cron job's `retention-check.sh` ([staging runbook](../backend/staging-runbook.md)). The log
-  entry `retention_purge` has `outcome` `complete` (with the number of rows), `failed` (with the error's type) or
+  entry `retention_purge` has `outcome` `complete` (with the number of rows cleared or deleted), `failed` (with the error's type) or
   `not_shipped` (the database is older than `0013_retention`). Neither has content.
 - **By hand.** `python -m db.retention` runs one pass with the same code and needs only `CARVIS_DATABASE_URL` and the server's
-  `CARVIS_ENV` (unset means production). It prints the number of turns cleared, or ends with a non-zero exit code.
-- **Limits.** Text goes at 88 days, so a server may be down, or its passes may fail, for up to two days before the 90
-  days of D-4 are passed. A server that is switched off for longer clears nothing: run the command. Backups keep cleared
+  `CARVIS_ENV` (unset means production). It prints the number of rows cleared, or ends with a non-zero exit code.
+- **Limits.** Text and comments go at 88 days, so a server may be down, or its passes may fail, for up to two days
+  before the 90 days of D-4 are passed. A server that is switched off for longer clears nothing: run the command. Backups keep cleared
   text until they expire themselves (B10).
 
 ## Privacy

@@ -56,7 +56,8 @@ def people(scratch, login):
         out["w" + who] = str(_sql(scratch.db_admin, "SELECT id FROM carvis.workspaces "
                                                     f"WHERE personal_owner_user_id = '{ids[who]}'", fetch=True)[0][0])
     shop = str(uuid.uuid4())
-    _sql(scratch.db_admin, f"INSERT INTO carvis.workspaces (id, kind, name) VALUES ('{shop}', 'shop', 'Shop')",
+    # One statement string is one implicit transaction: from 0015 a shop must have an owner when it commits.
+    _sql(scratch.db_admin, f"INSERT INTO carvis.workspaces (id, kind, name) VALUES ('{shop}', 'shop', 'Shop'); "
          f"INSERT INTO carvis.memberships VALUES ('{shop}', '{ids['a']}', 'owner'), ('{shop}', '{ids['c']}', 'member')")
     out["ws"] = shop
     return out

@@ -538,7 +538,7 @@ def test_the_command_needs_no_server(scratch, head, login, call):
 
     seed(scratch, call, 2200, 1200)
     done = command(login)
-    assert (done.returncode, done.stdout) == (0, "turns cleared: 1200\n"), done.stderr
+    assert (done.returncode, done.stdout) == (0, "rows cleared: 1200\n"), done.stderr
     _sql(scratch.db_admin, "ALTER FUNCTION carvis.purge_expired() RENAME TO away")
     missing = command(login)
     assert missing.returncode == 1 and "0013_retention" in missing.stderr

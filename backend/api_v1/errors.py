@@ -83,6 +83,8 @@ DECODER_UNAVAILABLE = ErrorCode("decoder_unavailable", 503, True,
 DECODER_NOT_CONFIGURED = ErrorCode("decoder_unavailable", 503, False,
                                    "VIN decoding is not available. Enter the vehicle manually.")
 FEEDBACK_EXISTS = ErrorCode("feedback_exists", 409, False, "Feedback already exists for this answer.")  # M2 B6b
+FEEDBACK_COMMENT_DISABLED = ErrorCode("feedback_comment_disabled", 422, False,
+                                      "Comments are turned off. Send the feedback without one.")  # M2 B8b
 # M2 B5b
 SNAPSHOT_STALE = ErrorCode("snapshot_stale", 409, False, "The vehicle has changed. Confirm it again.")
 CONVERSATION_CONFLICT = ErrorCode("conversation_conflict", 409, False,
@@ -95,7 +97,7 @@ BIND_UNVERIFIED = ErrorCode("bind_unverified", 403, True, "The call could not be
 DOMAIN_CODES = (VIN_INVALID, VEHICLE_VIN_EXISTS, VEHICLE_ARCHIVED_VIN, VEHICLE_ARCHIVED, VEHICLE_NOT_ARCHIVED,
                 VEHICLE_VERSION_CONFLICT, IDEMPOTENCY_KEY_REUSED, DECODER_UNAVAILABLE, FEEDBACK_EXISTS,
                 SNAPSHOT_STALE, CONVERSATION_CONFLICT, CONVERSATION_ENDED, STALE_GENERATION, BIND_CONFLICT,
-                BIND_UNVERIFIED)
+                BIND_UNVERIFIED, FEEDBACK_COMMENT_DISABLED)
 _BY_STATUS = {code.status: code for code in CODES}
 
 # Reason codes are for logs only, never for the response body.
@@ -114,7 +116,9 @@ REASONS = ("v1_not_started", "auth_unconfigured", "database_unconfigured", "miss
            "snapshot_not_found", "snapshot_stale", "conversation_conflict", "conversation_rate_limited",
            # M2 B5c
            "ingress_not_v2", "conversation_ended", "call_not_found", "stale_generation", "bind_conflict",
-           "bind_unverified", "bind_rate_limited")
+           "bind_unverified", "bind_rate_limited",
+           # M2 B8b
+           "feedback_comment_disabled")
 register_values("reason", REASONS)
 
 
