@@ -98,9 +98,10 @@ def test_each_form_that_the_parser_reads(raw, header, quantity):
     ("10-12 mm", {"form": "value", "value": "10", "unit": "mm"}),
     ("10-12 mm", {"form": "tolerance", "lower": "10", "upper": "12", "unit": "mm"}),
     ("12-10 mm", {"form": "range", "min": "12", "max": "10", "unit": "mm"}),
-    ("max. 12 mm", {"form": "limit", "bound": "max", "value": "12", "unit": "mm"}),  # until B7b extends the parser
-    ("20 N·m + 90 degrees", {"form": "sequence", "stages": [{"value": "20", "unit": "N·m"},
-                                                          {"value": "90", "unit": "degree"}]}),
+    # B7b-2 reads limits and sequences (test_b7b2_contract_forms.py); another reading of them is still refused.
+    ("max. 12 mm", {"form": "limit", "bound": "min", "value": "12", "unit": "mm"}),
+    ("20 N·m + 90 degrees", {"form": "sequence", "stages": [{"value": "90", "unit": "degree"},
+                                                          {"value": "20", "unit": "N·m"}]}),
 ])
 def test_a_quantity_that_does_not_read_back_is_refused(raw, quantity):
     value = document("specification", raw_value=raw, quantity=quantity)

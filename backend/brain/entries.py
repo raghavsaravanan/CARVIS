@@ -92,11 +92,18 @@ class Rights(_Model):
     allow_excerpt: bool
 
 
+class Original(_Model):
+    """The original that a parser read (B7b-2): then it, not the draft, is what the revision is."""
+    sha256: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+    media_type: Literal["application/pdf", "text/markdown"]
+
+
 class DraftRevision(_Model):
     label: _text(100)
     page_count: Page | None = None
     parser: _text(100)  # who or what transcribed the fragments
     parser_version: _text(100)
+    original: Original | None = None
 
 
 class _Place(_Model):
@@ -389,9 +396,11 @@ def build(draft: Draft, data: bytes, scope: UUID, earlier: Entry | None = None) 
     parser = {"parser": draft.revision.parser, "parser_version": draft.revision.parser_version}
     value = {
         "schema": "carvis-entry/1", "document": document, "rights": (draft.rights or earlier.rights).model_dump(),
-        # The draft is the original of a structured source, so its bytes are what the revision is.
-        "revision": {"id": revision_id, "label": draft.revision.label, "sha256": hashlib.sha256(data).hexdigest(),
-                     "media_type": "application/json", "page_count": draft.revision.page_count},
+        # The draft is the original of a structured source, so its bytes are what the revision is; a parsed one names its own.
+        "revision": {"id": revision_id, "label": draft.revision.label,
+                     **({"sha256": hashlib.sha256(data).hexdigest(), "media_type": "application/json"}
+                        if draft.revision.original is None else draft.revision.original.model_dump()),
+                     "page_count": draft.revision.page_count},
         "fragments": tuple({"id": fragments[fragment.name], **fragment.model_dump(exclude={"name"}), **parser}
                            for fragment in draft.fragments),
         "records": tuple({"id": records[name], "content": content(by_name[name])} for name in order)}

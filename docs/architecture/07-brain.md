@@ -198,6 +198,14 @@ publish the coverage manifest; monitor gaps and supersede or withdraw.
 - Normalization preserves technical forms (`3.5 L`, `P0302`, `10.5 Ω`, `M12 × 1.5`, `90° + 45°`),
   left/right and front/rear, sign, decimal, range and tolerance, units, row and column association,
   warning scope and heading context; ingestion and query normalization use the same rules.
+- As built (B7b-2): `python -m brain.ingestion` ([configuration](../backend/configuration.md)) registers the original
+  (`brain.sources`), parses it behind one permission gate (LlamaParse needs `allow_cloud_parse` and
+  `allow_external_model`, since its parsing modes may run a model), normalizes without rewriting (`brain.normalize`),
+  maps words with B7d's reviewed list and tokenizer (`brain.terms`: a text resolves whole or not at all) and extracts
+  typed records into the same draft file (`brain.extract`), never across a page break and never with a guessed value,
+  variant or step link. The content contract reads limits (`max.`, `min.`, `≤`, `≥`) and torque-then-torque-or-angle
+  sequences (`20 N·m + 90°`); every neighbouring form stays refused. One fragment still serves one table row. Query
+  normalization is unchanged: what both sides share is the term list and its tokenizer.
 - The original source is the evidence, not the generated extraction. Synthetic fixtures are never
   published to a real pilot scope.
 - **Stage S synthetic evidence (PRD P-09, §14.0; owner direction 2026-11-24).** Synthetic evidence may be
