@@ -69,8 +69,7 @@ block only with a failing test or a reproduction. For every agent and model:
   (`scripts/review-scope.sh`); class C gets the implementer's own `/carvis-pr-review`. Executable tests, the safety
   oracle and CI carry correctness; a fix gets no second review unless it changes the design.
 - A second blocking finding in the same area means simplify the design, not patch it.
-- Stacked pull requests: only the bottom one targets `main` and is ready for review; the rest stay drafts until
-  the pull request below them is merged and they are rebased onto `main`.
+- Pull requests are serialized: one open for the owner at a time, rebased onto the latest `main` just before it opens.
 - Release gates (B7f activation, real evidence, live voice) keep full rigor and the owner's explicit approval.
 - Workers never dispatch other workers, answer another agent's permission prompts, or edit outside their worktree.
 - A Git worktree, an agent's plan mode, and written instructions are not security boundaries; only
