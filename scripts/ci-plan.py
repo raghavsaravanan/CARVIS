@@ -45,12 +45,15 @@ TESTS = "backend/tests"
 # migrate to 0017 in each test, and db-7 passed its 15 minutes in CI (13m36 already without B8b, on #58).
 # M2 B8d adds test_b8d_export (~85 s) to db-2, the shortest shard (217 s on #57's run).
 # M2 B7b-2 adds test_b7b2_ingest_load (~20 s) to db-1, the shortest shard (220 s on #60's run).
+# M2 source removal adds its migration (~55 s), erasure (~15 s) and commands (~20 s) to db-1, the shortest shard (234 s
+# on main's run of bf79fdf).
 # A new real-PostgreSQL test file must
 # be added to a shard; left out, it runs in unit, which has no PostgreSQL and requires it, so it fails instead of
 # skipping. Add a shard when any shard exceeds about 8 minutes in CI (each job's timeout is 15 minutes).
 DB_SHARDS = {
     "db-1": ["test_b1_migrations.py", "test_b2a_migrations.py", "test_b2a_runtime_login.py", "test_b2a_connection.py",
-             "test_b8b_migration.py", "test_b7b2_ingest_load.py"],
+             "test_b8b_migration.py", "test_b7b2_ingest_load.py", "test_source_removal_migration.py",
+             "test_source_removal.py", "test_source_removal_commands.py"],
     "db-2": ["test_b2b1_identity.py", "test_b2c_v1_postgres.py", "test_b6_evidence.py",
              "test_b8d_export.py"],
     "db-3": ["test_b3a_garage.py", "test_b3b_migration.py", "test_b6_migration.py"],
