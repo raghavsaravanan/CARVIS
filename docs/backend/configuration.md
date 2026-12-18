@@ -239,6 +239,11 @@ about 30,000 records by the 4 MB size of an update.
   members) and name the failed conditions only. One member is accepted: the migration login, with the
   automatic ADMIN-only membership it has when it created the runtime login itself, as on Supabase (doc 04,
   "Roles"). The login's credential is created by the deployment and never enters the repository.
+  A downgrade past 0003 drops the runtime roles and with them this membership: after any downgrade and
+  re-upgrade, run `grant` again, then `check`.
+- Migrations never grant a role to, or revoke it from, `CURRENT_USER`: Supabase's `supautils` crashes the
+  server on that form. They name the migration login explicitly; `test_migrations_no_current_user_grant`
+  enforces it.
 - `/readyz` now reads the version table as `carvis_app` (`SET LOCAL ROLE`). Outside `local` it also
   runs the same runtime-login check on the connected login, so a superuser, `BYPASSRLS` or otherwise
   unsafe login, or one that may not switch to `carvis_app`, reports `database_misconfigured`. Runtime
