@@ -45,8 +45,8 @@ TESTS = "backend/tests"
 # migrate to 0017 in each test, and db-7 passed its 15 minutes in CI (13m36 already without B8b, on #58).
 # M2 B8d adds test_b8d_export (~85 s) to db-2, the shortest shard (217 s on #57's run).
 # M2 B7b-2 adds test_b7b2_ingest_load (~20 s) to db-1, the shortest shard (220 s on #60's run).
-# M2 B8c adds test_b8c_register (~15 s) to db-2, test_b8c_migration (~140 s) to db-3, test_b8c_routes (~160 s) to db-1
-# and test_b8c_accounts (~200 s) to db-4, spread over the shortest shards on #60's run; test_b8c_erasers needs no
+# M2 B8c adds test_b8c_register (~25 s) to db-2, test_b8c_migration (~190 s) to db-3, test_b8c_routes (~120 s) to db-1
+# and test_b8c_accounts (~230 s) to db-5 (local times; db-4 was the longest on #60's run); test_b8c_erasers needs no
 # database and runs in unit.
 # A new real-PostgreSQL test file must
 # be added to a shard; left out, it runs in unit, which has no PostgreSQL and requires it, so it fails instead of
@@ -58,8 +58,8 @@ DB_SHARDS = {
              "test_b8d_export.py", "test_b8c_register.py"],
     "db-3": ["test_b3a_garage.py", "test_b3b_migration.py", "test_b6_migration.py", "test_b8c_migration.py"],
     "db-4": ["test_b3b_vehicles.py", "test_b2b2_context.py", "test_b7d_scope.py", "test_b7e_answer_path.py",
-             "test_b7e_stage_s.py", "test_b6_history.py", "test_b8c_accounts.py"],
-    "db-5": ["test_b4_migration.py"],
+             "test_b7e_stage_s.py", "test_b6_history.py"],
+    "db-5": ["test_b4_migration.py", "test_b8c_accounts.py"],
     "db-6": ["test_b4_concurrency.py", "test_b4_store.py"],
     "db-7": ["test_b6b_migration.py", "test_b6b_feedback.py", "test_b8a_retention.py"],
     "db-8": ["test_b5a_migration.py", "test_b5a_isolation.py", "test_b5a_ownership.py",
