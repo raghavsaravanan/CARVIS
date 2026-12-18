@@ -211,13 +211,21 @@ def test_a_refused_item_does_not_take_its_neighbours_with_it():
     assert reasons(result) == {"900001/3": motor.UNKNOWN_UNIT}
 
 
-def test_a_locator_twice_is_refused_the_second_time():
+def test_a_locator_twice_is_refused_every_time():
+    """Which of two answers for one locator is right is unknown, so neither enters the draft (review N-1)."""
     record = first_record()
     result = mapped({"Body": [record, record]})
-    assert [fragment.locator for fragment in result.draft.fragments] == ["900001/1", "900001/2"]
-    assert [(r.locator, r.reason) for r in result.refused] == [
-        ("900001/3", motor.UNKNOWN_UNIT), ("900001/1", motor.DUPLICATE), ("900001/2", motor.DUPLICATE),
-        ("900001/3", motor.DUPLICATE)]
+    assert result.draft is None
+    assert sorted((r.locator, r.reason) for r in result.refused) == sorted(
+        [(f"900001/{n}", motor.DUPLICATE) for n in (1, 2, 3)] * 2)
+
+
+def test_a_conflicting_duplicate_item_takes_out_the_first_too():
+    record = good_record()
+    record["Items"] = [record["Items"][0], dict(record["Items"][0], Value="99")]
+    result = mapped(one(record))
+    assert result.draft is None
+    assert [(r.locator, r.reason) for r in result.refused] == [("900001/1", motor.DUPLICATE)] * 2
 
 
 @pytest.mark.parametrize("record", [7, None, "record", [], {"ApplicationID": True, "Items": []},
@@ -322,7 +330,10 @@ def test_nothing_outside_the_tests_imports_the_adapter():
     assert users == [str(BACKEND / "ops" / "motor_sandbox.py")]
     for path in BACKEND.rglob("*.py"):
         if "tests" not in path.relative_to(BACKEND).parts and ".venv" not in path.parts:
-            assert "motor_sandbox" not in path.read_text(encoding="utf-8") or path.name == "motor_sandbox.py", path
+            imports = [node for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                       if isinstance(node, (ast.Import, ast.ImportFrom))]
+            assert not any("motor_sandbox" in (getattr(node, "module", None) or "")
+                           or any("motor_sandbox" in alias.name for alias in node.names) for node in imports), path
 
 
 def test_the_adapter_has_no_network_path_and_no_url():

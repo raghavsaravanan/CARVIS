@@ -1,5 +1,6 @@
 """MOTOR DaaS proof of concept (M3, owner decision 15): MOTOR-shaped Specification responses as draft entry files, and the
-request signature. Nothing imports this module but its tests; it makes no call, reads no key and keeps no response.
+request signature. Only its tests and the owner-gated sandbox script (``ops/motor_sandbox.py``, never run by CI) import
+this module; it makes no call, reads no key and keeps no response.
 
 :func:`to_draft` maps each **active** specification item of a response to one fragment and one ``specification`` record of a
 ``carvis-draft/1`` draft (``brain.entries``), and checks each one alone through the existing :func:`brain.entries.build` and
@@ -14,6 +15,7 @@ by locator and reason, never by content, and one refused item never takes its ne
   translation of MOTOR's IDs yet, and the rest (BS, BR, WB, ...) have no field at all;
 - a record of another vehicle than the registered one (never a fallback), and a taxonomy and position that do not resolve
   whole to a component, an operation and a property through the B7d term list (``brain.terms``);
+- a locator that the response gives twice (every occurrence: which answer is right is unknown);
 - a value that is not one plain decimal or one Min/Max pair (one bound alone, both forms at once, an exponent, an explicit
   plus, which would turn a range into a tolerance);
 - every fluid's grade, viscosity and capacity;
@@ -45,6 +47,7 @@ import hashlib
 import hmac
 import json
 import re
+from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
@@ -270,6 +273,20 @@ def _item(record: dict, item: dict, at: int, year: int, vehicle: Vehicle,
     return fragment, evidence
 
 
+def _item_locators(record: Any) -> list[str]:
+    """The locators of a specification record's items, or none if the record is refused before its items."""
+    try:
+        if not isinstance(record, dict) or any(record.get(field) is not None for field in FLUID_FIELDS):
+            return []
+        items = record.get("Items")
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            return []
+        app = _id(record.get("ApplicationID"))
+        return [f"{app}/{_id(item.get('SpecificationID'))}" for item in items]
+    except _Refuse:
+        return []
+
+
 def to_draft(response: bytes, vehicle: Vehicle, rights: Rights, *, content_version: str) -> Mapped:
     """The draft of a response's active, expressible specification items, and every refusal. ``vehicle`` is what the
     operator registered; ``content_version`` is MOTOR's content version, the revision's label. Raises
@@ -278,7 +295,8 @@ def to_draft(response: bytes, vehicle: Vehicle, rights: Rights, *, content_versi
     document = _document(vehicle, response)
     accepted: list[tuple[dict, dict]] = []
     refused: list[Refusal] = []
-    seen: set[str] = set()
+    # Two answers for one locator: which is right is unknown, so every occurrence is refused, the first one too.
+    counts = Counter(locator for record in body for locator in _item_locators(record))
     for number, record in enumerate(body, 1):
         try:
             if not isinstance(record, dict):
@@ -311,10 +329,9 @@ def to_draft(response: bytes, vehicle: Vehicle, rights: Rights, *, content_versi
             refused += [Refusal(locator, refusal.reason) for locator in locators]
             continue
         for item, locator in zip(items, locators):
-            if locator in seen:
+            if counts[locator] > 1:
                 refused.append(Refusal(locator, DUPLICATE))
                 continue
-            seen.add(locator)
             try:
                 candidate = _item(record, item, len(accepted) + 1, year, vehicle, cells)
             except _Refuse as refusal:
