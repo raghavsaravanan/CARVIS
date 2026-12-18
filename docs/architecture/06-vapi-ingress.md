@@ -49,7 +49,10 @@ requirements; what is not validated stays disabled and inaccessible outside the 
      has not ended and is recent, and the one-time `bind_nonce` (256-bit, stored hashed, single use,
      60 s TTL) minted for this row. B5c also requires that the record's overrides hold only our two
      variables and that it has no field outside a fixed list, so a client cannot have changed the prompt, a
-     tool or the server. The nonce is checked against Vapi's response, never against the
+     tool or the server. B10 decided each field of Vapi's published `Call` schema: descriptive output is permitted, a
+     field naming another assistant, version, squad, workflow, phone leg or customer only when null, and an
+     `artifactPlan` only when it names recording, video, packet capture, logs and transcript and keeps each off (Vapi's
+     default is on). Call 1 of the live test confirms the shape (G-V2). The nonce is checked against Vapi's response, never against the
      webhook payload or LLM output. An attacker submitting another user's `vapi_call_id` fails because
      that call carries the other row's nonce and is normally already bound.
    - **F3 — unbound and unique:** an atomic `UPDATE … WHERE status='created' AND vapi_call_id IS NULL`

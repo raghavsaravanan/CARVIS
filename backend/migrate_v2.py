@@ -17,6 +17,7 @@ from qdrant_v2 import (ACTIVE_ALIAS, KEYWORD_FIELDS, LEGACY_COLLECTION,
                        STAGING_COLLECTION, all_points, assert_staging, open_client)
 from spec_retrieval import SpecificationRefusal, evaluate_candidates, lookup
 from spec_schema import EMBEDDING_MODEL, VARIANTS, VECTOR_SIZE, SpecRecord, Vehicle, digest, evidence_errors
+from staging_synthetic import SYNTHETIC_PARSER
 
 
 def inventory(client, collection):
@@ -134,6 +135,9 @@ def activate(client, embedder, collection, suite, *, expected_previous: str | No
     """Also used for rollback to a previously validated v2 collection."""
     if not collection.startswith("carvis_specs_v2") or collection not in {c.name for c in client.get_collections().collections}:
         raise ValueError("Activation requires a real Carvis v2 collection, not an alias or legacy collection")
+    # Invented staging records (M2 B10, staging_synthetic) are never served through the active alias.
+    if any(p.payload.get("parser_version") == SYNTHETIC_PARSER for p in all_points(client, collection)):
+        raise ValueError("Activation refused: the collection holds synthetic staging records")
     report = validate_collection(client, embedder, collection, suite)
     current = next((a.collection_name for a in client.get_aliases().aliases if a.alias_name == ACTIVE_ALIAS), None)
     if current != expected_previous:

@@ -77,7 +77,8 @@ committed batches of 1000 until one returns 0. It never delays or stops the star
 with it the rule that a v2 server does not start before its first pass has succeeded.)
 
 - **What is seen.** Each batch adds a `retention_purge` audit event, so each complete pass adds one with a count of 0.
-  The alert (B10) fires when there is no such event for three hours; a pass that hangs or fails fires it too. The log
+  The alert (B10) fires when there is no such event for three hours; a pass that hangs or fails fires it too. It is the
+  hourly staging cron job's `retention-check.sh` ([staging runbook](../backend/staging-runbook.md)). The log
   entry `retention_purge` has `outcome` `complete` (with the number of rows), `failed` (with the error's type) or
   `not_shipped` (the database is older than `0013_retention`). Neither has content.
 - **By hand.** `python -m db.retention` runs one pass with the same code and needs only `CARVIS_DATABASE_URL` and the server's
@@ -99,6 +100,10 @@ Single instance ⇒ brief downtime on deploy; camera long-poll requests are proc
 deploy; no HA or multi-region; Supabase maintenance windows [?]; provider timeouts degrade to refusals.
 
 ## Runbooks to write in M2 (PR B10)
+
+Written for staging: nightly encrypted dump, restore from it without superuser rights (including the `xid8` stamps),
+retention alert ([staging runbook](../backend/staging-runbook.md)). Still to write, and for the dump restore the
+Brain steps and the user re-link after it:
 
 Webhook credential, operator token and operator database login rotation; an update window; restore from Supabase backup and
 from the nightly dump (the Brain pin is removed first, then [13](13-evidence-protocol.md) §7: `check`, `replay`, `recover`);

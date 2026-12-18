@@ -1,0 +1,77 @@
+# Staging on Render (M2 B10; staging plan, part A). A reference for the owner's manual setup (steps A7 and A9), or a
+# Blueprint with this file's path. Nothing here deploys by itself: autoDeploy is off, and every secret is entered by the
+# owner in the dashboard (sync: false). The root render.yaml describes the legacy service and is left unchanged.
+services:
+  - type: web
+    name: carvis-staging
+    runtime: python
+    plan: standard            # 1 CPU / 2 GB, $25 a month (render.com/pricing, read 2026-12-13); memory not measured yet
+    region: oregon
+    branch: main
+    autoDeploy: false
+    numInstances: 1
+    buildCommand: >-
+      pip install -r backend/requirements.txt &&
+      python -c "from fastembed import TextEmbedding; TextEmbedding('BAAI/bge-small-en-v1.5')"
+    startCommand: cd backend && uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /readyz  # ready only with the database, its exact revision and a safe runtime login
+    envVars:
+      - key: CARVIS_ENV
+        value: staging
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: FASTEMBED_CACHE_PATH
+        value: /opt/render/project/src/.fastembed
+      - key: CARVIS_DEFAULT_SHOP_ID
+        value: shop_staging_synthetic
+      - key: CARVIS_QDRANT_COLLECTION
+        value: carvis_specs_v2_staging
+      - key: CARVIS_VIN_DECODER
+        value: none             # no vehicle number leaves staging
+      - key: CARVIS_AUTH_ISSUER     # https://<project>.supabase.co/auth/v1
+        sync: false
+      - key: CARVIS_AUTH_AUDIENCE   # authenticated
+        sync: false
+      - key: CARVIS_AUTH_JWKS_URL   # https://<project>.supabase.co/auth/v1/.well-known/jwks.json
+        sync: false
+      - key: CARVIS_DATABASE_URL    # api_staging login, session pooler, sslmode=verify-full&sslrootcert=/etc/secrets/supabase-ca.crt
+        sync: false
+      - key: QDRANT_URL
+        sync: false
+      - key: QDRANT_API_KEY         # read-only key if the free plan offers one
+        sync: false
+      - key: VAPI_WEBHOOK_SECRET    # openssl rand -hex 32
+        sync: false
+      # Left out on purpose: CARVIS_LEGACY_DEMO, CARVIS_OPERATOR_TOKEN, NVIDIA_API_KEY, OPENAI_API_KEY, SPACETIMEDB_*.
+      # Secret file: supabase-ca.crt.
+
+  - type: cron
+    name: carvis-staging-cron
+    runtime: docker
+    plan: starter
+    region: oregon
+    branch: main
+    autoDeploy: false
+    dockerfilePath: ./backend/ops/staging/Dockerfile
+    dockerContext: .
+    schedule: "0 * * * *"     # every hour: the retention alert; the backup at BACKUP_HOUR_UTC
+    envVars:
+      - key: BACKUP_HOUR_UTC
+        value: "09"
+      - key: BACKUP_TARGET
+        value: r2:carvis-staging-backups
+      - key: RCLONE_CONFIG_R2_TYPE
+        value: s3
+      - key: RCLONE_CONFIG_R2_PROVIDER
+        value: Cloudflare
+      - key: RCLONE_CONFIG_R2_ENDPOINT
+        sync: false
+      - key: RCLONE_CONFIG_R2_ACCESS_KEY_ID      # a token for this bucket only, object read and write
+        sync: false
+      - key: RCLONE_CONFIG_R2_SECRET_ACCESS_KEY
+        sync: false
+      - key: BACKUP_DATABASE_URL    # backup_reader login, sslmode=verify-full&sslrootcert=/etc/secrets/supabase-ca.crt
+        sync: false
+      - key: AGE_RECIPIENT          # the public line of the owner's age key; the private key never goes to Render
+        sync: false
+      # Secret file: supabase-ca.crt. Failure e-mails on.

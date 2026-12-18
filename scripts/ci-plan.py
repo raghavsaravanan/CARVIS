@@ -39,6 +39,7 @@ TESTS = "backend/tests"
 # M2 B7d adds its scope (~15 s) and B7e its answer path and Stage S (~50 s) to db-4, the shortest shard (db-10 with
 # them took 405 s locally).
 # M2 B10 adds test_b10_database_tls (~10 s) to db-9 and cases to test_b2a_runtime_login (~30 s).
+# M2 B10 staging preparation adds test_b10_backup_restore (~140 s locally) to db-11, the shortest shard (201 s).
 # A new real-PostgreSQL test file must
 # be added to a shard; left out, it runs in unit, which has no PostgreSQL and requires it, so it fails instead of
 # skipping. Add a shard when any shard exceeds about 8 minutes in CI (each job's timeout is 15 minutes).
@@ -57,7 +58,7 @@ DB_SHARDS = {
     "db-9": ["test_b7a_knowledge_migration.py", "test_b7a_knowledge.py", "test_b5b_conversation_start.py",
              "test_b7b_loader.py", "test_b10_database_tls.py"],
     "db-10": ["test_b5c_call_bind.py", "test_b5d_tool_webhook.py"],
-    "db-11": ["test_b7a2_decisions.py", "test_b7a2_decisions_migration.py", "test_b7c_updates.py"],
+    "db-11": ["test_b7a2_decisions.py", "test_b7a2_decisions_migration.py", "test_b7c_updates.py", "test_b10_backup_restore.py"],
 }
 SHARDS = ("unit", *DB_SHARDS)
 CATEGORIES = ("full", "backend", "ios", "spacetimedb", "deps", "lockfile")
