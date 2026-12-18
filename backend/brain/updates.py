@@ -452,7 +452,10 @@ def _erased_records(connection: Any) -> set[str]:
 
 
 def _still_stored(connection: Any) -> list[str]:
-    """Ended documents of which the database still holds text (none, unless something went around migration 0018)."""
+    """Ended documents of which the database still holds text (none, unless something went around migration 0018). Before
+    0018 the database erases nothing, so nothing is reported."""
+    if connection.execute("SELECT pg_catalog.to_regprocedure('carvis.brain_erase(uuid)') IS NULL").fetchone()[0]:
+        return []
     return [str(row[0]) for row in connection.execute(f"""
         SELECT x.document_id FROM carvis.brain_ended_documents AS x WHERE
           EXISTS (SELECT 1 FROM carvis.source_documents AS d WHERE d.id = x.document_id
