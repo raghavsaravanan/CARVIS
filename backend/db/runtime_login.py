@@ -11,18 +11,19 @@ provisioning or locally, never on deploy)::
     python -m db.runtime_login check <login>   # validate only; grants nothing
     python -m db.runtime_login grant <login>   # validate, grant the two memberships, validate again
 
+``CARVIS_ENV`` decides whether the connection must use verified TLS; unset means production (:mod:`db.conninfo`).
+
 Exit status: 0 safe, 1 validation failed (conditions are named), 2 usage or configuration error.
 Output names conditions only; no URL, credential or value is ever printed.
 """
 
 from __future__ import annotations
 
-import os
 import re
 import sys
 from typing import Iterable
 
-from db.roles import APP_ROLE, BOOTSTRAP_ROLE
+from db.roles import APP_ROLE, BOOTSTRAP_ROLE, METADATA_SCHEMA
 
 RUNTIME_MEMBERSHIPS = (APP_ROLE, BOOTSTRAP_ROLE)
 LOGIN_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
@@ -32,6 +33,11 @@ LOGIN_NAME = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 # columns, databases and shared objects) come from pg_shdepend for **every database in the cluster**
 # (another database's objects are as unsafe as this one's); role memberships leave no pg_shdepend
 # rows and are checked in pg_auth_members. Every catalog is schema-qualified so a hostile search_path changes nothing.
+#
+# One member of the login is accepted (M2 B10): the migration login (it owns ``carvis_migrations``), with the ADMIN-only
+# row that PostgreSQL 16 adds by itself when a non-superuser CREATEROLE role creates the login. Its grantor is the
+# bootstrap superuser (always OID 10), so the creator cannot revoke it. It gives neither the login's privileges nor SET
+# ROLE. (role, member, grantor) is unique, so no second row can pass.
 LOGIN_CHECK_SQL = f"""
 WITH r AS (SELECT oid, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolreplication, rolbypassrls
            FROM pg_catalog.pg_roles WHERE rolname = %(login)s),
@@ -58,7 +64,10 @@ UNION ALL SELECT 'default_acl' FROM r WHERE
    OR EXISTS (SELECT 1 FROM pg_catalog.pg_default_acl d, pg_catalog.aclexplode(d.defaclacl) a
               WHERE a.grantee = r.oid)
 UNION ALL SELECT 'has_members' FROM r WHERE EXISTS (
-      SELECT 1 FROM pg_catalog.pg_auth_members WHERE roleid = r.oid)
+      SELECT 1 FROM pg_catalog.pg_auth_members m
+      WHERE m.roleid = r.oid
+        AND NOT (m.admin_option AND NOT m.inherit_option AND NOT m.set_option AND m.grantor = 10
+                 AND m.member IN (SELECT nspowner FROM pg_catalog.pg_namespace WHERE nspname = '{METADATA_SCHEMA}')))
 UNION ALL SELECT 'unexpected_membership' FROM r WHERE EXISTS (
       SELECT 1 FROM pg_catalog.pg_auth_members m
       WHERE m.member = r.oid
@@ -97,16 +106,18 @@ def _validate_name(login: str) -> str:
 def _connect():
     import psycopg
 
-    from settings import MIGRATION_DATABASE_URL_ENV, normalize_database_url
+    from db.engine import connect
+    from settings import MIGRATION_DATABASE_URL_ENV, DatabaseConfigurationError, load_database_url
+    from webhook_auth import WebhookConfigurationError, deployment_environment
 
-    status, url = normalize_database_url(os.getenv(MIGRATION_DATABASE_URL_ENV))
-    if status != "configured" or url is None:
-        raise UsageError(f"{MIGRATION_DATABASE_URL_ENV} must be a supported PostgreSQL URL.")
-    from sqlalchemy.engine import make_url
-
-    conninfo = make_url(url.reveal()).set(drivername="postgresql").render_as_string(hide_password=False)
     try:
-        return psycopg.connect(conninfo, connect_timeout=5, prepare_threshold=None)
+        _, url = load_database_url(MIGRATION_DATABASE_URL_ENV, deployment_environment())
+    except (DatabaseConfigurationError, WebhookConfigurationError) as exc:
+        raise UsageError(str(exc)) from None
+    if url is None:
+        raise UsageError(f"{MIGRATION_DATABASE_URL_ENV} must be a supported PostgreSQL URL.")
+    try:
+        return connect(url, connect_timeout=5)
     except psycopg.Error:
         raise UsageError(f"Could not connect with {MIGRATION_DATABASE_URL_ENV}.") from None
 

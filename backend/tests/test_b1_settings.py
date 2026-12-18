@@ -125,7 +125,7 @@ def test_invalid_url_in_local_boots_but_is_marked_invalid(env):
 
 
 def test_url_value_is_never_rendered(env):
-    env.setenv(DATABASE_URL_ENV, f"postgresql://carvis:{SECRET_PASSWORD}@db.example/carvis")
+    env.setenv(DATABASE_URL_ENV, f"postgresql://carvis:{SECRET_PASSWORD}@db.example/carvis?sslmode=verify-full")
     loaded = load_settings()
     assert loaded.database_ready_to_probe
     for rendered in (repr(loaded), str(loaded), repr(loaded.database_url), str(loaded.database_url),

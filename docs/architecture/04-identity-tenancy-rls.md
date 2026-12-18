@@ -58,6 +58,13 @@ Because the login inherits nothing, it can read or change no CARVIS object until
 and memberships; a superuser, `BYPASSRLS` or object-owning login keeps `/readyz` not ready and `/v1`
 at 503 outside local.
 
+The login may have one member (B10). On a managed PostgreSQL the migration login is not a superuser, and when it
+creates the runtime login PostgreSQL 16 makes it a member, which it cannot revoke. The check (`db.runtime_login`,
+shared by the grant command, readiness and the `/v1` gate) accepts that row and no other: `ADMIN` true, `INHERIT`
+and `SET` false, granted by the bootstrap superuser, and the member owns the schema `carvis_migrations`. The row
+gives neither the login's privileges nor `SET ROLE`; a further row that did would be refused. The migration login
+gains nothing, because it already administers the CARVIS roles.
+
 Tables use `ENABLE` **and `FORCE ROW LEVEL SECURITY`**. On Supabase the default `postgres` role may
 bypass RLS [?]; custom roles are created by Alembic and the app never connects as `postgres`.
 
@@ -119,8 +126,8 @@ gives a non-superuser `CREATEROLE` login on a role it creates (`ADMIN OPTION`, `
 - No application runtime login receives `ADMIN`, `INHERIT` or `SET` membership in
   `carvis_provisioner`, `carvis_cascade`, `carvis_resolver` or `carvis_maintenance`. The runtime login's only memberships are
   `carvis_app` and `carvis_bootstrap` (see "Roles").
-- The migration login (`CARVIS_MIGRATION_DATABASE_URL`, read only by the Alembic environment) is
-  never used by request-path application code.
+- The migration login (`CARVIS_MIGRATION_DATABASE_URL`, read only by the Alembic environment and the owner-run
+  `db.runtime_login`) is never used by request-path application code.
 
 Because grants, `SET LOCAL ROLE`, default-privilege changes and DDL are all transactional, a failed
 step rolls back every change of that migration, leaving no membership, `CREATE` grant, ownership or

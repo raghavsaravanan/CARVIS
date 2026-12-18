@@ -76,6 +76,8 @@ def test_readiness_never_guesses_a_port(monkeypatch):
 
 @pytest.mark.parametrize("params,environ", [
     ({"service": "carvis"}, {}),
+    ({"service": " "}, {}),
+    ({}, {"PGSERVICE": " "}),
     ({"servicefile": "/etc/pg_service.conf"}, {}),
     ({}, {"PGSERVICE": "carvis"}),
     ({}, {"PGSERVICEFILE": "/tmp/x.conf"}),

@@ -1,7 +1,7 @@
 """Entry files: how evidence gets into the knowledge tables (M2 B7b-1; docs/architecture/07-brain.md).
 
 Usage (from ``backend/``; ``load`` and ``workspace`` connect with ``CARVIS_LOADER_DATABASE_URL``, an operator's login that
-may ``SET ROLE carvis_loader`` and nothing else)::
+may ``SET ROLE carvis_loader`` and nothing else; ``CARVIS_ENV`` unset means production, which requires verified TLS)::
 
     python -m brain.entries build DRAFT ENTRY --scope ID [--document ENTRY0]
     python -m brain.entries load ENTRY
@@ -410,17 +410,20 @@ def _loading(lock: UUID) -> Iterator[Any]:
     """One READ COMMITTED transaction as ``carvis_loader``. Two that load the same document or workspace run one after the
     other: without the lock, both would give a document without rights its first rights row."""
     import psycopg
-    from sqlalchemy.engine import make_url
 
+    from db.engine import connect
     from db.roles import LOADER_ROLE
-    from settings import LOADER_DATABASE_URL_ENV, normalize_database_url
+    from settings import LOADER_DATABASE_URL_ENV, DatabaseConfigurationError, load_database_url
+    from webhook_auth import WebhookConfigurationError, deployment_environment
 
-    _, url = normalize_database_url(os.getenv(LOADER_DATABASE_URL_ENV))
+    try:
+        _, url = load_database_url(LOADER_DATABASE_URL_ENV, deployment_environment())
+    except (DatabaseConfigurationError, WebhookConfigurationError) as error:  # these name settings and rules only
+        raise UsageError(str(error)) from None
     if url is None:
         raise UsageError(f"{LOADER_DATABASE_URL_ENV} must be a supported PostgreSQL URL.")
-    conninfo = make_url(url.reveal()).set(drivername="postgresql").render_as_string(hide_password=False)
     try:
-        connection = psycopg.connect(conninfo, connect_timeout=5, prepare_threshold=None)
+        connection = connect(url, connect_timeout=5)
     except psycopg.Error:
         raise UsageError(f"Could not connect with {LOADER_DATABASE_URL_ENV}.") from None
     try:
