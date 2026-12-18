@@ -34,6 +34,7 @@ logger = logging.getLogger("carvis.vapi")
 
 URL = "https://api.vapi.ai/call/"
 DEADLINE = 3.0  # waiting for a slot included
+ERASE_DEADLINE = 10.0  # the account purge (M2 B8c)
 MAX_CONCURRENT = 4
 MAX_RESPONSE_BYTES = 256 * 1024
 MAX_AGE_SECONDS = 120
@@ -151,3 +152,32 @@ class VapiClient:
                     raise _Unclear
                 body += chunk
             return bytes(body)
+
+    async def delete_call(self, vapi_call_id: str) -> bool:
+        """Delete Vapi's record of a call (M2 B8c, the account purge). True once it is gone: a 2xx, or a 404 whose body is
+        Vapi's own "not found" (a JSON object with ``statusCode`` 404). Everything else is False, and the account stays:
+        a bare 404 can be a wrong address, never proof of deletion. The answer's shape is an assumption until B5e's live
+        validation. ``vapi_call_id`` must already match ``db.context.VAPI_CALL_ID``."""
+        try:
+            async with asyncio.timeout(ERASE_DEADLINE):
+                async with self._slots:
+                    response = await self._client.request("DELETE", URL + vapi_call_id, headers=self._headers,
+                                                          timeout=ERASE_DEADLINE, follow_redirects=False)
+        except (TimeoutError, httpx.HTTPError, OSError) as exc:
+            log_event(logger, logging.WARNING, "vapi_call_undeleted", error=type(exc).__name__)
+            return False
+        if 200 <= response.status_code < 300:
+            return True
+        if response.status_code in (401, 403):
+            log_event(logger, logging.ERROR, "vapi_key_refused")
+        return response.status_code == 404 and _vapi_not_found(response)
+
+
+def _vapi_not_found(response: httpx.Response) -> bool:
+    if len(response.content) > MAX_RESPONSE_BYTES or "json" not in response.headers.get("content-type", ""):
+        return False
+    try:
+        body = json.loads(response.content)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(body, dict) and body.get("statusCode") == 404

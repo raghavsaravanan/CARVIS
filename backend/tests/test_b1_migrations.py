@@ -22,7 +22,7 @@ from alembic.script import ScriptDirectory
 from db.history import HistoryError, check_linear_history, script_directory
 from db.readiness import (DATABASE_MISCONFIGURED, DATABASE_UNREACHABLE, MIGRATIONS_PENDING, READY, ReadinessProbe,
                           postgres_fetch)
-from db.roles import B2A_ROLES, CASCADE_ROLE, DECISION_ROLES, LOADER_ROLE, MAINTENANCE_ROLE, MARKER, RESOLVER_ROLE, ROLES
+from db.roles import ACCOUNT_ROLE, B2A_ROLES, CASCADE_ROLE, DECISION_ROLES, LOADER_ROLE, MAINTENANCE_ROLE, MARKER, RESOLVER_ROLE, ROLES
 
 BACKEND = Path(__file__).resolve().parents[1]
 ALEMBIC_INI = BACKEND / "migrations" / "alembic.ini"
@@ -32,7 +32,7 @@ PASSWORD = "b1-scratch-Pw-7731"
 # These tests cover the B1 revisions; they migrate to the B1 head explicitly so later revisions
 # (tested in test_b2a_*.py) do not change what they assert.
 B1_HEAD = "0002_roles"
-SHIPPED_HEAD = "0017_feedback_comment"
+SHIPPED_HEAD = "0018_account_deletion"
 
 
 # --- History (no database) ----------------------------------------------------------------------
@@ -127,7 +127,7 @@ TEST_LOGINS = ("b1_migrator", "b1_plain", "b1_runtime", "b1_other", "b1_noowner"
 
 def _drop_cluster_objects(admin: str) -> None:
     # CARVIS roles first: dropping them removes memberships that test logins granted (B2a runtime login).
-    for role in (*DECISION_ROLES, LOADER_ROLE, MAINTENANCE_ROLE, RESOLVER_ROLE, CASCADE_ROLE, *B2A_ROLES, *ROLES, *TEST_LOGINS):
+    for role in (ACCOUNT_ROLE, *DECISION_ROLES, LOADER_ROLE, MAINTENANCE_ROLE, RESOLVER_ROLE, CASCADE_ROLE, *B2A_ROLES, *ROLES, *TEST_LOGINS):
         exists = _sql(admin, f"SELECT 1 FROM pg_roles WHERE rolname = '{role}'", fetch=True)
         if exists:
             _sql(admin, f"DROP ROLE {role}")

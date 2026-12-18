@@ -178,7 +178,7 @@ def test_every_drift_is_reported(scratch, head):
             ([f"GRANT SELECT (id) ON carvis.users TO {role}"],
              [f"table_privileges:{role}:users", f"unexpected_access:{role}:carvis.users"]),
             ([f"CREATE POLICY t ON carvis.users FOR SELECT TO {role} USING (true)"],
-             [f"unexpected_access:{role}:carvis.users"])]
+             [f"unexpected_access:{role}:carvis.users", "unexpected_policy:users:t"])]  # exact since M2 B8c
     cases += [([f"GRANT {KEEPER_ROLE} TO {LOADER_ROLE}"],
                [f"definer_owner_member:{KEEPER_ROLE}:{LOADER_ROLE}", f"definer_owner_members:{KEEPER_ROLE}",
                 f"role_member_of_another:{LOADER_ROLE}"])]
