@@ -13,4 +13,4 @@ tenancy, ADRs), `/carvis-regression` (run and extend checks, honest validation r
 `/carvis-pr-review` (diff and PR readiness review), and `/carvis-continue` (one M2 roadmap task to a
 draft PR, then stop; run it only when the user invokes it or explicitly says "continue M2", directly
 or through a coordinator's handoff that records that instruction, never automatically; coordinated
-coordinated work follows `docs/development-workflow.md` instead).
+work follows `docs/development-workflow.md` instead).
