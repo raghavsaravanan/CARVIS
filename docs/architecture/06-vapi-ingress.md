@@ -125,7 +125,8 @@ can give it before B5e. Legacy and version 2 share no handler and no fallback.
 | Each tool call in turn: stored event, or work and one committed event. 12 s for the whole request | `unavailable` |
 | **Read back:** the response is rendered from the stored rows, read by one statement in a new transaction, only while the call is current: all results or none | `stale_call` |
 
-**A result** is a JSON string with only `status`, `source_grounded`, `answer`, `source`, `reason` and `retryable`. Every
+**A result** is a JSON string with only `status`, `source_grounded`, `answer`, `source`, `reason`, `retryable` and
+`simulated` (B7f: `true` on every reply of the Brain in Stage S, absent from every other result). Every
 tool-call ID that is worked on leaves one event with its tool, so it means one thing for the whole call: the same ID with
 another tool is `invalid_request`, with other arguments it is the first answer again (from B7e only after a new
 evaluation of the first question). The answer's text is stored only in
@@ -156,6 +157,10 @@ records, versions and digests and compiles the same text; otherwise the new refu
 every such question is `brain_unavailable`. Follow-up
 questions and offers that a "yes" confirms need state between turns and come later; each question stands alone. Every other
 workspace keeps today's lookup.
+
+**The label (B7f).** Every result of the Brain, an answer or a refusal, under the pin or without it, late (A6) or repeated,
+carries `"simulated": true`; the stored response keeps it, so a repeat sends it again. A result of any other workspace has no
+`simulated` key. `/v1` shows the same label from the workspace's immutable marker ([05](05-api-v1.md)).
 
 Not decided here: whether Vapi resends an ID, what its timeouts are and where the IDs are in a payload (G-V3, G-V6). Every
 wrong assumption refuses.

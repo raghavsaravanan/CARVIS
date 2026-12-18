@@ -155,7 +155,8 @@ class _Turn:
     async def record(self, query, outcome, said, cited, last):
         return await self.store._release_in(
             self.session, self.user, self.capture, tool_call_id=self.key, outcome=TURNS.get(outcome, "refused"),
-            response={"tool": "lookup_spec", "status": _status(outcome), "source_grounded": outcome == VERIFIED},
+            response={"tool": "lookup_spec", "status": _status(outcome), "source_grounded": outcome == VERIFIED,
+                      "simulated": True},
             question_text=query, answer_text=said, refusal_reason=None if outcome == VERIFIED else outcome,
             latency_ms=round((time.monotonic() - self.clock.monotonic) * 1000), evidence=cited, last=last)
 

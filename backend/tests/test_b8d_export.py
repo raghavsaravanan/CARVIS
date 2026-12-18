@@ -245,13 +245,14 @@ def test_the_document_holds_exactly_the_callers_rows(scratch, login, people, wor
         row["confirmed_by_you"] = row.pop("confirmed_by") == a
     assert body["snapshots"] == expected["vehicle_snapshots"]
     assert sorted(s["confirmed_by_you"] for s in body["snapshots"]) == [False, True, True]
+    assert [c.pop("simulated") for c in body["conversations"]] == [False, False]  # real workspaces (B7f)
     assert body["conversations"] == expected["conversations"] and len(body["conversations"]) == 2
     assert body["calls"] == [{k: v for k, v in row.items() if k != "workspace_id"} for row in expected["calls"]]
     assert len(body["turns"]) == len(expected["turns"]) == 4
     evidence = sorted(expected["evidence_references"], key=lambda e: e["ordinal"])
     for item, row in zip(body["turns"], expected["turns"]):
         row.pop("workspace_id")
-        assert item.pop("text_available") is True
+        assert item.pop("text_available") is True and item.pop("simulated") is False
         assert item.pop("evidence") == [{"ordinal": e["ordinal"], "evidence_id": e["evidence_id"],
                                          "version": e["state_version"], "status": "unresolved"}
                                         for e in evidence if e["turn_id"] == row["id"]]
