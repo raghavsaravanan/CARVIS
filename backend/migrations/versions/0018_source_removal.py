@@ -261,6 +261,11 @@ def _close(what: str) -> None:
         _exec(f"REVOKE ALL ON {what} FROM {grantee}")
 
 
+def _me() -> str:
+    """The current role as a quoted name, read when used: Supabase's supautils crashes on the CURRENT_USER form (#62)."""
+    return op.get_bind().execute(text("SELECT pg_catalog.quote_ident(current_user)")).scalar_one()
+
+
 @contextmanager
 def _as_keeper() -> Iterator[None]:
     """Run as ``carvis_keeper`` with CREATE on the schema, both for this transaction only (doc 04; as 0016)."""
@@ -268,12 +273,13 @@ def _as_keeper() -> Iterator[None]:
         _exec(f"GRANT CREATE ON SCHEMA {S} TO {KEEPER_ROLE}")
     superuser = _scalar("SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user")
     if not superuser:
-        _exec(f"GRANT {KEEPER_ROLE} TO CURRENT_USER WITH INHERIT FALSE, SET TRUE")
+        _exec(f"GRANT {KEEPER_ROLE} TO {_me()} WITH INHERIT FALSE, SET TRUE")
     with as_role(op.get_bind(), KEEPER_ROLE):
         yield
     # Revoked only after success; on failure the transaction rollback removes both grants too.
     if not superuser:
-        _exec(f"REVOKE {KEEPER_ROLE} FROM CURRENT_USER GRANTED BY CURRENT_USER")
+        me = _me()
+        _exec(f"REVOKE {KEEPER_ROLE} FROM {me} GRANTED BY {me}")
     with as_owner(op.get_bind()):
         _exec(f"REVOKE CREATE ON SCHEMA {S} FROM {KEEPER_ROLE}")
 
