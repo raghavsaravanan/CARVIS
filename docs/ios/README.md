@@ -119,6 +119,18 @@ Only the public project URL and the publishable key are in the app; the backend 
 
 Pure checks: `ios/Tests/V1ContractTests.swift` and `ios/Tests/GarageTests.swift` (in `scripts/verify.sh` and CI).
 
+## Bay Mode (M4-11)
+
+Foreground, opt-in hands-free activation for one shift (Figma T02, T03, T12; dial states V1, V2, V7). Enable it from
+the Workspace home or the Call tab. In standby, `BayWakeListener` listens on the iPhone microphone or a headset with
+Apple Speech **on the device only** (it stays off where on-device recognition is unsupported); each result is checked
+for "Hey CARVIS" and dropped, so no transcript or audio is kept, logged or uploaded. A wake (or Start call) releases
+the microphone first, then calls the existing call start; Bay Mode never starts the voice provider itself. The
+background, a locked screen, a route change, an interruption or a phone call pause it until the technician resumes;
+End shift and sign-out turn it off. The screen stays awake only while it is on. Rules: `BayMode/BayModeMachine.swift`,
+tested by `ios/Tests/BayModeTests.swift` (in `scripts/verify.sh` and CI). Device measurement: the Debug-only harness
+and [the run sheet](bay-mode-run-sheet.md). Not yet validated on a device or with a live call.
+
 ## Dashboard
 
 The car hero, an oil change countdown, odometer, next-due item, maintenance list, and your own

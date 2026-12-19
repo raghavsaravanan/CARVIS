@@ -3,14 +3,18 @@ import SwiftUI
 
 /// The Call destination (Figma 16:286, 32:644, V1–V8): the signature dial, the state in words, and
 /// the call controls. It drives the existing conversation coordinator unchanged; the dial state comes
-/// only from the coordinator's real state (`DialState.from`).
+/// only from the coordinator's real state (`DialState.from`), or, while Bay Mode is on and no call holds
+/// the audio, from Bay Mode's own state (V1 standby, V2 activating, V7 paused, on the voice surface).
 struct CallView: View {
     @Environment(CarvisConversationCoordinator.self) private var assistant
+    @Environment(BayModeController.self) private var bay
     @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var showBaySetup = false
 
     var body: some View {
-        let state = dialState
-        let dark = state.usesVoiceSurface
+        let bayState = bayDialState
+        let state = bayState ?? dialState
+        let dark = bayState != nil || state.usesVoiceSurface
         let ink = dark ? CarvisColor.onVoice : CarvisColor.text
         VStack(spacing: 0) {
             header(ink: ink)
@@ -30,8 +34,13 @@ struct CallView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(state.title). \(state.detail)")
             Spacer(minLength: 12)
-            controls(for: state)
-                .padding(.bottom, 12)
+            if bayState != nil {
+                bayControls
+                    .padding(.bottom, 12)
+            } else {
+                controls(for: state)
+                    .padding(.bottom, 12)
+            }
         }
         .padding(.horizontal, CarvisMetrics.inset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -46,9 +55,27 @@ struct CallView: View {
                 }
             }
         }
+        .sheet(isPresented: $showBaySetup) { BayModeSetupSheet().environment(bay) }
     }
 
     // MARK: State
+
+    /// Bay Mode's dial while it is on and no call holds the audio; nil otherwise.
+    private var bayDialState: DialState? {
+        guard bay.isOn, !assistant.isPhoneCallVisible else { return nil }
+        return bay.machine.dialState
+    }
+
+    /// The line under the wordmark on the voice surface (V1, V2, V7).
+    private var bayLine: String? {
+        let input = bay.inputDescription ?? "Microphone"
+        switch bay.state {
+        case .standby: return "\(input) · Local wake-word detection"
+        case .activating: return "\(input) · Connecting"
+        case .waiting, .paused: return "No audio captured"
+        case .off, .inCall: return nil
+        }
+    }
 
     /// The coordinator's machine phase plus, in a call, what the Vapi agent reports.
     private var dialState: DialState {
@@ -73,6 +100,11 @@ struct CallView: View {
 
     private func header(ink: Color) -> some View {
         VStack(alignment: .leading, spacing: 14) {
+            if bayDialState != nil, let bayLine {
+                Text(bayLine)
+                    .font(CarvisFont.ui(14, weight: .medium, relativeTo: .subheadline))
+                    .foregroundStyle(ink)
+            }
             Image("CarvisWordmark")
                 .resizable()
                 .renderingMode(.template)
@@ -112,13 +144,43 @@ struct CallView: View {
                 .buttonStyle(CarvisButtonStyle(kind: .secondary))
                 .disabled(true)
         case .start(let retry):
-            Button {
-                assistant.startPhoneConversation()
-            } label: {
-                Label(retry ? "Retry" : "Start call", systemImage: "phone")
+            VStack(spacing: CarvisMetrics.tightGap) {
+                Button {
+                    assistant.startPhoneConversation()
+                } label: {
+                    Label(retry ? "Retry" : "Start call", systemImage: "phone")
+                }
+                .buttonStyle(.carvisPrimary)
+                .accessibilityIdentifier("carvisPhoneCallAction")
+                if !retry, !bay.isOn {
+                    Button("Enable Bay Mode") { showBaySetup = true }
+                        .buttonStyle(.carvisSecondary)
+                        .accessibilityIdentifier("bayModeOpenSetupFromCall")
+                }
             }
-            .buttonStyle(.carvisPrimary)
-            .accessibilityIdentifier("carvisPhoneCallAction")
+        }
+    }
+
+    /// One action per Bay Mode state (V1 Start call, V2 Cancel, V7 Resume Bay Mode), surface-coloured on petrol.
+    @ViewBuilder
+    private var bayControls: some View {
+        switch bay.state {
+        case .standby:
+            Button("Start call", action: bay.startCall)
+                .buttonStyle(.carvisSecondary)
+                .accessibilityIdentifier("bayModeStartCallFromCall")
+        case .activating:
+            Button("Cancel", action: bay.cancel)
+                .buttonStyle(.carvisSecondary)
+        case .paused:
+            Button("Resume Bay Mode", action: bay.resume)
+                .buttonStyle(.carvisSecondary)
+                .accessibilityIdentifier("bayModeResumeFromCall")
+        case .waiting:
+            Button("End shift", action: bay.disable)
+                .buttonStyle(.carvisSecondary)
+        case .off, .inCall:
+            EmptyView()
         }
     }
 

@@ -393,6 +393,7 @@ struct AccountWorkspaceHome: View {
                     Button("Choose vehicle", action: openGarage)
                         .buttonStyle(.carvisPrimary)
                 }
+                BayModeWorkspaceSection(simulated: store.selectedWorkspace?.simulated == true)
                 CarvisCard(title: "Jobs",
                            detail: "Jobs for this workspace arrive in a coming update. Use Call to ask about a vehicle.")
             }

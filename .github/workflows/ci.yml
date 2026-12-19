@@ -914,6 +914,17 @@ jobs:
             -o /tmp/carvis-dial-tests
           /tmp/carvis-dial-tests
 
+      - name: Bay Mode and wake feasibility
+        run: |
+          swiftc ios/Carvis/Carvis/Assistant/ConversationMachine.swift \
+            ios/Carvis/Carvis/Design/DialState.swift \
+            ios/Carvis/Carvis/Glasses/WakePhraseMatcher.swift \
+            ios/Carvis/Carvis/BayMode/BayModeMachine.swift \
+            ios/Carvis/Carvis/BayMode/WakeFeasibility.swift \
+            ios/Tests/BayModeTests.swift \
+            -o /tmp/carvis-bay-tests
+          /tmp/carvis-bay-tests
+
       - name: V1 contract, sign-in and client
         run: |
           swiftc ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
