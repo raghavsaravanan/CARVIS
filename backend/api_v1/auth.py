@@ -41,6 +41,7 @@ BINDS_PER_SECOND = 5  # all users together
 TOOL_CALLS_PER_MINUTE = 60  # per Vapi call (M2 B5d)
 TOOL_REQUESTS_PER_SECOND = 20  # all Vapi calls together
 EXPORTS_PER_MINUTE = 2  # per user (M2 B8d)
+QUESTIONS_PER_MINUTE = 20  # per user, typed questions (M4-5)
 ACCOUNT_REQUESTS_PER_MINUTE = 10  # per user: deletion, its state, restore, members and naming an owner together (M2 B8c)
 GATE_STATEMENT_TIMEOUT_MS = 1500
 GATE_LOCK_TIMEOUT_MS = 500
@@ -170,12 +171,13 @@ class V1Runtime:
     export_limit: PerMinute = field(default_factory=lambda: PerMinute(EXPORTS_PER_MINUTE))  # M2 B8d
     export_running: asyncio.Lock = field(default_factory=asyncio.Lock)  # one export at a time in this process
     account_limit: PerMinute = field(default_factory=lambda: PerMinute(ACCOUNT_REQUESTS_PER_MINUTE))  # M2 B8c
+    question_limit: PerMinute = field(default_factory=lambda: PerMinute(QUESTIONS_PER_MINUTE))  # M4-5
     # The version 2 ingress: a vapi.client.VapiClient. No setting builds one before live validation (M2 B5e); until then
     # only tests set it. Without it a call can be neither started nor bound, and /vapi-tool is the legacy handler.
     vapi: object | None = None
     # The head that the Brain's answers expect: CARVIS_BRAIN_PIN (settings.load_brain_pin; protocol 13, section 1), the switch
-    # of B7f, off by default. Without it every question of a synthetic workspace is brain_unavailable (S0). It is used only by
-    # version 2 of /vapi-tool, which needs ``vapi`` above (B5e).
+    # of B7f, off by default. Without it every question of a synthetic workspace is brain_unavailable (S0). It is used by
+    # version 2 of /vapi-tool, which needs ``vapi`` above (B5e), and by typed questions (M4-5), which do not.
     brain_pin: str | None = None
 
     async def close(self) -> None:
