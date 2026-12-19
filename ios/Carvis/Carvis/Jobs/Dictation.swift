@@ -75,6 +75,8 @@ nonisolated enum DictationRefusal: Equatable, Sendable {
     case bayModeHoldsAudio
     case alreadyListening
     case noReadBack
+    /// A read-back is on screen: confirm it or go back to edit first.
+    case reviewing
 
     var message: String {
         switch self {
@@ -83,6 +85,7 @@ nonisolated enum DictationRefusal: Equatable, Sendable {
         case .bayModeHoldsAudio: "Bay Mode is using the microphone. Pause Bay Mode to dictate, or type."
         case .alreadyListening: "Already listening."
         case .noReadBack: "Voice confirmation works only while the read-back is on screen."
+        case .reviewing: "Confirm this read-back or go back to edit before dictating."
         }
     }
 }
@@ -158,7 +161,8 @@ nonisolated struct DictationMachine: Equatable, Sendable {
     private(set) var readBack: DictationReadBack?
     /// Why the last start did not happen; cleared by the next start.
     private(set) var refusal: DictationRefusal?
-    /// Each start (and each stop) moves to a new session, so a late result from an earlier one is ignored.
+    /// Each start moves to a new session; results are taken only for the current session while it captures, so a late
+    /// result from a stopped one is ignored.
     private(set) var session = 0
 
     var purpose: DictationPurpose? {
@@ -240,6 +244,11 @@ nonisolated struct DictationMachine: Equatable, Sendable {
             return []
 
         case .startDraft(let target):
+            // Not while a read-back is on screen: there, speech can only reach the confirmation window.
+            guard readBack == nil else {
+                refusal = .reviewing
+                return []
+            }
             return begin(.draft(target))
 
         case .openConfirmWindow:
@@ -276,13 +285,11 @@ nonisolated struct DictationMachine: Equatable, Sendable {
 
         case .captureFailed(let reason, let failed):
             guard failed == session, holdsMicrophone else { return [] }
-            session += 1
             state = .unavailable(reason)
             return [.stopCapture]
 
         case .refused(let reason, let refused):
             guard refused == session, case .requestingPermission = state else { return [] }
-            session += 1
             state = .idle
             refusal = reason
             return [.stopCapture]
@@ -295,7 +302,6 @@ nonisolated struct DictationMachine: Equatable, Sendable {
             case .listening(.confirm(let open)):
                 // Only a settled, exact "confirm", on the read-back still on screen, with nothing else holding audio.
                 guard settled, open == readBack, blocker == nil, ConfirmPhrase.matches(text) else { return [] }
-                session += 1
                 state = .idle
                 return [.stopCapture, .confirm(open)]
             default:
@@ -345,11 +351,10 @@ nonisolated struct DictationMachine: Equatable, Sendable {
         return [.startCapture(purpose, session: session, limit: purpose.limit)]
     }
 
-    /// Stops at once from any capturing state. A new session makes every late result from the stopped one ignored.
+    /// Stops at once from any capturing state.
     private mutating func halt() -> [DictationEffect] {
         switch state {
         case .requestingPermission, .listening, .finishing:
-            session += 1
             state = .idle
             return [.stopCapture]
         case .idle, .unavailable:

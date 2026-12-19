@@ -215,6 +215,13 @@ struct DictationTests {
         check(machine.state == .idle, "the read-back stops drafting")
         check(machine.handle(.heard("confirm", settled: true, session: session)) == [],
               "a drafting session's speech never reaches the read-back")
+        // No drafting while a read-back is on screen, so draft speech can never meet a read-back.
+        var reviewing = ready()
+        _ = reviewing.handle(.readBackShown(observationReadBack))
+        check(reviewing.handle(.startDraft(.observation)) == [] && reviewing.refusal == .reviewing,
+              "no dictation into a draft while its read-back is shown")
+        _ = reviewing.handle(.readBackHidden)
+        check(reviewing.handle(.startDraft(.observation)).count == 1, "back to editing: dictation works")
         var summary = dictating(.summary)
         check(summary.0.handle(.heard("done", settled: false, session: summary.1)) == [.fill(.summary, "done")],
               "fills the field it was started for")
