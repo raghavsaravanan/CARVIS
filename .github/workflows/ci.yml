@@ -942,6 +942,15 @@ jobs:
             -o /tmp/carvis-garage-tests
           /tmp/carvis-garage-tests
 
+      - name: Typed questions, answers and refusals
+        run: |
+          swiftc ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+            ios/Tests/AnswerTests.swift \
+            -o /tmp/carvis-answer-tests
+          /tmp/carvis-answer-tests
+
   spacetimedb:
     name: SpacetimeDB module typecheck
     needs: plan

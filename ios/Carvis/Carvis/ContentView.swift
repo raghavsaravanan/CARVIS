@@ -18,6 +18,8 @@ struct ContentView: View {
     @State private var account: SessionStore?
     /// The signed-in Garage of the selected workspace; replaced when the workspace changes.
     @State private var garage: GarageStore?
+    /// Typed questions of the selected workspace, over its Garage's confirmed vehicle.
+    @State private var answers: AnswerStore?
     @Namespace private var zoom
 
     init() {
@@ -72,7 +74,7 @@ struct ContentView: View {
             if store.isReady {
                 AppShell(role: store.role, selection: $tab, garage: garage.map { garage in
                     { AnyView(GarageView(store: garage, simulated: store.selectedWorkspace?.simulated == true)) }
-                }) {
+                }, answers: answers) {
                     AccountWorkspaceHome(store: store, garage: garage) { tab = .garage }
                 }
                 .environment(assistant)
@@ -92,6 +94,7 @@ struct ContentView: View {
         .onOpenURL { url in Task { await store.openURL(url) } }
         .onChange(of: store.isReady ? store.selectedWorkspaceID : nil, initial: true) { _, workspace in
             garage = workspace == nil ? nil : GarageStore(session: store)
+            answers = garage.map { AnswerStore(session: store, garage: $0) }
         }
         .onChange(of: store.role) { _, _ in tab = .workspace }
         .preferredColorScheme(.light)
