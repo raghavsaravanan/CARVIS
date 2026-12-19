@@ -128,6 +128,27 @@ def test_an_account_being_deleted_is_401_and_keeps_its_name(scratch, login, peop
     assert name_of(scratch, people["b"]) == [("Bea",)]
 
 
+
+def test_an_account_that_stops_being_active_mid_request_is_401(scratch, login, people, monkeypatch):
+    """The caller was admitted, then a deletion began before the update ran: no row may change, and the answer is 401,
+    never 200 with the old name (review M4-2b, finding 1)."""
+    import contextlib
+
+    import api_v1.routes as routes
+    assert patch(login, "b", {"display_name": "Bea"}).status_code == 200
+    original = routes.tenant
+
+    @contextlib.asynccontextmanager
+    async def deletion_begins_first(request, caller):
+        admin(scratch, "UPDATE carvis.users SET status = 'deleting', delete_after = now() + interval '30 days' "
+                       f"WHERE id = '{people['b']}' RETURNING id")
+        async with original(request, caller) as session:
+            yield session
+
+    monkeypatch.setattr(routes, "tenant", deletion_begins_first)
+    assert_envelope(patch(login, "b", {"display_name": "Other"}), 401, "unauthorized")
+    assert name_of(scratch, people["b"]) == [("Bea",)]
+
 # --- the database: grant and policy ----------------------------------------------------------------------------------
 
 def test_carvis_app_changes_only_its_own_active_row(scratch, login, people):
