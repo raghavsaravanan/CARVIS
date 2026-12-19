@@ -53,6 +53,19 @@ Implementation note (B8b, 2026-12-17): the same purge sets a feedback comment to
 deletes stored webhook results after 14 days and Idempotency-Key rows after 24 hours (the contract's minimum; no
 document names another). There is no `jobs` table, so "jobs after 30 days" has nothing to purge.
 
+Implementation note (B8c, 2026-12-18): account deletion follows the owner's approval of 2026-12-18 (conditions 7–9).
+A request starts 30 days (720 hours) of grace; restore is possible until the date. An hour after it, the API process
+deletes Vapi's call records and the identity provider's sign-in record, then the user's rows in one transaction.
+*Pseudonymized records* stay: the emptied user row (ID, status, dates; issuer and subject overwritten 24 hours after the
+purge), the personal workspace's row, the memberships and the security log's references to the ID; none names the
+person. A shop's vehicles and snapshots stay with the shop. *Backups* keep purged data until they expire: 14 days for
+the nightly dump, 7 days for Supabase's daily backups. *The deletion credential* is a dedicated identity-provider secret
+key used only by the deletion pass and narrowed in code, because hosted Supabase offers no narrower one (a database role
+limited to `auth.users` is not possible there). Details: [09](../architecture/09-deployment-operations.md) "Account purge"
+and "Privacy"; [03](../architecture/03-data-model.md) "Ownership and deletion". The shop rule of the design replaces the
+proposed text of the owner note of 2026-12-13 below: no offer and acceptance, no closing of a shop; an owner names
+another owner, and a returning member becomes owner only of a shop without another active owner.
+
 Reconciliation
 work is assigned in [`12-m2-roadmap.md`](../architecture/12-m2-roadmap.md) (B5, B8, B10).
 

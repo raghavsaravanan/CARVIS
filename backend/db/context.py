@@ -181,10 +181,16 @@ def snapshot_session(factory: async_sessionmaker[AsyncSession], user: Provisione
     return _session_with(factory, _tenant_context(user, snapshot=True))
 
 
-def _tenant_context(user: ProvisionedUser, snapshot: bool = False) -> TenantContext:
+def account_session(factory: async_sessionmaker[AsyncSession], user: ProvisionedUser):
+    """:func:`tenant_session` that also admits a user whose account is being deleted (M2 B8c): only the three account
+    routes use it, to request, read and restore the deletion."""
+    return _session_with(factory, _tenant_context(user, also=("deleting",)))
+
+
+def _tenant_context(user: ProvisionedUser, snapshot: bool = False, also: tuple[str, ...] = ()) -> TenantContext:
     if not isinstance(user, ProvisionedUser):
         raise TypeError("a tenant transaction takes a ProvisionedUser")
-    if user.status != "active":
+    if user.status != "active" and user.status not in also:
         raise InactivePrincipal("tenant transaction refused for a non-active user")
     return TenantContext(user.user_id, snapshot)
 

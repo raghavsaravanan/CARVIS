@@ -51,6 +51,9 @@ PUBLISHER_ROLE = "carvis_publisher"
 KEEPER_ROLE = "carvis_keeper"
 DECISION_ROLES = (REVIEWER_ROLE, PUBLISHER_ROLE, KEEPER_ROLE)
 MARKER_0016 = "carvis:managed-by-migration:0016"
+# M2 B8c (revision 0019_account_deletion): owns only the four functions of a user's own account and a shop's owners.
+ACCOUNT_ROLE = "carvis_account"
+MARKER_0019 = "carvis:managed-by-migration:0019"
 # Issuer and host roles that may exist on a hosted PostgreSQL (Supabase); they must hold nothing on
 # CARVIS objects (ADR-0002). Revoked only where they exist.
 ISSUER_ROLES = ("anon", "authenticated", "service_role")
@@ -60,10 +63,24 @@ ISSUER_ROLES = ("anon", "authenticated", "service_role")
 def as_role(connection: Connection, role: str) -> Iterator[None]:
     """Like :func:`as_owner`, for any CARVIS role the login may ``SET ROLE`` to."""
     connection.execute(text(f"SET LOCAL ROLE {role}"))
+    with _resetting(connection):
+        yield
+
+
+@contextmanager
+def _resetting(connection: Connection) -> Iterator[None]:
+    """``RESET ROLE`` afterwards, without hiding an error from inside: a failed statement aborts the transaction, so the
+    reset fails too (``InFailedSqlTransaction``) and would replace the real error. ``SET LOCAL`` ends with the
+    transaction, which then rolls back, so a reset that fails after an error is dropped; the error is raised."""
     try:
         yield
-    finally:
-        connection.execute(text("RESET ROLE"))
+    except BaseException:
+        try:
+            connection.execute(text("RESET ROLE"))
+        except Exception:  # noqa: BLE001 - the transaction is aborted; the original error matters
+            pass
+        raise
+    connection.execute(text("RESET ROLE"))
 
 
 @contextmanager
@@ -74,7 +91,5 @@ def as_owner(connection: Connection) -> Iterator[None]:
     login before Alembic updates the version table, which ``carvis_owner`` has no rights on.
     """
     connection.execute(text(f"SET LOCAL ROLE {OWNER_ROLE}"))
-    try:
+    with _resetting(connection):
         yield
-    finally:
-        connection.execute(text("RESET ROLE"))

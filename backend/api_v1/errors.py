@@ -94,10 +94,15 @@ CONVERSATION_ENDED = ErrorCode("conversation_ended", 409, False, "The conversati
 STALE_GENERATION = ErrorCode("stale_generation", 409, False, "This call is over. Start a new one.")
 BIND_CONFLICT = ErrorCode("bind_conflict", 409, False, "This call cannot be connected.")
 BIND_UNVERIFIED = ErrorCode("bind_unverified", 403, True, "The call could not be confirmed. Try again.")
+# M2 B8c
+SHOP_NEEDS_OWNER = ErrorCode("shop_needs_owner", 409, False,
+                             "You are the only owner of a shop that others use. Make one of them an owner first.")
+ACCOUNT_DELETION_STARTED = ErrorCode("account_deletion_started", 409, False,
+                                     "The account can no longer be restored.")
 DOMAIN_CODES = (VIN_INVALID, VEHICLE_VIN_EXISTS, VEHICLE_ARCHIVED_VIN, VEHICLE_ARCHIVED, VEHICLE_NOT_ARCHIVED,
                 VEHICLE_VERSION_CONFLICT, IDEMPOTENCY_KEY_REUSED, DECODER_UNAVAILABLE, FEEDBACK_EXISTS,
                 SNAPSHOT_STALE, CONVERSATION_CONFLICT, CONVERSATION_ENDED, STALE_GENERATION, BIND_CONFLICT,
-                BIND_UNVERIFIED, FEEDBACK_COMMENT_DISABLED)
+                BIND_UNVERIFIED, FEEDBACK_COMMENT_DISABLED, SHOP_NEEDS_OWNER, ACCOUNT_DELETION_STARTED)
 _BY_STATUS = {code.status: code for code in CODES}
 
 # Reason codes are for logs only, never for the response body.
@@ -120,7 +125,10 @@ REASONS = ("v1_not_started", "auth_unconfigured", "database_unconfigured", "miss
            # M2 B8b
            "feedback_comment_disabled",
            # M2 B8d
-           "export_rate_limited", "export_busy", "export_failed")
+           "export_rate_limited", "export_busy", "export_failed",
+           # M2 B8c
+           "shop_needs_owner", "account_deletion_started", "account_rate_limited", "workspace_not_found", "not_owner",
+           "member_not_found")
 register_values("reason", REASONS)
 
 

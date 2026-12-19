@@ -294,7 +294,7 @@ def test_every_drift_of_the_worker_and_the_cascade_role_is_reported(scratch, hea
          ["table_privileges:carvis_cascade:turns", "unexpected_access:carvis_cascade:carvis.turns"]),
         (["REVOKE UPDATE (end_reason) ON carvis.calls FROM carvis_cascade"], ["table_privileges:carvis_cascade:calls"]),
         (["CREATE POLICY extra ON carvis.users FOR SELECT TO carvis_cascade USING (true)"],
-         ["unexpected_access:carvis_cascade:carvis.users"]),
+         ["unexpected_access:carvis_cascade:carvis.users", "unexpected_policy:users:extra"]),  # exact since M2 B8c
         (["GRANT SELECT ON carvis_migrations.alembic_version TO carvis_cascade"],
          ["unexpected_access:carvis_cascade:carvis_migrations.alembic_version"]),
         (["REVOKE USAGE ON SCHEMA carvis FROM carvis_cascade"], ["schema_privileges:carvis_cascade"]),

@@ -523,7 +523,9 @@ def create_workspace(file: Workspace) -> Counter[bool]:
                 _put(connection, "brain_scopes",
                      {"id": file.scope_id, "kind": "workspace", "workspace_id": file.workspace_id, "synthetic": True})]
         done += [_put(connection, "memberships", {"workspace_id": file.workspace_id, **member.model_dump()},
-                      ("workspace_id", "user_id")) for member in file.members]
+                      ("workspace_id", "user_id"))
+                 # Owners first: from 0019 a member joins only a shop that already has an active owner (M2 B8c).
+                 for member in sorted(file.members, key=lambda member: member.role != "owner")]
     return Counter(done)
 
 
