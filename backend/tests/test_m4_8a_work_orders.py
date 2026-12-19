@@ -286,6 +286,10 @@ def test_create_a_technician_only_for_itself_a_manager_for_anyone(scratch, shops
     assert job(scratch, p, "t", "t")  # a confirmed draft of its own
     for assignee in ("u", None):
         refused(lambda: job(scratch, p, "t", assignee), "42501")
+        # Without RETURNING the read policy is not applied: the insert policy alone refuses.
+        refused(lambda: run(scratch, p, "t", "INSERT INTO carvis.work_orders (workspace_id, vehicle_id, title, "
+                                             f"assignee_user_id, created_by) VALUES ('{p['s1']}', '{p['v1']}', 'x', "
+                                             f"{repr(p[assignee]) if assignee else 'NULL'}, '{p['t']}')"), "42501")
     refused(lambda: job(scratch, p, "t", "t", created_by="o"), "42501")
     refused(lambda: job(scratch, p, "o", "t", created_by="t"), "42501")  # a manager inserts only as itself
     for assignee in ("t", "u", "a", None):
@@ -466,6 +470,8 @@ def test_observations_are_read_with_their_job_and_acknowledged_by_a_manager_once
     assert run(scratch, p, "x", ack.format(by=p["x"])) is None
     refused(lambda: run(scratch, p, "a", ack.format(by=p["o"])), "42501")  # only as itself
     refused(lambda: run(scratch, p, "a", f"UPDATE carvis.observations SET text = 'x' WHERE id = '{note}'"), "42501")
+    refused(lambda: run(scratch, p, "a", f"UPDATE carvis.observations SET text = 'x', acknowledged_by = '{p['a']}' "
+                                         f"WHERE id = '{note}'"), "42501")  # not with the acknowledgment either
     assert run(scratch, p, "a", ack.format(by=p["a"])) is not None  # the trigger sets the time
     assert run(scratch, p, "o", ack.format(by=p["o"])) is None  # once
     assert admin(scratch, f"SELECT acknowledged_by::text FROM carvis.observations WHERE id = '{note}'") == [(p["a"],)]
@@ -545,8 +551,20 @@ def test_the_purges_policies_admit_only_due_rows_and_only_removal(scratch, shops
     done_t, done_u = started(scratch, p, "t"), started(scratch, p, "u")
     update(scratch, p, "t", done_t, "status = 'completed', completion_summary = 'T'")
     update(scratch, p, "u", done_u, "status = 'completed', completion_summary = 'U'")
+    handed = started(scratch, p, "t")  # completed by t, with its summary, then assigned to u
+    update(scratch, p, "t", handed, "status = 'completed', completion_summary = 'S'")
+    update(scratch, p, "o", handed, f"assignee_user_id = '{p['u']}'")
     due(scratch, p["t"])
     maintenance = {"role": "carvis_maintenance"}
+    # It sees only the due user's rows (and, of work orders, unassigned ones), by their key columns.
+    assert run(scratch, p, "o", "SELECT author_user_id FROM carvis.observations", rows=True, **maintenance) == [
+        (uuid.UUID(p["t"]),)]
+    assert sorted(str(r[1]) for r in run(scratch, p, "o", "SELECT completed_by, assignee_user_id FROM carvis.work_orders",
+                                         rows=True, **maintenance)) == sorted([p["t"], p["t"], p["u"]])
+    # Readable through its due completer, but its assignment moves to nobody else.
+    refused(lambda: run(scratch, p, "o", f"UPDATE carvis.work_orders SET assignee_user_id = '{p['o']}' "
+                                         f"WHERE id = '{handed}'", **maintenance), "42501")
+    assert row(scratch, handed)["assignee_user_id"] == uuid.UUID(p["u"])
     refused(lambda: run(scratch, p, "o", "UPDATE carvis.observations SET text = 'x'", **maintenance), "42501")
     run(scratch, p, "o", "UPDATE carvis.observations SET text = NULL", **maintenance)
     assert admin(scratch, "SELECT id::text FROM carvis.observations WHERE text IS NULL") == [(note_t,)]

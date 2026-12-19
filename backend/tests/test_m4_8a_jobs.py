@@ -210,6 +210,8 @@ def test_observations_complete_and_reopen_refusals(scratch, login, shops):
                          {"version": 2, "confirmed": True, "summary": "x" * 1001}), 422, "validation_failed")
     assert call(login, "o", "POST", f"/v1/jobs/{begun}/complete", {"version": 2, "confirmed": True}).json()[
         "completed_by"] == p["o"]  # a manager completes another's job, as itself
+    for body in ({"version": 3, "confirmed": True}, {"version": 3, "confirmed": True, "summary": "again"}):
+        assert_envelope(call(login, "o", "POST", f"/v1/jobs/{begun}/complete", body), 409, "job_state_conflict")
     assert_envelope(call(login, "t", "POST", f"/v1/jobs/{begun}/reopen", {"version": 2}), 409, "job_version_conflict")
 
 
