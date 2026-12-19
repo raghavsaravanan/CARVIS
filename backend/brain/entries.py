@@ -6,12 +6,21 @@ may ``SET ROLE carvis_loader`` and nothing else; ``CARVIS_ENV`` unset means prod
     python -m brain.entries build DRAFT ENTRY --scope ID [--document ENTRY0]
     python -m brain.entries load ENTRY
     python -m brain.entries workspace FILE [--new --name NAME --owner USER_ID ... [--member USER_ID ...]]
+    python -m brain.entries jobs FILE --workspace ID --manager USER_ID --technician USER_ID
 
 - A **draft** (``carvis-draft/1``) is what a person writes, with local names. ``build`` gives everything an ID, once, and
   writes the **entry file** (``carvis-entry/1``): exactly the rows to insert. It is never changed afterwards, so loading it
   again, after a restore too, puts back the missing rows with the same IDs and digests.
 - What is loaded is ``pending``: nothing reads it yet. Only synthetic sources can enter (decision D-20), and a file can only
   use vocabulary that a reviewed migration added.
+- A **jobs file** (``carvis-shop-jobs/1``, M4-8c; ``brain/fixtures/simmotors-shop.jobs.json``) is a fixture shop's first
+  fictional vehicles, work orders and observations, by local names and without people: ``jobs`` loads it into a fixture
+  shop (synthetic, not a demonstration shop; made by ``workspace``), with ``--manager`` (an owner or admin of the shop)
+  as the creator of every job and the one who acknowledges, and ``--technician`` (a ``member``) as the assignee who
+  starts, observes and completes. Each vehicle gets a confirmed snapshot, and each job its ``work_order_events``. The IDs
+  are derived from the shop's ID and the local names, so loading again puts back the missing rows with the same IDs; a
+  snapshot's ID is the database's, and the vehicle's first snapshot is used again. A real shop, a demonstration shop and a
+  personal workspace are refused, by this command and by the database (migration 0023).
 - Every command is all or nothing. Output names IDs, local names, fields and constraints, never content.
 
 Exit status: 0 done, 1 refused, 2 usage or configuration error.
@@ -28,12 +37,13 @@ import sys
 import time
 from collections import Counter
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from typing import Annotated, Any, Iterator, Literal, TypeVar
-from uuid import UUID
+from uuid import UUID, uuid5
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 from brain.contracts import BODIES, Evidence, EvidenceError, Key, Kind, Role, parse, serialize, table_cells
 
@@ -206,6 +216,84 @@ class Workspace(_Model):
             raise ValueError("a user is named twice")
         if not any(member.role == "owner" for member in self.members):
             raise ValueError("no owner")
+        return self
+
+
+Moment = AwareDatetime
+
+
+class FixtureVehicle(_Model):
+    """A fictional vehicle (D-20: no VIN, the reserved make)."""
+    name: Key
+    year: Annotated[int, Field(ge=1900, le=2100)]
+    make: Literal["SimMotors"]
+    model: _text(64)
+    trim: _text(100) | None = None
+    engine: _text(100) | None = None
+    transmission: _text(100) | None = None
+    drivetrain: _text(100) | None = None
+
+
+class FixtureObservation(_Model):
+    """Sent by the technician; acknowledged by the manager when ``acknowledged_at`` is given."""
+    name: Key
+    text: _text(500)
+    created_at: Moment
+    acknowledged_at: Moment | None = None
+
+
+class FixtureJob(_Model):
+    """Created by the manager and assigned to the technician, who starts and completes it; the manager cancels."""
+    name: Key
+    vehicle: Key
+    title: _text(120)
+    reference: _text(40) | None = None
+    status: Literal["scheduled", "in_progress", "completed", "cancelled"]
+    created_at: Moment
+    started_at: Moment | None = None
+    completed_at: Moment | None = None
+    cancelled_at: Moment | None = None
+    completion_summary: _text(1000) | None = None
+    observations: tuple[FixtureObservation, ...] = Field(default=(), max_length=20)
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        now, started = datetime.now(timezone.utc), self.started_at is not None
+        if (self.status in ("in_progress", "completed") and not started) or (self.status == "scheduled" and started):
+            raise ValueError("started_at does not fit the status")
+        if (self.completed_at is not None) != (self.status == "completed"):
+            raise ValueError("completed_at does not fit the status")
+        if (self.cancelled_at is not None) != (self.status == "cancelled"):
+            raise ValueError("cancelled_at does not fit the status")
+        if self.completion_summary is not None and self.status != "completed":
+            raise ValueError("only a completed job has a summary")
+        if self.observations and not started:
+            raise ValueError("only a started job has observations")
+        end = self.completed_at or self.cancelled_at or now
+        steps = [self.created_at, *([self.started_at] if started else []), end]
+        if any(a > b for a, b in zip(steps, steps[1:])) or end > now:
+            raise ValueError("the times are out of order or in the future")
+        for observation in self.observations:
+            acknowledged = observation.acknowledged_at
+            if not steps[-2] <= observation.created_at <= end or (
+                    acknowledged is not None and not observation.created_at <= acknowledged <= now):
+                raise ValueError("an observation's times are out of order or in the future")
+        return self
+
+
+class Jobs(_Model):
+    schema_: Literal["carvis-shop-jobs/1"] = Field(alias="schema")
+    vehicles: tuple[FixtureVehicle, ...] = Field(min_length=1, max_length=20)
+    jobs: tuple[FixtureJob, ...] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def _named(self):
+        names = [v.name for v in self.vehicles] + [j.name for j in self.jobs] + [
+            o.name for j in self.jobs for o in j.observations]
+        if len(set(names)) != len(names):
+            raise ValueError("a name is used twice")
+        if not {job.vehicle for job in self.jobs} <= {vehicle.name for vehicle in self.vehicles}:
+            raise ValueError("a job names an unknown vehicle")
         return self
 
 
@@ -529,6 +617,100 @@ def create_workspace(file: Workspace) -> Counter[bool]:
     return Counter(done)
 
 
+MANAGERS = ("owner", "admin")
+
+
+def fixture_id(workspace: UUID, kind: str, *names: str) -> UUID:
+    """The ID of a row of a jobs file in this shop: the same each time, another in another shop."""
+    return uuid5(workspace, "/".join(("carvis-shop-jobs/1", kind, *names)))
+
+
+def _snapshot(connection: Any, workspace: UUID, vehicle: UUID) -> tuple[UUID, bool]:
+    """The vehicle's first snapshot, or a new one: ``vehicle_snapshots_confirm`` sets its ID, confirmer and time."""
+    import psycopg
+
+    try:
+        found = connection.execute("SELECT id FROM carvis.vehicle_snapshots WHERE workspace_id = %s AND vehicle_id = %s "
+                                   "ORDER BY confirmed_at, id LIMIT 1", (workspace, vehicle)).fetchone()
+        if found is not None:
+            return found[0], False
+        return connection.execute(
+            "INSERT INTO carvis.vehicle_snapshots (vehicle_id, vehicle_version) SELECT v.id, v.version "
+            "FROM carvis.vehicles AS v WHERE v.id = %s RETURNING id", (vehicle,)).fetchone()[0], True
+    except psycopg.Error as error:
+        raise Refused(f"vehicle_snapshots of {vehicle}: {_code(error)}") from None
+
+
+def _events(job: FixtureJob, ids: dict[str, UUID], manager: UUID, technician: UUID) -> list[tuple]:
+    """``(kind, actor, at, observation)`` of a job, as the API would have written them."""
+    events = [("created", manager, job.created_at, None)]
+    if job.started_at is not None:
+        events.append(("started", technician, job.started_at, None))
+    for observation in job.observations:
+        events.append(("observation_sent", technician, observation.created_at, ids[observation.name]))
+        if observation.acknowledged_at is not None:
+            events.append(("observation_acknowledged", manager, observation.acknowledged_at, ids[observation.name]))
+    if job.completed_at is not None:
+        events.append(("completed", technician, job.completed_at, None))
+    if job.cancelled_at is not None:
+        events.append(("cancelled", manager, job.cancelled_at, None))
+    return events
+
+
+def load_jobs(file: Jobs, workspace: UUID, manager: UUID, technician: UUID) -> Counter[bool]:
+    """A jobs file in a fixture shop, or whatever of it is missing (module text)."""
+    import psycopg
+
+    if manager == technician:
+        raise UsageError("--manager and --technician must be two people.")
+    with _loading(workspace) as connection:
+        # The snapshot's confirmer is app.user_id; the assignee trigger reads the shop's members through app.workspace_ids.
+        connection.execute("SELECT pg_catalog.set_config('app.user_id', %s, true), "
+                           "pg_catalog.set_config('app.workspace_ids', %s, true)", (str(manager), "{" + str(workspace) + "}"))
+        try:
+            shop = connection.execute("SELECT 1 FROM carvis.workspaces WHERE id = %s AND kind = 'shop' AND synthetic "
+                                      "AND NOT demonstration", (workspace,)).fetchone()
+            roles = dict(connection.execute("SELECT user_id, role FROM carvis.memberships WHERE workspace_id = %s",
+                                            (workspace,)).fetchall())
+        except psycopg.Error as error:
+            raise Refused(f"workspace {workspace}: {_code(error)}") from None
+        if shop is None:
+            raise Refused(f"workspace {workspace}: not a fixture shop (synthetic, not a demonstration shop)")
+        if roles.get(manager) not in MANAGERS:
+            raise Refused(f"--manager {manager}: not an owner or admin of the shop")
+        if roles.get(technician) != "member":
+            raise Refused(f"--technician {technician}: not a member of the shop")
+        ids = {vehicle.name: fixture_id(workspace, "vehicle", vehicle.name) for vehicle in file.vehicles}
+        ids |= {job.name: fixture_id(workspace, "job", job.name) for job in file.jobs}
+        ids |= {o.name: fixture_id(workspace, "observation", o.name) for job in file.jobs for o in job.observations}
+        done, snapshots = [], {}
+        for vehicle in file.vehicles:
+            done.append(_put(connection, "vehicles", {"id": ids[vehicle.name], "workspace_id": workspace,
+                                                      **vehicle.model_dump(exclude={"name"})}))
+            snapshots[vehicle.name], added = _snapshot(connection, workspace, ids[vehicle.name])
+            done.append(added)
+        for job in file.jobs:
+            done.append(_put(connection, "work_orders", {
+                "id": ids[job.name], "workspace_id": workspace, "vehicle_id": ids[job.vehicle],
+                "vehicle_snapshot_id": snapshots[job.vehicle] if job.started_at is not None else None,
+                "title": job.title, "reference": job.reference, "assignee_user_id": technician, "status": job.status,
+                "created_by": manager, "created_at": job.created_at, "started_at": job.started_at,
+                "completed_at": job.completed_at, "completed_by": technician if job.completed_at else None,
+                "completion_summary": job.completion_summary}))
+            for observation in job.observations:
+                done.append(_put(connection, "observations", {
+                    "id": ids[observation.name], "workspace_id": workspace, "work_order_id": ids[job.name],
+                    "author_user_id": technician, "text": observation.text, "created_at": observation.created_at,
+                    "acknowledged_by": manager if observation.acknowledged_at else None,
+                    "acknowledged_at": observation.acknowledged_at}))
+            for kind, actor, at, observation in _events(job, ids, manager, technician):
+                done.append(_put(connection, "work_order_events", {
+                    "id": fixture_id(workspace, "event", job.name, kind, *([str(observation)] if observation else [])),
+                    "workspace_id": workspace, "work_order_id": ids[job.name], "kind": kind, "actor_user_id": actor,
+                    "at": at, "observation_id": observation}))
+    return Counter(done)
+
+
 # --- Commands --------------------------------------------------------------------------------------------------------
 
 def _arguments(argv: list[str] | None) -> argparse.Namespace:
@@ -547,6 +729,11 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     command.add_argument("--name")
     command.add_argument("--owner", type=UUID, action="append", default=[])
     command.add_argument("--member", type=UUID, action="append", default=[])
+    command = commands.add_parser("jobs", help="load a jobs file into a fixture shop, or what of it is missing")
+    command.add_argument("file", type=Path)
+    command.add_argument("--workspace", type=UUID, required=True, help="the fixture shop")
+    command.add_argument("--manager", type=UUID, required=True, help="an owner or admin of the shop")
+    command.add_argument("--technician", type=UUID, required=True, help="a member of the shop")
     arguments = parser.parse_args(argv)
     if arguments.command == "workspace" and (
             not (arguments.name and arguments.owner) if arguments.new else
@@ -573,8 +760,12 @@ def run(argv: list[str] | None = None) -> str:
             raise Refused(_problem(error)) from None
         _write_new(arguments.file, file)
         return f"workspace {file.workspace_id}, scope {file.scope_id}"
-    done = load(read(arguments.entry, Entry)[0]) if arguments.command == "load" else create_workspace(
-        read(arguments.file, Workspace)[0])
+    if arguments.command == "jobs":
+        done = load_jobs(read(arguments.file, Jobs)[0], arguments.workspace, arguments.manager, arguments.technician)
+    elif arguments.command == "load":
+        done = load(read(arguments.entry, Entry)[0])
+    else:
+        done = create_workspace(read(arguments.file, Workspace)[0])
     return f"rows added: {done[True]}, already there: {done[False]}"
 
 

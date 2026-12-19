@@ -162,6 +162,21 @@ phone-supplied reasons, caller-chosen IDs or exception messages. Uvicorn's own a
   Keep the workspace and entry files: they hold the IDs, and running the last two commands again restores missing rows
   and changes nothing else. `build` and `--new` never overwrite a file. Only synthetic sources are accepted.
 
+## Loading a fixture shop's jobs (M4-8c)
+
+A fixture shop (synthetic, not a demonstration shop) gets its first fictional vehicles, jobs, observations and events
+from `brain/fixtures/simmotors-shop.jobs.json`, with the same operator login (migration `0023_fixture_jobs`). Make the
+shop with `workspace … --new --owner <manager> --member <technician>` as above, then from `backend/`:
+
+```bash
+CARVIS_LOADER_DATABASE_URL=postgresql://… ../.venv/bin/python -m brain.entries jobs brain/fixtures/simmotors-shop.jobs.json --workspace <workspace ID> --manager <owner or admin user ID> --technician <member user ID>
+```
+
+The manager creates every job and acknowledges; the technician is assigned, starts, observes and completes. The file
+holds no IDs and no people: the row IDs come from the shop's ID and the file's names, so running it again restores
+missing rows with the same IDs and changes nothing else. A real shop, a demonstration shop and a personal workspace are
+refused, and so is a file that breaks a rule, with nothing written.
+
 ## Ingesting a document (M2 B7b-2)
 
 `python -m brain.ingestion` turns an original into a draft for `brain.entries build`; it needs no database. From `backend/`:
