@@ -2,8 +2,8 @@ import Foundation
 import Observation
 
 /// Typed questions on the Call tab over `/v1` (roadmap 15, M4-6a): the conversation of the confirmed vehicle and
-/// one question at a time. The text shown is the reply's own; nothing is composed here. Voice stays on its existing
-/// path (M4-6b moves it to `/v1`).
+/// one question at a time. The text shown is the reply's own; nothing is composed here. With the `/v1` voice switch on
+/// (M4-6b, `V1VoiceBackend`), voice calls go on the same conversation; off, voice keeps its legacy path.
 @Observable
 @MainActor
 final class AnswerStore {
@@ -38,6 +38,29 @@ final class AnswerStore {
     func retry() async {
         guard let pending = machine.retry() else { return }
         await send(pending)
+    }
+
+    // MARK: Voice (M4-6b)
+
+    /// The conversation a `/v1` voice call goes on: the same one typed questions use, for the confirmed snapshot.
+    func voiceConversationID() async throws -> String {
+        guard let active = garage.active, let vehicle = garage.activeVehicle, active.vehicleID == vehicle.id else {
+            throw V1VoiceError(QuestionProblem(message: "Choose and confirm the vehicle in Garage first.", next: .reconfirmVehicle))
+        }
+        do {
+            return try await openConversation(snapshotID: active.snapshotID)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            let mapped = V1VoiceError.conversation(error as? V1.Failure ?? .transport)
+            await follow(mapped.problem.next)
+            throw mapped
+        }
+    }
+
+    /// A call failure's consequence, as for a typed question: a new conversation, the Garage, or signing out.
+    func voiceFailed(_ error: V1VoiceError) async {
+        await follow(error.problem.next)
     }
 
     // MARK: Private
@@ -90,7 +113,11 @@ final class AnswerStore {
 
     private func fail(_ problem: QuestionProblem, _ pending: TypedQuestionMachine.Pending) async {
         machine.fail(problem, for: pending)
-        switch problem.next {
+        await follow(problem.next)
+    }
+
+    private func follow(_ next: QuestionProblem.Next) async {
+        switch next {
         case .signedOut:
             await session.handle(.unauthorized)
         case .newConversation:

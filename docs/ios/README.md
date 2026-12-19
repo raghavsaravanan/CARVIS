@@ -85,7 +85,8 @@ The approved CARVIS design ([roadmap 15](../architecture/15-m4-m5-roadmap.md)) l
 
 The app opens on a four-tab shell (Workspace, Garage, Call, History; `Views/Shell/`). Workspace still hosts the
 dashboard below. Garage and History say they arrive with sign-in. Call drives the existing conversation coordinator
-unchanged. In-call mute is shown as unavailable until the machine supports it (M4-6). Debug builds accept
+unchanged. In-call mute (M4-6b) goes through `ConversationMachine`: legal only in a connected call, shown on the dial
+as Muted, never blocking End call, and cleared when the call ends or fails. Debug builds accept
 `-carvisInitialTab call` (or `garage`, `history`) to open on a tab for simulator screenshots.
 
 ## CARVIS accounts (M4-3)
@@ -115,9 +116,24 @@ Only the public project URL and the publishable key are in the app; the backend 
   empty values stay unknown. Confirming sends the version on screen and makes that snapshot the active vehicle on
   this device. Any edit or restore needs a new confirmation. Each 409 says what happened, and a version conflict
   reloads the vehicle, so the technician confirms what they now see. An existing VIN offers to open that vehicle.
-- Not yet on `/v1`: Call (M4-6), History (M4-7). The deletion status after a 401 comes with M4-7.
+- Voice over `/v1` (M4-6b), **off by default and unvalidated until release gate B5e**: a Debug build with
+  `CARVIS_V1_VOICE=YES` (`xcodebuild … CARVIS_V1_VOICE=YES`; the "Use this Mac's backend (Debug)" phase writes
+  `CarvisV1Voice`, read once at launch) sends voice calls through `V1VoiceBackend`. The call goes on the conversation
+  typed questions use (the Garage-confirmed snapshot). `POST /v1/conversations/{id}/calls` is sent once, with no
+  `Idempotency-Key`, and never retried automatically; Vapi starts with exactly the reply's `vapi_variables` as
+  `variableValues` (no metadata, no other override, so a question said with the wake phrase is delivered as a message
+  after the route check rather than through `firstMessageMode`); `POST /v1/calls/{id}/bind` follows only after Vapi
+  reports the call connected, and the call counts as connected only once bound; End sends `POST /v1/calls/{id}/end`.
+  The nonce is held in memory for the whole call (in the call's `variableValues`, as the contract puts it in
+  `vapi_variables`, and in its binding), never written to disk or logged; the descriptions, debug descriptions and
+  dumps of `ConversationCall`, `CallBinding`, `V1.CallStart` and `V1.BindBody` redact it. A 503 (`ingress_not_v2` until
+  B5e) says voice is unavailable while typed questions stay; `conversation_ended`, `snapshot_stale`,
+  `vehicle_archived`, `stale_generation`, `bind_conflict`, 403 `bind_unverified` and 429 each have their own copy.
+  Without the setting, voice keeps the legacy `/conversation/sessions` path unchanged.
+- Not yet on `/v1`: History (M4-7). The deletion status after a 401 comes with M4-7.
 
-Pure checks: `ios/Tests/V1ContractTests.swift` and `ios/Tests/GarageTests.swift` (in `scripts/verify.sh` and CI).
+Pure checks: `ios/Tests/V1ContractTests.swift`, `ios/Tests/GarageTests.swift`, `ios/Tests/AnswerTests.swift` and
+`ios/Tests/V1CallTests.swift` (in `scripts/verify.sh` and CI).
 
 ## Bay Mode (M4-11)
 

@@ -95,6 +95,8 @@ struct ContentView: View {
         .onChange(of: store.isReady ? store.selectedWorkspaceID : nil, initial: true) { _, workspace in
             garage = workspace == nil ? nil : GarageStore(session: store)
             answers = garage.map { AnswerStore(session: store, garage: $0) }
+            // Voice over /v1 uses the same conversation as typed questions; only read with the M4-6b switch on.
+            assistant.v1Voice = answers.map { V1VoiceBackend(answers: $0, client: store.client) }
         }
         .onChange(of: store.role) { _, _ in tab = .workspace }
         .preferredColorScheme(.light)
@@ -174,7 +176,7 @@ private struct PhoneCallBar: View {
             Image(systemName: "waveform")
                 .foregroundStyle(Theme.accent)
                 .accessibilityHidden(true)
-            Text(assistant.phoneCallState.title)
+            Text(assistant.isCallMuted ? "Muted" : assistant.phoneCallState.title)
                 .font(.subheadline.weight(.semibold))
                 .lineLimit(1)
             Spacer(minLength: 0)

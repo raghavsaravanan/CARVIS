@@ -3,7 +3,6 @@ import Foundation
 // Small contract stand-ins let the controller run on macOS without Vapi, Meta, or AVAudioSession.
 struct Vehicle: Equatable, Sendable { let model: String }
 struct ConversationHandle: Equatable, Sendable { let sessionID: String; let deviceToken: String }
-struct ConversationCall: Sendable { let generation: Int; let variableValues: [String: String] }
 struct ConversationState: Sendable { let summary: String }
 struct ConversationAPIError: LocalizedError { let status: Int; var errorDescription: String? { "server error" } }
 
@@ -78,12 +77,60 @@ actor FakeBackend: VoiceSessionBackend {
         started.append(openingQuestion)
         return ConversationCall(generation: started.count, variableValues: ["vehicle": "server verified"])
     }
-    func bindCall(_ handle: ConversationHandle, generation: Int, vapiCallID: String) async throws {
+    func bindCall(_ handle: ConversationHandle, call: ConversationCall, vapiCallID: String) async throws {
         if let bindError { throw bindError }
         bindings.append(vapiCallID)
     }
-    func endCall(_ handle: ConversationHandle, generation: Int, reason: String) async throws { ended.append(generation) }
+    func endCall(_ handle: ConversationHandle, call: ConversationCall, reason: String) async throws { ended.append(call.generation) }
     func state(_ handle: ConversationHandle) async throws -> ConversationState { ConversationState(summary: "server") }
+}
+
+/// The `/v1` backend (M4-6b) as the controller sees it: a start that carries a call ID and a nonce, held or failed on
+/// demand, a bind and an end by call ID. Errors are the app's own `V1VoiceError` (V1Calls.swift).
+actor FakeV1Backend: VoiceSessionBackend {
+    static let nonce = "n0nce-secret-value-0000000000000000000000000"
+    var startError: Error?
+    var bindError: Error?
+    var holdStart = false
+    var holdBind = false
+    var startContinuation: CheckedContinuation<Void, Never>?
+    var bindContinuation: CheckedContinuation<Void, Never>?
+    var startCount = 0
+    var bindings: [(callID: String, nonce: String, vapiCallID: String)] = []
+    var bindAttempts = 0
+    var ended: [String] = []
+    func configure(startError: Error? = nil, bindError: Error? = nil, holdStart: Bool = false, holdBind: Bool = false) {
+        self.startError = startError
+        self.bindError = bindError
+        self.holdStart = holdStart
+        self.holdBind = holdBind
+    }
+    var startHeld: Bool { startContinuation != nil }
+    var bindHeld: Bool { bindContinuation != nil }
+    func releaseStart() { startContinuation?.resume(); startContinuation = nil }
+    func releaseBind() { bindContinuation?.resume(); bindContinuation = nil }
+    func createSession(ownerName: String, vehicle: Vehicle) async throws -> ConversationHandle {
+        ConversationHandle(sessionID: "conv-1", deviceToken: "")
+    }
+    func updateVehicle(_ handle: ConversationHandle, vehicle: Vehicle) async throws {}
+    func startCall(_ handle: ConversationHandle, openingQuestion: String?) async throws -> ConversationCall {
+        startCount += 1
+        if holdStart { await withCheckedContinuation { startContinuation = $0 } }
+        if let startError { throw startError }
+        let id = "call-\(startCount)"
+        return ConversationCall(generation: startCount, variableValues: ["carvis_call_id": id, "bind_nonce": Self.nonce],
+                                binding: CallBinding(callID: id, nonce: Self.nonce))
+    }
+    func bindCall(_ handle: ConversationHandle, call: ConversationCall, vapiCallID: String) async throws {
+        bindAttempts += 1
+        if holdBind { await withCheckedContinuation { bindContinuation = $0 } }
+        if let bindError { throw bindError }
+        bindings.append((call.binding!.callID, call.binding!.nonce, vapiCallID))
+    }
+    func endCall(_ handle: ConversationHandle, call: ConversationCall, reason: String) async throws {
+        ended.append(call.binding!.callID)
+    }
+    func state(_ handle: ConversationHandle) async throws -> ConversationState { throw V1.Failure.notFound }
 }
 
 @main
@@ -312,6 +359,158 @@ struct VoiceSessionControllerTests {
             check(glassesRoute.acquired == 1, "glasses path can start again")
             controller.shutdown()
         }
+        await v1Checks(vehicle: vehicle)
         print("\(checks) voice session controller checks passed")
+    }
+
+    /// Lets queued main-actor work run, to check that something did not happen.
+    static func settle() async {
+        for _ in 0..<200 { await Task.yield() }
+    }
+
+    static func startFailures(_ events: [VoiceSessionEvent]) -> [String] {
+        events.compactMap { if case .startFailed(let reason) = $0 { return reason } else { return nil } }
+    }
+
+    /// M4-6b: the controller over the `/v1` backend fake.
+    static func v1Checks(vehicle: Vehicle) async {
+        // Start once, Vapi gets exactly the server's variables, the bind waits for Vapi to connect, then connected.
+        do {
+            let provider = FakeProvider(), route = FakeRoute(), backend = FakeV1Backend()
+            let controller = VoiceSessionController(provider: provider, route: route)
+            var events: [VoiceSessionEvent] = []
+            var calls: [(String, Int)] = []
+            controller.onEvent = { events.append($0) }
+            controller.onCallStarted = { calls.append(($0.sessionID, $1)) }
+            controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: "torque?")
+            await until { provider.starts == 1 }
+            check(provider.metadata.isEmpty, "v1: no metadata to Vapi")
+            check(Set(provider.overrides.keys) == ["variableValues"], "v1: variableValues and nothing else")
+            check(provider.overrides["variableValues"] as? [String: String]
+                  == ["carvis_call_id": "call-1", "bind_nonce": FakeV1Backend.nonce], "v1: exactly the server's variables")
+            await settle()
+            check(await backend.bindAttempts == 0, "v1: no bind before Vapi connects")
+            check(!events.contains(.connected) && calls.isEmpty, "v1: not connected before the bind")
+            provider.onConnected?()
+            await until { calls.count == 1 }
+            let bound = await backend.bindings
+            check(bound.count == 1 && bound[0].callID == "call-1" && bound[0].nonce == FakeV1Backend.nonce
+                  && bound[0].vapiCallID == "vapi-call", "v1: bind {vapi_call_id, bind_nonce} of this call")
+            check(events.filter { $0 == .connected }.count == 1, "v1: connected reported once, after the bind")
+            check(await backend.startCount == 1, "v1: one start")
+            provider.onEnded?(nil)
+            controller.shutdown()
+            await until { events.contains(.shutdownComplete) }
+            check(await backend.ended == ["call-1"] && route.released == 1, "v1: end by call ID, audio released")
+        }
+
+        // 503 (ingress_not_v2 until B5e): voice unavailable, Vapi never started, the start never retried.
+        do {
+            let provider = FakeProvider(), route = FakeRoute(), backend = FakeV1Backend()
+            await backend.configure(startError: V1VoiceError.call(.unavailable(code: "ingress_not_v2", retryable: true)))
+            let controller = VoiceSessionController(provider: provider, route: route)
+            var events: [VoiceSessionEvent] = []
+            controller.onEvent = { events.append($0) }
+            controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
+            await until { !startFailures(events).isEmpty }
+            check(startFailures(events) == [V1VoiceError.unavailableMessage], "v1: 503 shows voice unavailable")
+            await settle()
+            check(await backend.startCount == 1 && provider.starts == 0, "v1: no automatic retry, no Vapi")
+            controller.shutdown()
+            await until { events.contains(.shutdownComplete) }
+            check(await backend.ended.isEmpty && route.released == 1, "v1: nothing to end, audio released")
+            check(await backend.startCount == 1, "v1: still one start after shutdown")
+        }
+
+        // End while the start request is pending: the late reply is ended on the server and never resurrects the call.
+        do {
+            let provider = FakeProvider(), route = FakeRoute(), backend = FakeV1Backend()
+            await backend.configure(holdStart: true)
+            let controller = VoiceSessionController(provider: provider, route: route)
+            var events: [VoiceSessionEvent] = []
+            var calls = 0
+            controller.onEvent = { events.append($0) }
+            controller.onCallStarted = { _, _ in calls += 1 }
+            controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
+            await until { await backend.startHeld }
+            controller.end()
+            check(events.contains(.ended(nil)), "v1: End during start ends at once")
+            controller.shutdown()
+            await backend.releaseStart()
+            await until { events.contains(.shutdownComplete) }
+            check(provider.starts == 0 && calls == 0 && !events.contains(.connected), "v1: late start reply ignored")
+            check(await backend.ended == ["call-1"] && route.released == 1, "v1: the late call is ended, audio released")
+            let (binds, starts) = (await backend.bindAttempts, await backend.startCount)
+            check(binds == 0 && starts == 1, "v1: no bind, no second start")
+        }
+
+        // End while waiting for Vapi to connect: no bind; a late connection is ignored.
+        do {
+            let provider = FakeProvider(), route = FakeRoute(), backend = FakeV1Backend()
+            let controller = VoiceSessionController(provider: provider, route: route)
+            var events: [VoiceSessionEvent] = []
+            controller.onEvent = { events.append($0) }
+            controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
+            await until { provider.starts == 1 }
+            let lateConnect = provider.onConnected
+            controller.end()
+            controller.shutdown()
+            await until { events.contains(.shutdownComplete) }
+            lateConnect?()
+            await settle()
+            check(await backend.bindAttempts == 0 && !events.contains(.connected), "v1: End before connect never binds")
+            check(await backend.ended == ["call-1"] && provider.ends >= 1, "v1: ended on the server and on Vapi")
+        }
+
+        // End while the bind is pending: a late bind success does not resurrect the call.
+        do {
+            let provider = FakeProvider(), route = FakeRoute(), backend = FakeV1Backend()
+            await backend.configure(holdBind: true)
+            let controller = VoiceSessionController(provider: provider, route: route)
+            var events: [VoiceSessionEvent] = []
+            var calls = 0
+            controller.onEvent = { events.append($0) }
+            controller.onCallStarted = { _, _ in calls += 1 }
+            controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
+            await until { provider.starts == 1 }
+            provider.onConnected?()
+            await until { await backend.bindHeld }
+            controller.end()
+            controller.shutdown()
+            await backend.releaseBind()
+            await until { events.contains(.shutdownComplete) }
+            check(!events.contains(.connected) && calls == 0, "v1: late bind reply ignored")
+            check(await backend.ended == ["call-1"] && route.released == 1, "v1: call ended after a late bind")
+            check(await backend.bindAttempts == 1, "v1: bind sent once")
+        }
+
+        // A bind refusal ends the Vapi call with visible copy and is not retried.
+        do {
+            let provider = FakeProvider(), route = FakeRoute(), backend = FakeV1Backend()
+            let stale = V1VoiceError.call(.conflict(code: "stale_generation", details: [:]))
+            await backend.configure(bindError: stale)
+            let controller = VoiceSessionController(provider: provider, route: route)
+            var events: [VoiceSessionEvent] = []
+            controller.onEvent = { events.append($0) }
+            controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
+            await until { provider.starts == 1 }
+            provider.onConnected?()
+            await until { !startFailures(events).isEmpty }
+            check(startFailures(events) == [stale.problem.message], "v1: stale generation shown")
+            controller.shutdown()
+            await until { events.contains(.shutdownComplete) }
+            check(provider.ends >= 1 && !events.contains(.connected), "v1: unbound Vapi call stopped")
+            let (binds, starts) = (await backend.bindAttempts, await backend.startCount)
+            check(binds == 1 && starts == 1, "v1: no retried bind or start")
+            check(await backend.ended == ["call-1"], "v1: server call ended")
+        }
+
+        // The nonce is never in a textual form of the binding.
+        let binding = CallBinding(callID: "call-1", nonce: FakeV1Backend.nonce)
+        var dumped = ""
+        dump(binding, to: &dumped)
+        for text in [String(describing: binding), String(reflecting: binding), dumped] {
+            check(!text.contains(FakeV1Backend.nonce), "binding redacts the nonce")
+        }
     }
 }

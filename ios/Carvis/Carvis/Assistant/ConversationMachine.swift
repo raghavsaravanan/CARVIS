@@ -38,6 +38,9 @@ enum ConversationEvent: Equatable {
     case routeVerified
     case routeLost(String)
     case userEnded
+    /// The technician muted or unmuted their microphone in a call (not the wake word: see `mute`).
+    case muteCall
+    case unmuteCall
     /// The call is over, for any reason, including an error.
     case callEnded(error: String?)
     case shutdownComplete
@@ -60,6 +63,8 @@ struct ConversationMachine {
     private(set) var lastError: String?
     private var isActive = false
     private var isMuted = false
+    /// The technician's in-call mute. Legal only while connected; cleared whenever the call ends or fails.
+    private(set) var callMuted = false
     /// The words said with the wake phrase. Taken exactly once, when it's delivered.
     private var pendingQuestion: String?
 
@@ -137,6 +142,7 @@ struct ConversationMachine {
 
         case .wakeReleased:
             guard phase == .releasingWake else { return [] }
+            callMuted = false
             phase = .startingCall
             return [.startCall(openingQuestion: pendingQuestion)]
 
@@ -144,6 +150,7 @@ struct ConversationMachine {
             guard phase == .startingCall || phase == .releasingWake else { return [] }
             lastError = reason
             pendingQuestion = nil
+            callMuted = false
             phase = .shuttingDown
             return [.shutdownCall]
 
@@ -156,7 +163,8 @@ struct ConversationMachine {
             switch phase {
             case .verifyingRoute, .routeLost:
                 phase = .inCall
-                var effects: [ConversationEffect] = [.setMicMuted(false)]
+                // A muted technician stays muted when the route comes back; the mic is already held muted.
+                var effects: [ConversationEffect] = callMuted ? [] : [.setMicMuted(false)]
                 // Delivered the first time the route is good, however long that took.
                 if let question = pendingQuestion {
                     pendingQuestion = nil
@@ -178,19 +186,34 @@ struct ConversationMachine {
             return [.setMicMuted(true), .verifyRoute]
 
         case .userEnded:
+            // Never blocked by mute or by a pending start or bind.
             if phase == .releasingWake {
                 pendingQuestion = nil
                 phase = .shuttingDown
                 return [.shutdownCall]
             }
             guard isInCallPhase, phase != .endingCall else { return [] }
+            callMuted = false
             phase = .endingCall
             return [.endCall]
+
+        case .muteCall:
+            guard isConnected, !callMuted else { return [] }
+            callMuted = true
+            // Outside inCall the microphone is already held muted (route check or route lost).
+            return phase == .inCall ? [.setMicMuted(true)] : []
+
+        case .unmuteCall:
+            guard isConnected, callMuted else { return [] }
+            callMuted = false
+            // The microphone opens only once the route is verified; routeVerified opens it otherwise.
+            return phase == .inCall ? [.setMicMuted(false)] : []
 
         case .callEnded(let error):
             guard isInCallPhase else { return [] }
             lastError = error
             pendingQuestion = nil
+            callMuted = false
             phase = .shuttingDown
             return [.shutdownCall]
 
@@ -210,6 +233,14 @@ struct ConversationMachine {
         }
     }
 
+    /// A provider call is connected: the only phases in which the technician can mute it.
+    private var isConnected: Bool {
+        switch phase {
+        case .verifyingRoute, .inCall, .routeLost: true
+        default: false
+        }
+    }
+
     private var isWaiting: Bool {
         if case .waiting = phase { return true }
         return false
@@ -217,6 +248,7 @@ struct ConversationMachine {
 
     private mutating func stop() -> [ConversationEffect] {
         pendingQuestion = nil
+        callMuted = false
         switch phase {
         case .startingCall, .verifyingRoute, .inCall, .routeLost:
             phase = .endingCall

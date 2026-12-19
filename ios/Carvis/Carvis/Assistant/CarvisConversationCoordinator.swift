@@ -83,6 +83,12 @@ final class CarvisConversationCoordinator {
     let glasses: GlassesController
 
     var conversationPhase: ConversationPhase { machine.phase }
+    /// The technician muted the microphone in this call (ConversationMachine decides when that is possible).
+    var isCallMuted: Bool { machine.callMuted }
+    /// Read once at launch (`V1VoiceSwitch`): voice over `/v1` instead of the legacy session routes. Off by default.
+    let usesV1Voice: Bool
+    /// The `/v1` voice backend of the signed-in workspace, set by the app root; used only when `usesV1Voice`.
+    var v1Voice: V1VoiceBackend?
     var isInConversation: Bool { machine.isInCallPhase }
     var client: CarvisVisionClient? { accounts.visionClient }
     var vehicle: Vehicle? { garage.profile.vehicle }
@@ -130,6 +136,9 @@ final class CarvisConversationCoordinator {
     private static let voiceKey = "carvis.voiceOn"
 
     private var api: ConversationClient? { client.map { ConversationClient(baseURL: $0.baseURL) } }
+    /// The voice backend and vehicle: the legacy ones exactly as before, unless the `/v1` switch is on.
+    private var voiceBackend: (any VoiceSessionBackend)? { usesV1Voice ? v1Voice : api }
+    private var voiceVehicle: Vehicle? { usesV1Voice ? v1Voice?.vehicle : vehicle }
 
     init(glasses: GlassesController, accounts: AccountStore, chats: ChatHistory,
          garage: CarProfileStore, speech: SystemSpeechOutput) {
@@ -138,6 +147,9 @@ final class CarvisConversationCoordinator {
         self.chats = chats
         self.garage = garage
         self.speech = speech
+        let v1Voice = V1VoiceSwitch.isOn(Bundle.main.object(forInfoDictionaryKey: V1VoiceSwitch.infoKey))
+        self.usesV1Voice = v1Voice
+        if v1Voice { print("[Conversation] voice over /v1 (unvalidated until B5e)") }
         UserDefaults.standard.register(defaults: [Self.voiceKey: true])
         self.voiceOn = UserDefaults.standard.bool(forKey: Self.voiceKey)
         self.agent = VapiConfig.load().map(VapiAgent.init)
@@ -163,9 +175,9 @@ final class CarvisConversationCoordinator {
                         if let glassesRoute = self.metaAudioRoute { _ = self.voiceSession?.selectRoute(glassesRoute) }
                         self.send(.shutdownComplete)
                         if self.isActive {
-                            self.voiceSession?.activate(backend: self.api,
+                            self.voiceSession?.activate(backend: self.voiceBackend,
                                                         ownerName: self.accounts.account?.name ?? "",
-                                                        vehicle: self.vehicle)
+                                                        vehicle: self.voiceVehicle)
                             self.glasses.startPreview()
                             self.send(.activate)
                         } else {
@@ -178,6 +190,8 @@ final class CarvisConversationCoordinator {
                 }
             }
             session.onCallStarted = { [weak self] handle, generation in
+                // The camera and state channels are legacy session routes; a /v1 call has neither.
+                guard self?.usesV1Voice == false else { return }
                 self?.startCameraLoop(handle: handle, generation: generation)
                 self?.startStatePolling(handle: handle)
             }
@@ -223,7 +237,7 @@ final class CarvisConversationCoordinator {
         sessionID = UUID().uuidString
         serverState = nil
         glassesSpeechFailed = false
-        voiceSession?.activate(backend: api, ownerName: accounts.account?.name ?? "", vehicle: vehicle)
+        voiceSession?.activate(backend: voiceBackend, ownerName: accounts.account?.name ?? "", vehicle: voiceVehicle)
         glasses.startPreview()   // the camera stays live so Carvis can see what you see
         send(.activate)
     }
@@ -265,6 +279,12 @@ final class CarvisConversationCoordinator {
         send(.userEnded)
     }
 
+    /// Mute or unmute the microphone in a call. Legal only in a connected call; never blocks End Call.
+    func toggleCallMute() {
+        print("[Conversation] touch: call mute")
+        send(machine.callMuted ? .unmuteCall : .muteCall)
+    }
+
     /// A tap starts a Vapi call without arming Meta or requiring a wake phrase.
     func startPhoneConversation() {
         guard !isPhoneCallVisible else { return }
@@ -277,13 +297,24 @@ final class CarvisConversationCoordinator {
             phoneOutcome = .failed("Add your Vapi public key and assistant ID to start voice calls.")
             return
         }
-        guard vehicle != nil else {
-            phoneOutcome = .failed("Add your car's year, make, and model first.")
-            return
-        }
-        guard api != nil else {
-            phoneOutcome = .failed("Set a Carvis server address first.")
-            return
+        if usesV1Voice {
+            guard let v1Voice else {
+                phoneOutcome = .failed("Sign in and choose a workspace to use voice.")
+                return
+            }
+            guard v1Voice.vehicle != nil else {
+                phoneOutcome = .failed("Choose and confirm the vehicle in Garage first.")
+                return
+            }
+        } else {
+            guard vehicle != nil else {
+                phoneOutcome = .failed("Add your car's year, make, and model first.")
+                return
+            }
+            guard api != nil else {
+                phoneOutcome = .failed("Set a Carvis server address first.")
+                return
+            }
         }
         guard voiceSession.selectRoute(phoneAudioRoute) else {
             phoneOutcome = .failed("Finish the current conversation first.")
@@ -295,7 +326,7 @@ final class CarvisConversationCoordinator {
         phoneOutcome = .idle
         voiceMode = .phone
         if !isActive {
-            voiceSession.activate(backend: api, ownerName: accounts.account?.name ?? "", vehicle: vehicle)
+            voiceSession.activate(backend: voiceBackend, ownerName: accounts.account?.name ?? "", vehicle: voiceVehicle)
         }
         send(.startDirectCall)
     }
@@ -333,8 +364,8 @@ final class CarvisConversationCoordinator {
         case .stopWake: stopWake()
         case .releaseWake: releaseWake()
         case .startCall(let question):
-            voiceSession?.start(backend: api, ownerName: accounts.account?.name ?? "",
-                                vehicle: vehicle, openingQuestion: question)
+            voiceSession?.start(backend: voiceBackend, ownerName: accounts.account?.name ?? "",
+                                vehicle: voiceVehicle, openingQuestion: question)
         case .verifyRoute: voiceSession?.verifyRoute()
         case .setMicMuted(let muted): voiceSession?.setMicrophoneMuted(muted)
         case .deliverQuestion(let question): voiceSession?.deliver(question: question)
@@ -351,7 +382,7 @@ final class CarvisConversationCoordinator {
             send(.wakeUnavailable("Add your Vapi keys to start conversations."))
             return
         }
-        guard vehicle != nil else {
+        guard voiceVehicle != nil else {
             send(.wakeUnavailable("Add your car's year, make, and model first."))
             return
         }
