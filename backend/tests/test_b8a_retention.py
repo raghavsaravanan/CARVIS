@@ -1,3 +1,4 @@
+# ci-shard: db-12
 """M2 B8a: migration 0013, ``audit_events``, ``carvis_maintenance`` and the retention purge, on real PostgreSQL 16.
 
 Each test names the B5 design's test ID (design section 10.1). No code stores turn text before B5d, so turns are seeded

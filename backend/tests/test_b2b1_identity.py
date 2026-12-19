@@ -1,3 +1,4 @@
+# ci-shard: db-2
 """M2 B2b-1: identity tables, forced RLS, ensure_principal and the catalog check, on real PostgreSQL 16.
 
 Doc 04 "Validation" items covered here at database level: 1, 2, 6, 7 (worker part), 8, 10, 12 (with

@@ -1,3 +1,4 @@
+# ci-shard: db-1
 """M2 B2a: explicit connection rules (B1 deferred N2 and N3), the shared request-path resolver and the
 bounded async engine.
 

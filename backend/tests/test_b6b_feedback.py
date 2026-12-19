@@ -1,3 +1,4 @@
+# ci-shard: db-7
 """M2 B6b: feedback on an answer through the real ``/v1`` app, and at database level, on PostgreSQL 16.
 
 Each test names the B6b design's test ID and invariant rows (design sections 1, 5 and 9). Stepped tests hold a request

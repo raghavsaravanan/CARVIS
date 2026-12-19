@@ -1,3 +1,4 @@
+# ci-shard: db-2
 """M2 B8d: ``GET /v1/me/export`` through the real ``/v1`` app on PostgreSQL 16 (B8 design, section 8, test 20).
 
 The schema is the newest one, so a column that a later migration adds to an exported table fails

@@ -1,3 +1,4 @@
+# ci-shard: db-8
 """M2 B5a (T-N8-6): B4's ownership tests again at revision 0010, with the workspace-wide read policies restored.
 
 Under the owner-only policies a member's ``UPDATE ... WHERE id = ...`` of another member's row finds nothing, so the

@@ -1,3 +1,4 @@
+# ci-shard: db-4
 """M2 B6a: evidence references through the store, and the history routes through the real ``/v1`` app, on PostgreSQL 16.
 
 Turns are written through the real B4 store's ``release()`` (B4 harness), except where a test needs many rows or a
