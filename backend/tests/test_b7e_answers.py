@@ -45,7 +45,7 @@ class Shelf:
             id=i, kind=e.kind, component=e.subject.component, operation=e.subject.operation, property=e.subject.property,
             position=tuple(getattr(e.subject, axis) for axis in s.POSITIONS), make=a.make, model=a.model, year_from=a.year_from,
             year_to=a.year_to, procedure_key=getattr(e.body, "procedure_key", None), revision_id=e.source.revision_id,
-            document_id=document, digest="0" * 64, version=2, cls=cls, evidence=e,
+            document_id=document, digest="0" * 64, version=2, cls=cls, evidence=e, excerpt=True,
             requires=tuple(dict.fromkeys(r.evidence_id for r in e.requires)))
 
     def content(self, name) -> dict:
@@ -293,6 +293,43 @@ def test_everything_that_is_cited_is_spoken_or_nothing_is(shelf, monkeypatch):
     monkeypatch.setattr(words, "MAX_TEXT", 100)
     with pytest.raises(words.Uncompiled):  # never shortened
         words.answer(found, verdict, NAME, True)
+
+
+# --- Source text and allow_excerpt -----------------------------------------------------------------------------------
+
+QUESTIONS = {"front": TORQUE, "rear": replace(TORQUE, axle="rear"), "job": JOB}
+
+
+class _Untouchable:
+    def __getattr__(self, name):
+        raise AssertionError(f"the compiler read source.{name}")
+
+
+@pytest.mark.parametrize("name", list(QUESTIONS))
+def test_a_source_without_the_right_to_excerpts_is_never_spoken(shelf, name):
+    """Every record that an answer would speak (the value, its warning, the procedure and each step) must allow excerpts; one
+    that does not makes the whole answer refused."""
+    found, verdict = shelf.look(QUESTIONS[name])
+    assert verdict.outcome == "verified" and len(verdict.cited) > 1 and words.answer(found, verdict, NAME, True)
+    for i in verdict.cited:
+        records = {**found.records, i: replace(found.records[i], excerpt=False)}
+        with pytest.raises(words.Uncompiled):
+            words.answer(replace(found, records=records), verdict, NAME, True)
+
+
+def test_a_record_that_does_not_say_whether_excerpts_are_allowed_does_not_allow_them():
+    assert s.Record.__dataclass_fields__["excerpt"].default is False
+
+
+@pytest.mark.parametrize("name", list(QUESTIONS))
+def test_the_source_block_of_a_record_never_reaches_an_answer(shelf, name):
+    """Excerpt, header, section, table and fragments are never read by the compiler, so no fragment's text reaches an answer
+    (the invariant behind allow_excerpt for fragments; a change that reads any of it fails here)."""
+    found, verdict = shelf.look(QUESTIONS[name])
+    text = words.answer(found, verdict, NAME, True)
+    blind = {i: replace(r, evidence=r.evidence.model_copy(update={"source": _Untouchable()})) if r.evidence else r
+             for i, r in found.records.items()}
+    assert words.answer(replace(found, records=blind), verdict, NAME, True) == text
 
 
 @pytest.mark.parametrize("raw, text", [

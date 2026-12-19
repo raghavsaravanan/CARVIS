@@ -159,8 +159,9 @@ phone-supplied reasons, caller-chosen IDs or exception messages. Uvicorn's own a
 ## Deciding about evidence (M2 B7a-2, B7c)
 
 - `CARVIS_OPERATOR_DATABASE_URL`: a reviewer's or publisher's own login (doc 04, "Deciding about evidence"), for
-  `brain.updates` only. No server reads it. It must be a direct connection or a session-mode pooler: the lock that lets
-  one command write at a time belongs to the session.
+  `brain.updates` and the read-only coverage report `brain.coverage` (`python -m brain.coverage [--json]`, doc 07
+  "Coverage manifest and audit report") only. No server reads it. It must be a direct connection or a session-mode
+  pooler: the lock that lets one command write at a time belongs to the session.
 - `CARVIS_BRAIN_REGISTER`: the absolute path of the register folder, which holds every entry file and update file that
   was ever sent, in order. Keep it on storage that is backed up apart from the database: after a restore it is what
   `replay` adds back. Never edit it by hand. A command that loads also needs `CARVIS_LOADER_DATABASE_URL`.

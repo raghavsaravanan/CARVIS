@@ -89,6 +89,9 @@ class Record:
     cls: str
     evidence: Evidence | None
     requires: tuple[UUID, ...] = ()
+    # Whether the rights of the record's document allow its words to be given out (``source_rights.allow_excerpt``). False
+    # when the database does not say so, so that a record built or read without it is never spoken (brain/compile.py).
+    excerpt: bool = False
 
     @property
     def subject(self) -> tuple[str | None, ...]:
@@ -230,6 +233,8 @@ def trace(question: Question, vehicle: Vehicle, records: dict[UUID, Record], all
 _COLUMNS = ("kind", "component", "operation", "property", "make", "model", "year_from", "year_to", "procedure_key", "revision_id")
 _SELECT = f"""SELECT r.id, {", ".join(f"r.{name}" for name in (*_COLUMNS, *POSITIONS))}, r.digest, r.content, v.document_id,
        b.version, b.state, b.reason, b.digest AS decided,
+       COALESCE((SELECT pg_catalog.bool_and(x.allow_excerpt) FROM carvis.source_rights AS x
+                 WHERE x.document_id = v.document_id), false) AS excerpt,
        ARRAY(SELECT x.requires_id FROM carvis.evidence_dependencies AS x WHERE x.record_id = r.id ORDER BY x.ordinal) AS linked,
        ARRAY(SELECT x.role FROM carvis.evidence_dependencies AS x WHERE x.record_id = r.id ORDER BY x.ordinal) AS roles
   FROM carvis.evidence_records AS r JOIN carvis.document_revisions AS v ON v.id = r.revision_id
@@ -265,7 +270,7 @@ def _record(row: Any) -> Record:
     state = row.state or "pending"
     return Record(
         id=row.id, **{name: getattr(row, name) for name in _COLUMNS}, position=tuple(getattr(row, name) for name in POSITIONS),
-        document_id=row.document_id, digest=row.digest, version=row.version or 0, evidence=evidence,
+        document_id=row.document_id, digest=row.digest, version=row.version or 0, evidence=evidence, excerpt=row.excerpt is True,
         cls=CLASSES.get(state) or (SUSPECT if row.reason == "suspect_conflict" else REMOVED),
         requires=tuple(dict.fromkeys(r.evidence_id for r in evidence.requires)) if evidence else ())
 

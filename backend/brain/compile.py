@@ -4,6 +4,13 @@ compiler").
 One deterministic text, from which both speech and display come. It says nothing that is not in a cited record, the question
 or a fixed sentence below, and it is never shortened: a text that is too long is a refusal. Every technical answer names the
 vehicle and its subject. In a synthetic workspace every text, refusals too, begins with "Simulated data".
+
+**Source text and ``allow_excerpt``.** A record's body holds its source's words (a specification's conditions, warnings and
+notes; the prose of a procedure, a step or a warning), and an answer speaks them. So an answer is compiled only if the rights of
+every record that it cites allow excerpts (``Record.excerpt``, read with the record; what is spoken is exactly what is
+cited, which is checked below); otherwise it is :class:`Uncompiled`, which is refused as ``unverified``. ``source``
+(excerpt, header, section, table, fragments) is never read here: a fragment's text reaches no answer. The same text is the turn's, so the history, the export and the webhook's reply carry nothing else. Any
+future path that gives out a source's words must check ``allow_excerpt`` the same way (docs/architecture/07-brain.md).
 """
 from __future__ import annotations
 
@@ -144,7 +151,7 @@ def _limits(records: list[Record]) -> str:
 def answer(scope: Scope, verdict: Verdict, car: str, synthetic: bool) -> str:
     """``car``: the confirmed year, make and model as the user knows them."""
     cited = [scope.records[i] for i in verdict.cited]
-    if not cited or any(r.cls != AUTHORIZING or r.evidence is None for r in cited):
+    if not cited or any(r.cls != AUTHORIZING or r.evidence is None or not r.excerpt for r in cited):
         raise Uncompiled
     own = [r for i in scope.uses[0].members if (r := scope.records[i]).cls == AUTHORIZING]  # not from the verdict: it is checked below
     warnings, main = [r for r in own if r.kind == "warning"], [r for r in own if r.kind != "warning"]
