@@ -211,8 +211,9 @@ validate layout, values, applicability, revisions, conflicts and completeness; a
 compares against the original; digest-bound review decision; the publisher publishes, both in an update window (13 §6);
 publish the coverage manifest; monitor gaps and supersede or withdraw.
 
-**Coverage manifest and audit report (B7e, as built).** `python -m brain.coverage [--json]` is internal and operator-only: no
-route, no screen. It connects as `brain.updates` does (`CARVIS_OPERATOR_DATABASE_URL`, a login with `carvis_reviewer` or
+**Coverage manifest and audit report (B7e, as built).** `python -m brain.coverage [--json]` is internal and operator-only (the
+app's `GET /v1/coverage`, M4-2, applies the same rules to one workspace's scopes as `carvis_app` and shows only subjects, never
+sources, counts or gaps; [05](05-api-v1.md)). It connects as `brain.updates` does (`CARVIS_OPERATOR_DATABASE_URL`, a login with `carvis_reviewer` or
 `carvis_publisher`, whose row-level security lets them read every knowledge row; no new role) and reads in one
 `REPEATABLE READ` transaction of a read-only session. Per scope it reports the published, servable subjects by vehicle
 (make, model, years, variants), kind and subject; the records by the state of their latest decision (pending, verified,

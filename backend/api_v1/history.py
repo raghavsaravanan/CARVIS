@@ -18,8 +18,10 @@ opaque 11-character position cursor.
 
 **Evidence.** ``evidence[]`` is read only from ``evidence_references``, in citation order, as recorded with the answer
 (the version is never resolved to a later one). Its ``status`` is ``simulated`` in a synthetic workspace and
-``unresolved`` in any other: this server version does not resolve the source record, revision or review state, and
-nothing is ever presented as verified (D-13, D-20).
+``unresolved`` in any other: the review state is not resolved, and nothing is ever presented as verified (D-13, D-20).
+M4-2 adds the provenance of exactly the cited record version (:data:`_PROVENANCE`, :func:`provenance`): document title and
+publisher, revision label, page, section, table and a specification's conditions; null where it does not resolve or was
+erased (0018), and the source's words only where its rights allow excerpts. The export keeps the items as recorded.
 
 **Simulated** (M2 B7f). ``simulated`` on a conversation and on a turn is the immutable ``synthetic`` marker of its
 workspace (D-20): true exactly where Stage S answers, under ``CARVIS_BRAIN_PIN``, and its refusals too; false in every
@@ -53,6 +55,7 @@ from sqlalchemy import text
 from api_v1.auth import Caller, current_caller, tenant
 from api_v1.errors import NOT_FOUND, VALIDATION_FAILED, ApiError, ErrorEnvelope
 from api_v1.routes import DEFAULT_LIMIT, MAX_LIMIT, decode_cursor, encode_cursor, router, utc_timestamp
+from brain.contracts import EvidenceError, SpecificationBody, digest, parse
 from api_v1.vehicles import PG_INT_MAX, UUID_PATTERN, Snapshot, _workspace, workspace_header
 from log_config import log_event
 
@@ -111,11 +114,24 @@ _PAGE = (f"SELECT {_TURN_COLUMNS}, k.generation, t.seq FROM carvis.turns AS t "
 TURN_PAGE = _PAGE.format(after="")
 TURN_PAGE_AFTER = _PAGE.format(after=" AND (k.generation, t.seq) > (:generation, :seq)")
 
-REFERENCES = ("SELECT e.turn_id, e.ordinal, e.evidence_id, e.state_version, "
-              f"{_SIMULATED.format(alias='e')} FROM carvis.evidence_references AS e "
+# The provenance of exactly the cited record version (M4-2): the record with the cited digest, in a scope of the turn's own
+# workspace, that has a decision of exactly the cited version (a decision's digest is its record's, by foreign key); never
+# another version or another scope. No row, so every column NULL, when any of these does not hold.
+_PROVENANCE = ("SELECT d.title, d.publisher, v.label AS revision, r.content, x.allow_excerpt "
+               "FROM carvis.evidence_records AS r "
+               "JOIN carvis.brain_decisions AS b ON b.record_id = r.id AND b.version = e.state_version "
+               "JOIN carvis.document_revisions AS v ON v.id = r.revision_id "
+               "JOIN carvis.source_documents AS d ON d.id = v.document_id "
+               "LEFT JOIN carvis.source_rights AS x ON x.document_id = d.id "
+               "WHERE r.id = e.evidence_id AND r.digest = e.digest "
+               "AND r.scope_id IN (SELECT carvis.brain_scope_ids(c.workspace_id))")
+REFERENCES = ("SELECT e.turn_id, e.ordinal, e.evidence_id, e.state_version, e.digest, "
+              f"{_SIMULATED.format(alias='e')}, p.title, p.publisher, p.revision, p.content, "
+              "p.allow_excerpt FROM carvis.evidence_references AS e "
               "JOIN carvis.turns AS t ON t.id = e.turn_id AND t.workspace_id = e.workspace_id "
               "AND t.conversation_id = e.conversation_id "
               "JOIN carvis.conversations AS c ON c.id = t.conversation_id AND c.workspace_id = t.workspace_id "
+              f"LEFT JOIN LATERAL ({_PROVENANCE}) AS p ON true "
               "WHERE e.turn_id = ANY(:ids) AND c.user_id = :u AND c.workspace_id = :ws "
               "ORDER BY e.turn_id, e.ordinal")
 
@@ -148,6 +164,20 @@ class EvidenceItem(BaseModel):
     status: Literal["unresolved", "simulated"] = Field(json_schema_extra={"enum": ["unresolved", "simulated"]})
 
 
+class CitedEvidence(EvidenceItem):
+    """An item of a turn read, with the provenance of the cited record version (M4-2, additive). Every field is null when
+    it is not known for exactly that version: the version or digest does not match, the record is not in a scope of the
+    turn's workspace, or the source was removed (0018). ``section``, ``table`` and ``conditions`` are the source's words,
+    so they are null unless the source's rights allow excerpts. ``status`` is unchanged: never ``verified``."""
+    title: str | None
+    publisher: str | None
+    revision: str | None  # the document revision's label
+    page: int | None
+    section: str | None
+    table: str | None
+    conditions: list[str] | None  # a specification's own conditions, as recorded; null for other kinds
+
+
 class FeedbackView(BaseModel):
     id: uuid.UUID
     kind: Literal["incorrect", "unhelpful", "missing"]
@@ -164,7 +194,7 @@ class Turn(BaseModel):
     question_text: str | None
     answer_text: str | None
     text_available: bool
-    evidence: list[EvidenceItem]
+    evidence: list[CitedEvidence]
     feedback: FeedbackView | None  # the caller's own report on this turn (B6b)
     simulated: bool  # Stage S: synthetic evidence, labelled "Simulated data." (B7f; false outside a synthetic workspace)
 
@@ -282,15 +312,35 @@ def evidence_status(simulated: bool | None) -> str:
     return SIMULATED_EVIDENCE if simulated else UNRESOLVED_EVIDENCE
 
 
+def provenance(row) -> dict:
+    """The provenance fields of one reference row of :data:`REFERENCES`. The record's content is used only when it is the
+    cited bytes (its digest is the cited one) and passes the evidence contract; erased content (0018) does not."""
+    found = {"title": row.title, "publisher": row.publisher, "revision": row.revision, "page": None, "section": None,
+             "table": None, "conditions": None}
+    try:
+        evidence = parse(row.content) if row.content is not None and digest(row.content) == row.digest else None
+    except EvidenceError:
+        evidence = None
+    if evidence is None:
+        return found
+    found["page"] = evidence.source.page
+    if row.allow_excerpt is True:  # the source's words, only where its rights allow excerpts (brain/compile.py)
+        found.update(section=evidence.source.section, table=evidence.source.table)
+        if isinstance(evidence.body, SpecificationBody):
+            found["conditions"] = list(evidence.body.conditions)
+    return found
+
+
 async def _references(session, turn_ids: list[uuid.UUID], workspace: uuid.UUID,
-                      user: uuid.UUID) -> dict[uuid.UUID, list[EvidenceItem]]:
+                      user: uuid.UUID) -> dict[uuid.UUID, list[CitedEvidence]]:
     if not turn_ids:
         return {}
-    found: dict[uuid.UUID, list[EvidenceItem]] = {}
+    found: dict[uuid.UUID, list[CitedEvidence]] = {}
     for row in (await session.execute(text(REFERENCES), {"ids": turn_ids, "u": user, "ws": workspace})).all():
-        found.setdefault(row.turn_id, []).append(EvidenceItem(ordinal=row.ordinal, evidence_id=row.evidence_id,
-                                                              version=row.state_version,
-                                                              status=evidence_status(row.simulated)))
+        found.setdefault(row.turn_id, []).append(CitedEvidence(ordinal=row.ordinal, evidence_id=row.evidence_id,
+                                                               version=row.state_version,
+                                                               status=evidence_status(row.simulated),
+                                                               **provenance(row)))
     return found
 
 
@@ -400,3 +450,4 @@ async def get_turn(turn_id: str, request: Request, caller: Caller = Depends(curr
 import api_v1.conversations  # noqa: E402,F401
 import api_v1.calls  # noqa: E402,F401
 import api_v1.export  # noqa: E402,F401
+import api_v1.coverage  # noqa: E402,F401  (M4-2)
