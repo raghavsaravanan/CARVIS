@@ -59,7 +59,8 @@ CONTAINER = "the item it is inside, or linked to, shows it"
 LEFT_OUT = {
     "users": {"auth_issuer": "sign-in identifier", "auth_subject": "sign-in identifier", "status": "always active here",
               "delete_after": "always empty while active", "updated_at": "no meaning for the person"},
-    "workspaces": {"personal_owner_user_id": "the caller", "synthetic": "marks test workspaces"},
+    "workspaces": {"personal_owner_user_id": "the caller", "synthetic": "marks test workspaces",
+                   "demonstration": "marks test workspaces (M4-8b)"},
     "memberships": {"workspace_id": CONTAINER, "user_id": "the caller"},
     "vehicles": {"archived_xact": "transaction number"},
     "vehicle_snapshots": {},
