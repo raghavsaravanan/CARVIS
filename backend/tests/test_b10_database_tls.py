@@ -1,3 +1,4 @@
+# ci-shard: db-9
 """M2 B10: outside local, every database connection uses verified TLS (``db.conninfo``; docs/architecture/09).
 
 The rule is tested without a database. The last tests turn TLS on in the throwaway PostgreSQL 16 server of

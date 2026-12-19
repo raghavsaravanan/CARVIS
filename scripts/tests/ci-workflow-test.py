@@ -11,18 +11,24 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-REQUIRED = {"gate-backend": ("Backend and hygiene", ["plan", "hygiene", "lockfile", "unit", "db-1", "db-2", "db-3",
-                                                   "db-4", "db-5", "db-6", "db-7", "db-8", "db-9", "db-10",
-                                                   "db-11"]),
+
+
+def load(name: str):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), ROOT / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The database shards come from scripts/ci-plan.py; the workflow and ci-gate.py must have exactly these.
+DB_SHARDS = list(load("ci-plan").DB_SHARDS)
+REQUIRED = {"gate-backend": ("Backend and hygiene", ["plan", "hygiene", "lockfile", "unit", *DB_SHARDS]),
             "gate-swift": ("Swift pure checks", ["plan", "swift"]),
             "gate-spacetimedb": ("SpacetimeDB typecheck", ["plan", "spacetimedb"])}
 CONDITIONS = {"lockfile": "needs.plan.outputs.lockfile == 'true'", "unit": "needs.plan.outputs.backend == 'true'",
-              "db-1": "needs.plan.outputs.backend == 'true'", "db-2": "needs.plan.outputs.backend == 'true'",
-              "db-3": "needs.plan.outputs.backend == 'true'", "db-4": "needs.plan.outputs.backend == 'true'",
-              "db-5": "needs.plan.outputs.backend == 'true'", "db-6": "needs.plan.outputs.backend == 'true'",
-              "db-7": "needs.plan.outputs.backend == 'true'", "db-8": "needs.plan.outputs.backend == 'true'",
-              "db-9": "needs.plan.outputs.backend == 'true'", "db-10": "needs.plan.outputs.backend == 'true'",
-              "db-11": "needs.plan.outputs.backend == 'true'",
+              **{shard: "needs.plan.outputs.backend == 'true'" for shard in DB_SHARDS},
               "swift": "needs.plan.outputs.ios == 'true'",
               "spacetimedb": "needs.plan.outputs.spacetimedb == 'true'"}
 
@@ -58,11 +64,7 @@ def problems(workflow: dict) -> list[str]:
             found.append(f"{job_id} must run scripts/ci-gate.py {gate_name}")
     # The gate script's job map must match the workflow: each gate's needs (apart from plan) are exactly its GATES
     # keys, and each skippable job's if: tests exactly the category the gate accepts for its skip.
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("ci_gate", ROOT / "scripts" / "ci-gate.py")
-    ci_gate = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(ci_gate)
+    ci_gate = load("ci-gate")
     for job_id, (name, needs) in REQUIRED.items():
         gate_name = job_id.removeprefix("gate-")
         declared = set((jobs.get(job_id) or {}).get("needs") or []) - {"plan"}
@@ -94,8 +96,10 @@ def problems(workflow: dict) -> list[str]:
     if (unit.get("env") or {}).get("CARVIS_REQUIRE_POSTGRES") != "1":
         found.append("unit must set CARVIS_REQUIRE_POSTGRES=1")
     reference = None
-    for shard in ("db-1", "db-2", "db-3", "db-4", "db-5", "db-6", "db-7", "db-8", "db-9", "db-10",
-                  "db-11"):
+    extra = sorted(j for j in jobs if j.startswith("db-") and j not in DB_SHARDS)
+    if extra:
+        found.append(f"database jobs {extra} are not shards of scripts/ci-plan.py")
+    for shard in DB_SHARDS:
         job = jobs.get(shard) or {}
         env = job.get("env") or {}
         if "postgres" not in (job.get("services") or {}):

@@ -1,3 +1,4 @@
+# ci-shard: db-4
 """M2 B7e: Stage S through version 2 of ``/vapi-tool`` (B5d), on real PostgreSQL 16 at revision 0016.
 
 A question in a synthetic workspace is answered by the Brain's answer transaction; every text, refusals too, is spoken as it

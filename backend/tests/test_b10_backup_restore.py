@@ -1,3 +1,4 @@
+# ci-shard: db-11
 """M2 B10, staging plan gaps 3 and 8: the nightly backup, the restore without superuser rights, and the retention alert.
 
 Real PostgreSQL and the real ``pg_dump``, ``pg_restore`` and ``psql`` (CI's runner has them). Only ``age`` and ``rclone``

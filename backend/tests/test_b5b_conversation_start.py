@@ -1,3 +1,4 @@
+# ci-shard: db-5
 """M2 B5b: migration 0012, ``carvis_resolver`` and ``resolve_call``, the resolver context, and ``POST /v1/conversations``.
 
 Each test names the B5 design's test ID (design section 10.1). No code can bind a call before B5c, so bound calls are

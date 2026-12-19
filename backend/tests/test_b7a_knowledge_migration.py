@@ -1,3 +1,4 @@
+# ci-shard: db-9
 """M2 B7a-1: migration 0011 (knowledge tables, the synthetic partition, citations) and its catalog rules.
 
 Each test names the group of the B7a-1 design that it proves (section 8). Catalog drift is applied by the superuser in a
