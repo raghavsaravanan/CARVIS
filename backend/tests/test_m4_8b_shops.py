@@ -568,3 +568,23 @@ def test_the_purge_keeps_invitations_pointing_to_the_emptied_row(scratch, people
     with pytest.raises(psycopg.Error) as info:
         accept(scratch, p, "u", pending_token)
     assert info.value.diag.constraint_name == "memberships_active_owner"
+
+
+def test_carvis_account_reads_and_accepts_only_the_invitation_of_its_hash(scratch, people):
+    """The definer owner's invitation policies and the guard, without the function: only the row whose hash is in
+    ``app.invitation_hash``; accepted only by the caller; an expired one never."""
+    p = people
+    first, first_token = invite(scratch, p, "o", p["s1"])
+    invite(scratch, p, "o", p["s1"])
+    as_account = {"role": "carvis_account", "workspaces": [p["pn"], p["s1"]]}
+    hash_of = f"SELECT set_config('app.invitation_hash', '{token_hash(first_token)}', true)"
+    assert run(scratch, p, "n", hash_of, "SELECT id FROM carvis.invitations", rows=True, **as_account) == [
+        (uuid.UUID(first),)]
+    assert run(scratch, p, "n", "SELECT id FROM carvis.invitations", rows=True, **as_account) == []
+    assert sqlstate_of(lambda: run(scratch, p, "n", hash_of, f"UPDATE carvis.invitations SET accepted_by = '{p['y']}'",
+                                   **as_account))[0] == "42501"
+    _sql(scratch.db_admin, f"UPDATE carvis.invitations SET created_at = now() - interval '169 hours', "
+                           f"expires_at = now() - interval '1 hour' WHERE id = '{first}'")
+    with pytest.raises(psycopg.Error) as info:
+        run(scratch, p, "n", hash_of, f"UPDATE carvis.invitations SET accepted_by = '{p['n']}'", **as_account)
+    assert info.value.diag.constraint_name == "invitations_expired"

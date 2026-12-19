@@ -21,7 +21,7 @@ from tests.test_b7a2_decisions import REVIEWER, PUBLISHER, Brain
 from tests.test_b7a_knowledge import add_source
 from tests.test_b7d_scope import Shelf
 
-HEAD = "0019_account_deletion"
+HEAD = "0022_shops_invitations"  # GET /v1/workspaces reads 0022's demonstration marker (M4-8b)
 WHEEL = {"component": "wheel_fastener", "operation": "installation", "property": "torque", "axle": None, "side": None,
          "level": None, "depth": None}
 SIM_ONE = {"make": "simmotors", "model": "sim_one", "year_from": 2020, "year_to": 2022, "trim": None, "engine": None,
