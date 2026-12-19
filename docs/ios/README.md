@@ -88,6 +88,28 @@ dashboard below. Garage and History say they arrive with sign-in. Call drives th
 unchanged. In-call mute is shown as unavailable until the machine supports it (M4-6). Debug builds accept
 `-carvisInitialTab call` (or `garage`, `history`) to open on a tab for simulator screenshots.
 
+## CARVIS accounts (M4-3)
+
+When a build sets `CARVIS_SUPABASE_URL` (an `https` project URL) and `CARVIS_SUPABASE_PUBLISHABLE_KEY`, the app uses
+CARVIS accounts. For example: `xcodebuild … CARVIS_SUPABASE_URL=https://<project>.supabase.co
+CARVIS_SUPABASE_PUBLISHABLE_KEY=<publishable key>`. Without them the local mode above stays, unchanged.
+Only the public project URL and the publishable key are in the app; the backend validates every token.
+
+- Sign-in (`Auth/`): an emailed one-time code through Supabase Auth's REST API, with no SDK. Sign-ups stay off
+  (`create_user: false`), so an unknown address is told to check it. The session's tokens are kept in the Keychain
+  (this device only, after first unlock) and refreshed a minute before they expire, one refresh at a time.
+- Sign in with Apple (`Views/Access/AppleSignInButton.swift`) shows only when `CarvisSignInWithApple` is true. It
+  needs the paid Apple Developer Program and the issuer's Apple provider, both external dependencies.
+- `/v1` (`Backend/V1/`): one client sends the bearer token, `X-Client-Version` and `X-Workspace-Id`, which is never
+  authority. A 401 is retried once with a refreshed token, and only for a GET or a request with an
+  `Idempotency-Key`. A second 401 signs the user out.
+- After sign-in: choose a workspace (Figma P02; "Simulated data only" when the server says so), then read what CARVIS
+  covers there (P02b, from `GET /v1/coverage`). The shell's tabs follow the membership role: owner and admin manage,
+  member works. Signing out or switching workspace ends any call first.
+- Not yet on `/v1`: Garage (M4-4), Call (M4-6), History (M4-7). The deletion status after a 401 comes with M4-7.
+
+Pure checks: `ios/Tests/V1ContractTests.swift` (in `scripts/verify.sh` and CI).
+
 ## Dashboard
 
 The car hero, an oil change countdown, odometer, next-due item, maintenance list, and your own
