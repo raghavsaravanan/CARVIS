@@ -69,6 +69,24 @@ project has a new issuer, so restored users no longer match their sign-ins and t
 linked again. Harmless in staging. Before production: restore production from Supabase's own backup into the same
 project (issuer unchanged), and design the re-link for the nightly-dump path.
 
+## Source removal
+
+Staging holds only synthetic sources. Before the first real source is registered anywhere, these rules apply
+([07](../architecture/07-brain.md), "Changing evidence"):
+
+- **Backups.** `CARVIS_BACKUP_DAYS` on the operators' Mac is at least the life of every backup of the database (the
+  bucket's 14 days today; a PITR window counts too). `brain erase` deletes a register file only that many days, plus one,
+  after the `end_rights`. A backup kept longer brings the text back past that point.
+- **After any restore, run `brain replay` before the API serves again,** also when no update is missing: the restored
+  rows may hold text of a document whose right has since ended, and `replay` erases it again. `brain check` reports text
+  that stayed.
+- **Copies outside the database and the register** are deleted by hand when the right ends: the B7b drafts, the
+  registration file, the original and its page files, and the file at any parser service (LlamaParse keeps uploads for
+  its own retention), and calls the voice provider stored that spoke from it (B5e). The Brain writes no search point (13
+  §2). `source_rights.reference` names the agreement without repeating the document's title, because
+  it is not erased. The legacy ingest path never takes a registered real source.
+- **Not erased:** dead tuples and write-ahead log until vacuum and recycling, and physical backups for their retention.
+
 ## Search store: invented records for call 3
 
 `QDRANT_URL=… QDRANT_API_KEY=… python -m staging_synthetic --collection carvis_specs_v2_staging` (from `backend/`)

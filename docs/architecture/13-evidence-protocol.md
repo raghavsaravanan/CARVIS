@@ -360,3 +360,21 @@ Apart from that row, requirement 3 stays as it is, and so do 7, 8, 9 and 10, wit
 9. **Vehicle details count only through the reviewed list.** Where the detail matters and is not on it, CARVIS says it is not covered yet. The same when a value changes within the month the car was built.
 10. **Operators work with database logins and commands,** without a second sign-in factor. One person has one login; the database cannot see that two logins belong to one person.
 11. **A procedure with more than 32 citations cannot be answered** in V1.
+
+## 12. Addendum: source removal (2026-12-18, not yet reviewed by the owner)
+
+The accepted text above is unchanged. Source removal (`0018_source_removal`, [07](07-brain.md)) adds, without changing a
+rule of §3 to §7:
+
+- **§6.1.** The insert into `brain_ended_documents` erases the document's text in the same transaction. "Nothing is changed"
+  now has that one exception; the guard admits nothing else, and DELETE and TRUNCATE stay refused.
+- **§6.2.** `brain erase` deletes an ended document's entry files from the register once no backup can need them
+  (`CARVIS_BACKUP_DAYS` plus one day). A file that is gone counts as accounted for: `replay`, `check` and `recover` do not
+  ask for it, and an erased record is checked against its erased form.
+- **§7.** `replay` after a restore loads an ended document's file while the register still has it, and the end of the right
+  erases it again. The last paragraph ("the register is written again from the database") no longer holds for an ended
+  document: its text is gone from both.
+- **For the owner:** a quarantined or suspect record **of the ended document itself** becomes `withdrawn` at `end_rights`
+  (the accepted §6.1 table), so it no longer blocks; its erased requirements and applicability still make records of
+  other documents that require it `incomplete`. If such a record should keep blocking after the end, that is a change of
+  §4, not made here.

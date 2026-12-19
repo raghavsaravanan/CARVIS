@@ -112,6 +112,17 @@ its `refusal_reason`. Its `question_text` is the question as the model sent it t
 Feedback codes: 409 `feedback_exists` (B6b), not retryable, no `details`: the answer already has the caller's report;
 422 `feedback_comment_disabled` (B8b), not retryable: comments are turned off, send the report without one.
 
+Account codes (B8c), not retryable: 409 `shop_needs_owner`, `details: {"workspace_id"}` (the first shop, by ID, of which the
+caller is the only active owner while another active member remains; name another owner, then ask again); 409
+`account_deletion_started` (restore after the deletion date: the account can no longer be kept).
+
+**Signing in during and after deletion (B8c).** The three account routes (`DELETE /v1/me`, `GET /v1/me/deletion`,
+`POST /v1/me/restore`) are user-scoped and admit an account that is `active` or `deleting`; every other route keeps the
+rule above, 401 for a user who is not active. `deleted` is 401 everywhere. After the purge an old token (it lives at most an
+hour) still finds the emptied account for 24 hours and gets 401, so it cannot create a new account; after that the
+sign-in identifier is overwritten. Signing up again at the identity provider gives a new subject and so a new, empty account.
+The account routes and the two shop routes share one limit of 10 requests a minute per user, then 429 `rate_limited`.
+
 **Additive envelope field (B3b, ADR-0004):** `error.details` is an optional object, present only for the codes that
 list it above. Its values are server-chosen (an ID or a reason code), never caller input.
 
@@ -122,7 +133,11 @@ list it above. Its values are server-chosen (an ID or a reason code), never call
 | `GET /v1/me` | The caller's profile: `{id, email, display_name, created_at}`; B8b adds `features: {feedback_comment: bool}` (additive), whether a feedback report may hold a comment now (`CARVIS_FEEDBACK_COMMENTS`) | **Frozen** (B2c) |
 | `GET /v1/workspaces` | The caller's memberships: page of `{id, kind, name, role, created_at}` | **Frozen** (B2c) |
 | `PATCH /v1/me` | Profile and preferences (preferences not designed yet) | Provisional |
-| `DELETE /v1/me` | Account deletion (B8, D-4) | Provisional |
+| `DELETE /v1/me` | Requests deletion of the caller's account (D-4): ends the caller's open conversation and its call, then 200 `{"status": "deleting", "delete_after": "…Z"}`, 30 days ahead. Repeated: the same answer and date. 409 `shop_needs_owner` with `details.workspace_id`; a refusal ends nothing. From then on every other `/v1` route answers 401 (the frozen text) until the account is restored; after a 401 with a fresh token the app asks `GET /v1/me/deletion`. No body, no `Idempotency-Key` | Provisional (B8c) |
+| `GET /v1/me/deletion` | 200 `{"status": "active" \| "deleting", "delete_after": string \| null}` | Provisional (B8c) |
+| `POST /v1/me/restore` | Keeps the account: 204, also when it is active. 409 `account_deletion_started` once the date has passed. Signing in alone restores nothing. A member who comes back to a shop that has no other active owner becomes its owner ([03](03-data-model.md) "Ownership and deletion") | Provisional (B8c) |
+| `GET /v1/workspaces/{id}/members?cursor=&limit=` | For an owner of the shop: page of its **active** members `{user_id, email, display_name, role}` by `user_id`, `{items, next_cursor}`. 403 `forbidden` for a member who is not an owner; 404 for a personal workspace, a workspace that is not the caller's, an unknown or malformed ID | Provisional (B8c) |
+| `PUT /v1/workspaces/{id}/owners/{user_id}` | An owner makes an active member an owner, at once: 204, also when already one. Nobody's role is taken away. The same 403 and 404; 404 also when the person is not an active member | Provisional (B8c) |
 | `GET /v1/me/export` | What the server holds about the caller, as one JSON document: `{exported_at, profile, workspaces, vehicles, snapshots, conversations, calls, turns}`, each list in ID order; a turn holds its `evidence` and `feedback` (with `comment`, as in the turn reads). It shows one moment: what changes while it is built is not in it. Vehicles are those of the personal workspace, archived ones too; snapshots are those of the personal workspace and those the caller confirmed or used in a shop (`confirmed_by_you`). Nothing of a workspace the caller has left. No size limit; always sent with `Content-Encoding: gzip`, which iOS decodes by itself. The server builds the whole document first, for up to 5 minutes, so the app must wait that long for the first byte. 2 a minute per user, then 429. One is built at a time: 503 with `Retry-After` while another is. 503 also when the time, the disk or the database fails, never a part of a document | Provisional (B8d) |
 | `GET/POST /v1/vehicles`; `GET/PATCH/DELETE /v1/vehicles/{id}` | Garage, workspace-scoped (B3b). Create takes technician-confirmed values only: `{vin?, year, make, model, attributes?, source?}`, each attribute `{state: known \| unknown \| not_applicable, value?}`. PATCH takes the `version` the technician saw and merges attributes by name. DELETE archives (204, idempotent). List: non-archived by default, `?include_archived=true`, cursor over `id` | Provisional (B3b; frozen once iOS agreement is recorded) |
 | `POST /v1/vehicles/{id}/restore` | Explicit restore of an archived vehicle, body `{version}`. Same identity (ID, VIN) and historical snapshots kept; `version` increments, so earlier confirmations are stale and the technician must confirm again (owner, 2026-11-25) | Provisional (B3b) |

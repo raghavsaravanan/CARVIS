@@ -6,8 +6,10 @@ One private folder, shared by the operators and backed up::
     files/<SHA-256>.json   the exact bytes of an entry file or an update
     list/000007.json       the seventh item of the list: what it is, and the SHA-256 of its file
     list/000007.done       this update was reported as done
+    list/000003.erased     the file of this entry was erased: the right to its document has ended (source removal)
 
-Nothing is ever changed or removed. An item is written completely and then linked under its number, which fails if the number
+Nothing is ever changed or removed, with one exception: the file of an entry file whose document's right has ended is
+deleted by ``python -m brain.updates erase`` once no database backup older than that end can be restored (its mark stays). An item is written completely and then linked under its number, which fails if the number
 is taken. So of two commands at once, only one gets its update onto the list.
 
 **The history that counts** (:meth:`Register.updates`) is the chain of updates, each naming the head before it. Only a
@@ -91,6 +93,8 @@ class Register:
         try:
             data = (self.files / f"{item.sha256}.json").read_bytes()
         except OSError:
+            if self.is_erased(item):
+                raise RegisterError(f"the file of {item.name} was erased: the right to its document has ended") from None
             raise RegisterError(f"the file of {item.name} is missing") from None
         if sha256(data) != item.sha256:
             raise RegisterError(f"the file of {item.name} is damaged")
@@ -119,6 +123,9 @@ class Register:
 
     def is_done(self, item: Item) -> bool:
         return (self.list / f"{item.place:06}.done").exists()
+
+    def is_erased(self, item: Item) -> bool:
+        return item.type == "entry" and (self.list / f"{item.place:06}.erased").exists()
 
     # --- writing
 
@@ -162,6 +169,24 @@ class Register:
 
     def mark_done(self, item: Item) -> None:
         self._write(self.list / f"{item.place:06}.done", b"")
+
+    def erase(self, item: Item) -> None:
+        """The mark first, then the file: a command that dies between them leaves a marked file, which ``erase`` deletes
+        again. Every item of the same bytes is marked, since they share the file."""
+        if item.type != "entry":
+            raise RegisterError(f"{item.name} is not an entry file")
+        for other in self.items():
+            if other.type == "entry" and other.sha256 == item.sha256:
+                self._write(self.list / f"{other.place:06}.erased", b"")
+        try:
+            os.unlink(self.files / f"{item.sha256}.json")
+        except FileNotFoundError:
+            pass
+        folder = os.open(self.files, os.O_RDONLY)
+        try:
+            os.fsync(folder)
+        finally:
+            os.close(folder)
 
 
 def from_environment() -> Register:

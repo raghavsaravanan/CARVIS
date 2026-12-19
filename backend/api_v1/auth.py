@@ -31,7 +31,7 @@ from api_v1.errors import SERVICE_UNAVAILABLE, UNAUTHORIZED, ApiError
 from api_v1.limits import PerMinute, PerSecond
 from auth.jwks import AuthUnavailable
 from auth.tokens import MAX_TOKEN_BYTES, InvalidToken, Principal
-from db.context import BootstrapContext, ProvisionedUser, provision, snapshot_session, tenant_session
+from db.context import BootstrapContext, ProvisionedUser, account_session, provision, snapshot_session, tenant_session
 
 REQUEST_DATABASE_DEADLINE_SECONDS = 5.0
 LOGIN_CHECK_DEADLINE_SECONDS = 2.0
@@ -41,6 +41,7 @@ BINDS_PER_SECOND = 5  # all users together
 TOOL_CALLS_PER_MINUTE = 60  # per Vapi call (M2 B5d)
 TOOL_REQUESTS_PER_SECOND = 20  # all Vapi calls together
 EXPORTS_PER_MINUTE = 2  # per user (M2 B8d)
+ACCOUNT_REQUESTS_PER_MINUTE = 10  # per user: deletion, its state, restore, members and naming an owner together (M2 B8c)
 GATE_STATEMENT_TIMEOUT_MS = 1500
 GATE_LOCK_TIMEOUT_MS = 500
 
@@ -168,6 +169,7 @@ class V1Runtime:
     tool_waiting: set[str] = field(default_factory=set)  # Vapi calls with a webhook request that waits for their bind
     export_limit: PerMinute = field(default_factory=lambda: PerMinute(EXPORTS_PER_MINUTE))  # M2 B8d
     export_running: asyncio.Lock = field(default_factory=asyncio.Lock)  # one export at a time in this process
+    account_limit: PerMinute = field(default_factory=lambda: PerMinute(ACCOUNT_REQUESTS_PER_MINUTE))  # M2 B8c
     # The version 2 ingress: a vapi.client.VapiClient. No setting builds one before live validation (M2 B5e); until then
     # only tests set it. Without it a call can be neither started nor bound, and /vapi-tool is the legacy handler.
     vapi: object | None = None
@@ -225,6 +227,16 @@ class Caller:
 
 async def current_caller(request: Request, _documented=Security(bearer_scheme)) -> Caller:
     """Steps 1–8 of the module docstring. The tenant unit of work (step 9) is :func:`tenant`."""
+    return await _caller(request, ("active",))
+
+
+async def account_caller(request: Request, _documented=Security(bearer_scheme)) -> Caller:
+    """:func:`current_caller` for the three account routes only (M2 B8c): it also admits a user whose account is being
+    deleted, who may read and restore it. ``deleted`` is refused here too."""
+    return await _caller(request, ("active", "deleting"))
+
+
+async def _caller(request: Request, admitted: tuple[str, ...]) -> Caller:
     runtime = getattr(request.app.state, "v1", None)
     if not isinstance(runtime, V1Runtime):
         raise unavailable("v1_not_started")
@@ -257,16 +269,18 @@ async def current_caller(request: Request, _documented=Security(bearer_scheme)) 
         raise unavailable("login_unsafe") from exc
     except errors as exc:
         raise unavailable("database_unavailable") from exc
-    if user.status != "active":
+    if user.status not in admitted:
         raise ApiError(UNAUTHORIZED, "inactive_user", INVALID_TOKEN_CHALLENGE)
     return Caller(principal, user, runtime)
 
 
 @asynccontextmanager
-async def tenant(request: Request, caller: Caller, *, snapshot: bool = False) -> AsyncIterator[AsyncSession]:
+async def tenant(request: Request, caller: Caller, *, snapshot: bool = False,
+                 account: bool = False) -> AsyncIterator[AsyncSession]:
     """Step 9: the caller's tenant unit of work, within the request's remaining deadline; failures ⇒ 503. With
-    ``snapshot`` it only reads, and all of it one moment (:func:`db.context.snapshot_session`)."""
-    open_session = snapshot_session if snapshot else tenant_session
+    ``snapshot`` it only reads, and all of it one moment (:func:`db.context.snapshot_session`). With ``account`` a user
+    whose account is being deleted is admitted too (:func:`db.context.account_session`, M2 B8c)."""
+    open_session = snapshot_session if snapshot else account_session if account else tenant_session
     errors = database_errors()
     deadline = getattr(request.state, "v1_deadline", None)
     if deadline is None:
