@@ -96,6 +96,10 @@ it the only violation is a role that a later revision creates:
   :data:`WORK_TABLE_PRIVILEGES`, :data:`WORK_POLICIES`, :data:`WORK_TRIGGERS` and the shapes of :data:`WORK_SHAPES`; their
   four functions are unchanged, ``work_orders_assignee()`` is ``carvis_account``'s definer that nobody may execute, and
   ``purge_account`` is 0021's. Before 0021 none of the tables or functions may exist, and ``purge_account`` is 0019's;
+- at revision 0023 and later (M4-8c, ADR-0012 "Synthetic shops"; without a recorded revision, while one of
+  :data:`FIXTURE_POLICIES` exists, and only together with 0022), ``carvis_loader`` also holds exactly
+  :data:`FIXTURE_TABLE_PRIVILEGES` and :data:`FIXTURE_POLICIES` on the five job tables (rows of fixture shops only) and
+  may execute ``uuid_v7()``. Before 0023 it holds nothing on them;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, with the resolver also ``create_conversation``, and from 0021 the two work-order
   operations, so a later migration that rewrites the list fails instead of breaking keyed requests.
@@ -908,6 +912,43 @@ SHOP_CONSTRAINTS = {"workspaces_demonstration_synthetic": "CHECK (((NOT demonstr
 SHOP_ROUTINE_ACLS = {  # create_shop names the new shop
     f"{SCHEMA}.uuid_v7()": RETENTION_ROUTINE_ACLS[f"{SCHEMA}.uuid_v7()"] | {f"{ACCOUNT_ROLE}=X/{OWNER_ROLE}"},
 }
+# From 0023 (M4-8c, ADR-0012 "Synthetic shops"): the loader reads and adds a fixture shop's vehicles, snapshots, work
+# orders, observations and events, and nothing elsewhere. Expressions as PostgreSQL 16 renders them.
+FIXTURE_REVISION = "0023_fixture_jobs"
+FIXTURE_TABLES = ("vehicles", "vehicle_snapshots", "work_orders", "observations", "work_order_events")
+_WORK_ORDER_COLUMNS = ("id", "workspace_id", "vehicle_id", "vehicle_snapshot_id", "title", "reference",
+                       "assignee_user_id", "status", "created_by", "created_at", "started_at", "completed_at",
+                       "completed_by", "completion_summary")
+_OBSERVATION_COLUMNS = ("id", "workspace_id", "work_order_id", "author_user_id", "text", "created_at", "acknowledged_by",
+                        "acknowledged_at")
+_EVENT_COLUMNS = ("id", "workspace_id", "work_order_id", "kind", "actor_user_id", "at", "observation_id")
+FIXTURE_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    # SELECT of the whole vehicle and UPDATE of a column: vehicle_snapshots_confirm locks the vehicle FOR SHARE.
+    (LOADER_ROLE, "vehicles"): {("SELECT", ""), ("UPDATE", "version")} | {("INSERT", c) for c in (
+        "id", "workspace_id", "year", "make", "model", "trim", "engine", "transmission", "drivetrain", "not_applicable")},
+    (LOADER_ROLE, "vehicle_snapshots"): {("SELECT", c) for c in ("id", "workspace_id", "vehicle_id", "confirmed_at")}
+    | {("INSERT", "vehicle_id"), ("INSERT", "vehicle_version")},
+    **{(LOADER_ROLE, table): {(verb, c) for verb in ("SELECT", "INSERT") for c in columns} for table, columns in (
+        ("work_orders", _WORK_ORDER_COLUMNS), ("observations", _OBSERVATION_COLUMNS),
+        ("work_order_events", _EVENT_COLUMNS))},
+}
+_LOADED_WORK_ORDER = (
+    f"({_fixture_shop('work_orders')} AND ((vehicle_snapshot_id IS NULL) OR (EXISTS ( SELECT 1\n"
+    f"   FROM {SCHEMA}.vehicle_snapshots s\n  WHERE ((s.id = work_orders.vehicle_snapshot_id) AND "
+    "(s.vehicle_id = work_orders.vehicle_id))))) AND (created_at <= COALESCE(started_at, created_at)) AND "
+    "(COALESCE(started_at, created_at) <= COALESCE(completed_at, started_at, created_at)) AND "
+    "(COALESCE(completed_at, started_at, created_at) <= now()))")
+FIXTURE_POLICIES = {
+    **{(table, f"{table}_loader_read"): ("SELECT", True, (LOADER_ROLE,), _fixture_shop(table), None)
+       for table in FIXTURE_TABLES},
+    **{(table, f"{table}_loader_insert"): ("INSERT", True, (LOADER_ROLE,), None, _fixture_shop(table))
+       for table in FIXTURE_TABLES if table != "work_orders"},
+    ("work_orders", "work_orders_loader_insert"): ("INSERT", True, (LOADER_ROLE,), None, _LOADED_WORK_ORDER),
+    ("vehicles", "vehicles_loader_lock"): ("UPDATE", True, (LOADER_ROLE,), _fixture_shop("vehicles"), "false"),
+}
+FIXTURE_ROUTINE_ACLS = {  # a snapshot's ID
+    f"{SCHEMA}.uuid_v7()": SHOP_ROUTINE_ACLS[f"{SCHEMA}.uuid_v7()"] | {f"{LOADER_ROLE}=X/{OWNER_ROLE}"},
+}
 # M2 B7a-2: the application sees the newest head, and the decisions about the records that it sees.
 DECISION_POLICIES = {
     ("brain_updates", "brain_updates_read"): ("SELECT", True, (APP_ROLE,), _VERIFIED_EXPR, None),
@@ -1085,6 +1126,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     profile = account and _profile(connection, revisions)
     work = profile and _work(connection, revisions)
     shops = work and _shops(connection, revisions)
+    fixtures = shops and _fixtures(connection, revisions)
     erasure = decisions and bool(_rows(
         connection, "SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
                     "WHERE n.nspname = :schema AND p.proname = ANY(:f)", schema=SCHEMA,
@@ -1276,7 +1318,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                     **(BRAIN_ROUTINE_ACLS if "brain_scopes" in brain else {}),
                     **(RETENTION_ROUTINE_ACLS if retention else {}),
                     **(LOADER_ROUTINE_ACLS if loader else {}),
-                    **(SHOP_ROUTINE_ACLS if shops else {})}
+                    **(SHOP_ROUTINE_ACLS if shops else {}),
+                    **(FIXTURE_ROUTINE_ACLS if fixtures else {})}
     for signature, expected in routine_acls.items():
         # Matched through the catalog (to_regprocedure needs USAGE on the schema).
         rows = _rows(connection, "SELECT ARRAY(SELECT pg_catalog.unnest(p.proacl)::text ORDER BY 1) "
@@ -1353,7 +1396,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                                                           **(ACCOUNT_POLICIES if account else {}),
                                                           **(PROFILE_POLICIES if profile else {}),
                                                           **(WORK_POLICIES if work else {}),
-                                                          **(SHOP_POLICIES if shops else {})}))
+                                                          **(SHOP_POLICIES if shops else {}),
+                                                          **(FIXTURE_POLICIES if fixtures else {})}))
     if retention and "audit_events" not in present:
         found.append("audit_events_missing")
     privileges = {**EXACT_TABLE_PRIVILEGES, **({} if isolated else BEFORE_N8_TABLE_PRIVILEGES),
@@ -1366,7 +1410,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                   **(ACCOUNT_TABLE_PRIVILEGES if account else {}),
                   **(PROFILE_TABLE_PRIVILEGES if profile else {}),
                   **(WORK_TABLE_PRIVILEGES if work else {}),
-                  **(SHOP_TABLE_PRIVILEGES if shops else {})}
+                  **(SHOP_TABLE_PRIVILEGES if shops else {}),
+                  **(FIXTURE_TABLE_PRIVILEGES if fixtures else {})}
     for role in limited_roles:
         found.extend(_definer_role_violations(connection, role, {table for r, table in privileges if r == role}))
     required = ({"create_feedback"} if "feedback" in present else set()) | (
@@ -1455,6 +1500,17 @@ def _shops(connection: Connection, revisions: set[str]) -> bool:
         return all(revision >= SHOP_REVISION for revision in revisions)
     return bool(_tables(connection, SHOP_TABLES) or _columns(connection, "workspaces", ("demonstration",))
                 or set(_function_digests(connection)) & set(SHOP_FUNCTIONS))
+
+
+def _fixtures(connection: Connection, revisions: set[str]) -> bool:
+    """Whether 0023's loader access to fixture job data is required: by the revision when one is known, else while one of
+    its policies is there."""
+    if revisions:
+        return all(revision >= FIXTURE_REVISION for revision in revisions)
+    return bool(_rows(connection, "SELECT 1 FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c ON c.oid = p.polrelid "
+                                  "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                                  "WHERE n.nspname = :schema AND p.polname = ANY(:names)", schema=SCHEMA,
+                      names=[name for _, name in FIXTURE_POLICIES]))
 
 
 def _shop_violations(connection: Connection, shipped: bool) -> list[str]:

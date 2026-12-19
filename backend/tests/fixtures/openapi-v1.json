@@ -1933,6 +1933,60 @@
         "title": "FeedbackView",
         "type": "object"
       },
+      "Integration": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "enum": [
+              "nhtsa_vpic",
+              "shop_system",
+              "motor",
+              "carvis_brain"
+            ],
+            "title": "Id",
+            "type": "string"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "available",
+              "not_connected",
+              "licence_required",
+              "synthetic",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "simulated"
+        ],
+        "title": "Integration",
+        "type": "object"
+      },
+      "Integrations": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Integration"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Integrations",
+        "type": "object"
+      },
       "Invitation": {
         "properties": {
           "accepted_at": {
@@ -7636,6 +7690,91 @@
           }
         ],
         "summary": "Create a shop"
+      }
+    },
+    "/v1/workspaces/{workspace_id}/integrations": {
+      "get": {
+        "description": "A fixed, read-only list; no provider is contacted and nothing is synchronized. NHTSA vPIC is `available`; the shop system (Tekmetric) is `not_connected` (`simulated` in a synthetic workspace); MOTOR is `licence_required`; the CARVIS Brain is `synthetic` (Stage S) in a synthetic workspace with its own Brain scope, otherwise `unavailable`. Any member may read it.",
+        "operationId": "list_integrations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Integrations"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or unacceptable credentials"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Not one of the caller's workspaces (one answer)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid parameters"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Temporarily unavailable (retryable)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "What CARVIS is connected to, for this workspace"
       }
     },
     "/v1/workspaces/{workspace_id}/invitations": {
