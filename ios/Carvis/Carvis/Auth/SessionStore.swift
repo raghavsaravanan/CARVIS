@@ -110,15 +110,16 @@ final class SessionStore {
 
     private func open(_ link: SupabaseAuth.LinkResult) async {
         // Only while signing in: a link never replaces a session or interrupts a request in flight.
-        switch phase {
-        case .signedOut, .awaitingCode: break
-        default: return
-        }
-        guard case .code(let code) = link, let email = await auth.pendingLinkEmail() else {
+        guard acceptsLink else { return }
+        let email: String? = if case .code = link { await auth.pendingLinkEmail() } else { nil }
+        // Checked again after the wait: a second link or a new email may have started meanwhile.
+        guard acceptsLink else { return }
+        guard case .code(let code) = link, let email else {
             apply(.linkFailed)
             return
         }
         apply(.linkOpened(email: email))
+        guard case .verifying = phase else { return }
         do {
             try await auth.completeLink(authCode: code)
             apply(.verified)
@@ -257,6 +258,13 @@ final class SessionStore {
         } catch {
             canRetryAccount = true
             apply(.accountFailed(.transport))
+        }
+    }
+
+    private var acceptsLink: Bool {
+        switch phase {
+        case .signedOut, .awaitingCode: true
+        default: false
         }
     }
 

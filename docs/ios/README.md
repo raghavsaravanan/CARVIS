@@ -95,7 +95,11 @@ CARVIS accounts. For example: `xcodebuild … CARVIS_SUPABASE_URL=https://<proje
 CARVIS_SUPABASE_PUBLISHABLE_KEY=<publishable key>`. Without them the local mode above stays, unchanged.
 Only the public project URL and the publishable key are in the app; the backend validates every token.
 
-- Sign-in (`Auth/`): an emailed one-time code through Supabase Auth's REST API, with no SDK. Sign-ups stay off
+- Sign-in (`Auth/`): an emailed sign-in link through Supabase Auth's REST API, with no SDK. The request carries a
+  PKCE challenge; the link returns to `carvis://auth-callback?code=…` and the app exchanges the code with the verifier
+  it kept in the Keychain (one use, one hour, cleared on sign-out and on a fresh install), so a link opened by another
+  app or device signs no one in. The project must list `carvis://auth-callback` in its allowed redirect URLs. When
+  the project's email template includes `{{ .Token }}`, the emailed code works too. Sign-ups stay off
   (`create_user: false`), so an unknown address is told to check it. The session's tokens are kept in the Keychain
   (this device only, after first unlock) and refreshed a minute before they expire, one refresh at a time.
 - Sign in with Apple (`Views/Access/AppleSignInButton.swift`) shows only when `CarvisSignInWithApple` is true. It
