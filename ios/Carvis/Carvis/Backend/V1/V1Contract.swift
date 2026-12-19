@@ -137,8 +137,10 @@ nonisolated enum V1 {
         /// Stage S marker (additive, M4-2). Absent from an older server: treated as not known, so the app
         /// never claims a real workspace is real evidence either; screens label only what the server says.
         let simulated: Bool?
+        /// A user's own simulated shop for rehearsing onboarding (additive, M4-8b). Absent from an older server: false.
+        let demonstration: Bool
 
-        enum CodingKeys: String, CodingKey { case id, kind, name, role, simulated }
+        enum CodingKeys: String, CodingKey { case id, kind, name, role, simulated, demonstration }
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -148,14 +150,16 @@ nonisolated enum V1 {
             name = try c.decode(String.self, forKey: .name)
             role = try c.decode(String.self, forKey: .role)
             simulated = try c.decodeIfPresent(Bool.self, forKey: .simulated)
+            demonstration = try c.decodeIfPresent(Bool.self, forKey: .demonstration) ?? false
         }
 
-        init(id: String, kind: Kind, name: String, role: String, simulated: Bool?) {
+        init(id: String, kind: Kind, name: String, role: String, simulated: Bool?, demonstration: Bool = false) {
             self.id = id
             self.kind = kind
             self.name = name
             self.role = role
             self.simulated = simulated
+            self.demonstration = demonstration
         }
     }
 

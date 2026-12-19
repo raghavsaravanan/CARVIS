@@ -192,6 +192,8 @@ struct WorkspacePickerView: View {
                 ForEach(store.workspaces) { workspace in
                     WorkspaceCard(workspace: workspace) { store.select(workspace) }
                 }
+                OnboardingEntryButtons(session: store)
+                    .padding(.top, 8)
             }
             .padding(.horizontal, CarvisMetrics.inset)
             .padding(.bottom, 24)
@@ -210,7 +212,11 @@ private struct WorkspaceCard: View {
             Text(detail)
                 .font(CarvisFont.detail)
                 .foregroundStyle(CarvisColor.muted)
-            if workspace.simulated == true {
+            if workspace.demonstration {
+                Text("Simulated shop · Demonstration")
+                    .font(CarvisFont.detail)
+                    .foregroundStyle(CarvisColor.warning)
+            } else if workspace.simulated == true {
                 Text("Simulated data only")
                     .font(CarvisFont.detail)
                     .foregroundStyle(CarvisColor.warning)
@@ -369,16 +375,36 @@ private struct CoverageGroup: View {
 // MARK: Signed-in Workspace home and profile
 
 /// The Workspace tab when accounts are on: who and where you are, the active vehicle, Bay Mode, the caller's jobs
-/// (M4-9a) and the profile (sign out, switch).
+/// (M4-9a) and the profile (sign out, switch). A manager in "Manage shop" sees the shop overview instead (M4-10, M03);
+/// in "My work" this screen, with only the jobs assigned to them.
 struct AccountWorkspaceHome: View {
     let store: SessionStore
     var garage: GarageStore?
     var jobs: JobStore?
+    var manager: ManagerStore?
+    var shellView: Binding<ShellView> = .constant(.myWork)
     var openGarage: () -> Void = {}
+    var openJobs: () -> Void = {}
     @State private var showProfile = false
+    @State private var showSwitch = false
     @State private var path: [JobRoute] = []
 
     var body: some View {
+        Group {
+            if store.role == .manager, shellView.wrappedValue == .manageShop, let manager {
+                ManagerHomeView(store: manager, openJobs: openJobs, switchView: { showSwitch = true },
+                                profile: { showProfile = true })
+            } else {
+                workHome
+            }
+        }
+        .sheet(isPresented: $showProfile) { ProfileSheet(store: store) }
+        .sheet(isPresented: $showSwitch) {
+            RoleSwitchSheet(shopName: store.selectedWorkspace?.name ?? "Shop", person: store.me?.displayName, view: shellView)
+        }
+    }
+
+    private var workHome: some View {
         NavigationStack(path: $path) {
             CarvisScreen(simulated: store.selectedWorkspace?.simulated == true) {
                 HStack(alignment: .top) {
@@ -397,11 +423,14 @@ struct AccountWorkspaceHome: View {
                 }
                 BayModeWorkspaceSection(simulated: store.selectedWorkspace?.simulated == true)
                 if let jobs {
-                    WorkspaceJobsSection(store: jobs)
+                    if store.role == .manager {
+                        MyWorkJobsSection(jobs: jobs) { showSwitch = true }
+                    } else {
+                        WorkspaceJobsSection(store: jobs)
+                    }
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .sheet(isPresented: $showProfile) { ProfileSheet(store: store) }
             .task(id: garage.map(ObjectIdentifier.init)) {
                 await garage?.reload()
                 await jobs?.reload()
@@ -473,9 +502,10 @@ struct ProfileSheet: View {
                 if let workspace = store.selectedWorkspace {
                     CarvisCard(title: workspace.kind == .personal ? "Personal" : workspace.name,
                                detail: WorkspaceCard.roleTitle(workspace.role),
-                               status: workspace.simulated == true ? "Simulated data only" : nil,
+                               status: ShopKind(workspace).label ?? (workspace.simulated == true ? "Simulated data only" : nil),
                                tone: .warning)
                 }
+                OnboardingEntryButtons(session: store)
                 if store.workspaces.count > 1 {
                     Button("Switch workspace") {
                         dismiss()

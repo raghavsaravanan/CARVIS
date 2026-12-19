@@ -143,10 +143,40 @@ Only the public project URL and the publishable key are in the app; the backend 
   Job activity is built from the job's times and its observations, because the events table has no read route yet.
   Voice drafting is M4-9b: drafts carry a `DraftSource` (only `.typed` today) and fill through a `DraftInput`, which
   never touches the audio session.
+- Manager mobile (`Manager/`, `Backend/V1/V1Manager.swift`, M4-10; Figma 06, M01–M11). The tabs follow the server
+  role of the selected shop: an `owner` or `admin` gets Workspace, Jobs, Call and Team; a `member` gets the technician
+  tabs, and no manager control is shown to them. The role switch (M11, "Switch view" on the Workspace home) lets a
+  manager change to "My work" (the technician tabs, with only the jobs assigned to them) and back; it changes what the
+  iPhone shows, never the role, and resets to "Manage shop" on every workspace change.
+  - Workspace (M03): jobs in progress, observations to review (read for at most 20 open jobs) and completed jobs;
+    active work; connected tools (M10, `GET /v1/workspaces/{id}/integrations`, a fixed list that claims no sync).
+  - Jobs (M04, M05): every job of the shop, grouped; "Assign work" creates a job for a shop vehicle with an assignee or
+    none (`Idempotency-Key`, reused only for a retry of the same draft). Reassign, unassign and cancel send the version
+    on screen (`PATCH /v1/jobs/{id}`, after a confirmation); a version or state conflict reloads the job. The detail
+    shows the completion summary, the observations, the shop-system status ("simulated", or none connected) and the
+    vehicle's service history (`GET /v1/vehicles/{id}/jobs`).
+  - Observations (M06, M07): the exact text (or "Text no longer available" after a purge), acknowledged once
+    (`POST /v1/observations/{id}/acknowledge`); the screen says an acknowledgment approves no work.
+  - Team (M08, M09): an owner sees the active members; an admin is told the list is for owners and can assign jobs
+    only to itself or nobody. Managers list invitations, create one on an explicit tap (no `Idempotency-Key`, never
+    resent: an unanswered create says an invitation may exist and reloads the list), see its `carvis://invite/` link
+    and code once, share or copy them themselves, and revoke a pending one after a confirmation. A fixture shop
+    (simulated, fixed members) shows invitations as unavailable.
+  - Onboarding demonstration: "Set up a shop" (workspace picker and Profile) creates a real or a simulated shop
+    (`POST /v1/workspaces`, `Idempotency-Key`; at most three simulated ones, `demonstration_limit`) with its fixed
+    integrations list; "Join a shop with an invitation" accepts a pasted code or link (`POST /v1/invitations/accept`).
+    An opened `carvis://invite/<token>` link waits for sign-in and is accepted only on the user's tap. A
+    demonstration shop is labelled "Simulated shop · Demonstration" wherever it appears, and its invitation screens
+    say it admits only to that shop (the server enforces it). Universal links need the paid Apple account.
+  - Every 403, 404, 409 and 422 has its own copy (`ManagerProblem`); offline, 429 and retryable 5xx offer a manual
+    "Try again" except for invitation creation; one write at a time per screen (`WriteGate`).
+  - Unavailable on purpose, shown as such: messaging a technician ("Ask for details"), changing roles ("Manage
+    permissions"), and the bay number (no field). The web dashboard links of the design are left out until M4-13.
 - Not yet on `/v1`: History (M4-7). The deletion status after a 401 comes with M4-7.
 
 Pure checks: `ios/Tests/V1ContractTests.swift`, `ios/Tests/GarageTests.swift`, `ios/Tests/AnswerTests.swift`,
-`ios/Tests/V1CallTests.swift` and `ios/Tests/JobTests.swift` (in `scripts/verify.sh` and CI).
+`ios/Tests/V1CallTests.swift`, `ios/Tests/JobTests.swift` and `ios/Tests/ManagerTests.swift` (in `scripts/verify.sh` and
+CI).
 
 ## Bay Mode (M4-11)
 
