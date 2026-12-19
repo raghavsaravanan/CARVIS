@@ -82,6 +82,8 @@ struct ContentView: View {
             }
         }
         .task { await store.start() }
+        // The emailed sign-in link returns here (carvis://auth-callback).
+        .onOpenURL { url in Task { await store.openURL(url) } }
         .onChange(of: store.isReady ? store.selectedWorkspaceID : nil, initial: true) { _, workspace in
             garage = workspace == nil ? nil : GarageStore(session: store)
         }

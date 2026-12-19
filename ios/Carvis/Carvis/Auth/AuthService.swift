@@ -7,17 +7,28 @@ nonisolated struct KeychainTokenStore: Sendable {
     var service = "app.carvis.session"
     var account = "tokens"
 
-    func load() -> SupabaseAuth.Tokens? {
+    func load() -> SupabaseAuth.Tokens? { read() }
+
+    func save(_ tokens: SupabaseAuth.Tokens) { write(tokens) }
+
+    func clear() {
+        SecItemDelete(base as CFDictionary)
+    }
+
+    /// The same service under another account (the pending sign-in link's verifier).
+    func item(_ name: String) -> KeychainTokenStore { KeychainTokenStore(service: service, account: name) }
+
+    func read<T: Decodable>(_ type: T.Type = T.self) -> T? {
         var query = base
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { return nil }
-        return try? JSONDecoder().decode(SupabaseAuth.Tokens.self, from: data)
+        return try? JSONDecoder().decode(T.self, from: data)
     }
 
-    func save(_ tokens: SupabaseAuth.Tokens) {
-        guard let data = try? JSONEncoder().encode(tokens) else { return }
+    func write<T: Encodable>(_ value: T) {
+        guard let data = try? JSONEncoder().encode(value) else { return }
         let update = [kSecValueData as String: data]
         if SecItemUpdate(base as CFDictionary, update as CFDictionary) == errSecItemNotFound {
             var add = base
@@ -25,10 +36,6 @@ nonisolated struct KeychainTokenStore: Sendable {
             add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
             SecItemAdd(add as CFDictionary, nil)
         }
-    }
-
-    func clear() {
-        SecItemDelete(base as CFDictionary)
     }
 
     private var base: [String: Any] {
@@ -45,6 +52,7 @@ actor AuthService: AccessTokenProvider {
     private let store: KeychainTokenStore
     private let session: URLSession
     private var tokens: SupabaseAuth.Tokens?
+    private var pendingStore: KeychainTokenStore { store.item("pending-link") }
     /// Incremented whenever a session ends, so a refresh begun in an earlier session never touches a later one.
     private var generation = 0
     private var refreshing: (id: UUID, generation: Int, task: Task<SupabaseAuth.Tokens, Error>)?
@@ -58,13 +66,41 @@ actor AuthService: AccessTokenProvider {
 
     var hasSession: Bool { tokens != nil }
 
+    /// Sends the sign-in email with a fresh PKCE challenge; the verifier stays in this device's Keychain,
+    /// so the link still works if the app is closed while the user reads the email.
     func requestCode(email: String) async throws {
-        let (_, status) = try await perform(auth.requestCode(email: email))
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+            throw SupabaseAuth.Failure.unavailable
+        }
+        let verifier = SupabaseAuth.base64URL(Data(bytes))
+        let challenge = SupabaseAuth.codeChallenge(for: verifier)
+        let (_, status) = try await perform(auth.requestCode(email: email, codeChallenge: challenge))
         try SupabaseAuth.check(status: status)
+        pendingStore.write(SupabaseAuth.PendingLink(email: email, codeVerifier: verifier, sentAt: Date()))
+    }
+
+    /// The address a usable emailed link was sent to, if one is pending on this device.
+    func pendingLinkEmail() -> String? {
+        guard let pending: SupabaseAuth.PendingLink = pendingStore.read() else { return nil }
+        guard pending.isUsable(now: Date()) else { pendingStore.clear(); return nil }
+        return pending.email
+    }
+
+    /// Exchanges the link's auth code with the pending verifier. One use: the verifier is cleared either way.
+    func completeLink(authCode: String) async throws {
+        guard let pending: SupabaseAuth.PendingLink = pendingStore.read(), pending.isUsable(now: Date()) else {
+            pendingStore.clear()
+            throw SupabaseAuth.Failure.rejected
+        }
+        let (data, status) = try await perform(auth.exchange(authCode: authCode, codeVerifier: pending.codeVerifier))
+        pendingStore.clear()
+        adopt(try SupabaseAuth.tokens(status: status, body: data, now: Date()))
     }
 
     func verify(email: String, code: String) async throws {
         let (data, status) = try await perform(auth.verify(email: email, code: code))
+        if (200...299).contains(status) { pendingStore.clear() }
         adopt(try SupabaseAuth.tokens(status: status, body: data, now: Date()))
     }
 
@@ -81,6 +117,7 @@ actor AuthService: AccessTokenProvider {
         tokens = nil
         generation += 1
         store.clear()
+        pendingStore.clear()
         return access
     }
 

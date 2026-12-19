@@ -1,11 +1,15 @@
 import Foundation
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
 
 /// Supabase Auth (ADR-0002: the OIDC issuer only) over its REST API, so the app needs no SDK.
 /// Only the public project URL and publishable key are in the app; the backend validates the JWT.
-/// Email one-time code works on the free plan; Sign in with Apple needs the paid Apple Developer
+/// Email sign-in works on the free plan, by the emailed link (PKCE, back into the app at
+/// `carvis://auth-callback`) or by a code when the project's email template includes one; Sign in with Apple needs the paid Apple Developer
 /// Program and is enabled by configuration only (roadmap 15).
 /// Pure Foundation: requests are built and responses parsed here, sent by `AuthService`.
 nonisolated struct SupabaseAuth: Equatable {
@@ -32,9 +36,23 @@ nonisolated struct SupabaseAuth: Equatable {
 
     // MARK: Requests
 
-    /// Sends a 6-digit code by email. `create_user: false`: accounts are provisioned, not self-created.
-    func requestCode(email: String) -> URLRequest {
-        post("otp", body: ["email": email, "create_user": false])
+    /// Where the emailed link returns; it must be in the project's allowed redirect URLs.
+    static let linkCallback = URL(string: "carvis://auth-callback")!
+
+    /// Sends the sign-in email. `create_user: false`: accounts are provisioned, not self-created.
+    /// With a PKCE challenge the link returns an auth code that only this device's verifier can exchange.
+    func requestCode(email: String, codeChallenge: String? = nil) -> URLRequest {
+        guard let codeChallenge else { return post("otp", body: ["email": email, "create_user": false]) }
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let target = Self.linkCallback.absoluteString.addingPercentEncoding(withAllowedCharacters: allowed)!
+        return post("otp?redirect_to=\(target)", body: ["email": email, "create_user": false,
+                                                         "code_challenge": codeChallenge, "code_challenge_method": "s256"])
+    }
+
+    /// Exchanges the auth code from the emailed link, with the verifier kept on this device.
+    func exchange(authCode: String, codeVerifier: String) -> URLRequest {
+        post("token?grant_type=pkce", body: ["auth_code": authCode, "code_verifier": codeVerifier])
     }
 
     func verify(email: String, code: String) -> URLRequest {
@@ -93,6 +111,58 @@ nonisolated struct SupabaseAuth: Equatable {
         }
     }
 
+    // MARK: Sign-in link
+
+    /// What a URL opened in the app means for sign-in.
+    enum LinkResult: Equatable {
+        case code(String)
+        /// The issuer redirected with an error (expired or already used link).
+        case failed
+    }
+
+    /// Only `carvis://auth-callback` is a sign-in link; anything else is not for sign-in (nil).
+    /// An `error` in the query or fragment, or a missing or odd code, is a failed link.
+    static func linkResult(_ url: URL) -> LinkResult? {
+        guard url.scheme?.lowercased() == linkCallback.scheme, url.host?.lowercased() == linkCallback.host,
+              url.path.isEmpty || url.path == "/",
+              let parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        var fragment = URLComponents()
+        fragment.percentEncodedQuery = parts.percentEncodedFragment
+        let items = (parts.queryItems ?? []) + (fragment.queryItems ?? [])
+        if items.contains(where: { $0.name == "error" || $0.name == "error_code" }) { return .failed }
+        let codes = items.filter { $0.name == "code" }.compactMap(\.value)
+        guard codes.count == 1, let code = codes.first, (1...256).contains(code.count),
+              code.unicodeScalars.allSatisfy({ $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "-_".unicodeScalars.contains($0)) })
+        else { return .failed }
+        return .code(code)
+    }
+
+    /// RFC 4648 base64url without padding (RFC 7636: verifier and S256 challenge encoding).
+    static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    #if canImport(CryptoKit)
+    /// The S256 challenge: base64url(SHA-256(verifier)).
+    static func codeChallenge(for verifier: String) -> String {
+        base64URL(Data(SHA256.hash(data: Data(verifier.utf8))))
+    }
+    #endif
+
+    /// A pending emailed link: the verifier stays on this device; links older than the email's life are dropped.
+    struct PendingLink: Codable, Equatable {
+        let email: String
+        let codeVerifier: String
+        let sentAt: Date
+
+        static let lifetime: TimeInterval = 3600
+
+        func isUsable(now: Date) -> Bool {
+            now >= sentAt && now.timeIntervalSince(sentAt) < Self.lifetime
+        }
+    }
+
     // MARK: Input rules
 
     /// A plausible address; the server decides the rest.
@@ -127,6 +197,10 @@ nonisolated enum SignInPhase: Equatable {
         case restored(hasSession: Bool)
         case sendCode(email: String)
         case codeSent
+        /// The emailed link opened the app for this address (its pending verifier is on this device).
+        case linkOpened(email: String)
+        /// A sign-in link that cannot be used: expired, already used, or sent from another device.
+        case linkFailed
         case codeFailed(SupabaseAuth.Failure)
         case submit(code: String)
         case verified
@@ -150,6 +224,12 @@ nonisolated enum SignInPhase: Equatable {
             return .awaitingCode(email: email, message: nil)
         case (.sendingCode, .codeFailed(let failure)):
             return .signedOut(message: Self.text(for: failure, sending: true))
+        case (.signedOut, .linkOpened(let email)), (.awaitingCode(_, _), .linkOpened(let email)):
+            return .verifying(email: email)
+        case (.signedOut, .linkFailed):
+            return .signedOut(message: Self.linkFailedText)
+        case (.awaitingCode(let email, _), .linkFailed), (.verifying(let email), .linkFailed):
+            return .awaitingCode(email: email, message: Self.linkFailedText)
         case (.awaitingCode(let email, _), .submit):
             return .verifying(email: email)
         case (.awaitingCode, .changeEmail):
@@ -178,11 +258,13 @@ nonisolated enum SignInPhase: Equatable {
         switch failure {
         case .rejected:
             sending ? "That address cannot sign in. CARVIS accounts are set up for you; check the address."
-                : "That code did not work. Check it, or send a new one."
+                : "That sign-in did not work. Send a new email and use the newest link or code."
         case .rateLimited: "Too many attempts. Wait a minute and try again."
         case .unavailable, .malformed: "Sign-in is unavailable right now. Try again shortly."
         }
     }
+
+    static let linkFailedText = "That sign-in link has expired or was already used. Send a new one from this iPhone."
 
     static func text(for failure: V1.Failure) -> String {
         switch failure {

@@ -64,6 +64,7 @@ final class SessionStore {
         // Keychain items outlive an uninstall: a fresh install must not restore the previous user's session.
         if !defaults.bool(forKey: Self.installedKey) {
             KeychainTokenStore().clear()
+            KeychainTokenStore().item("pending-link").clear()
             defaults.set(true, forKey: Self.installedKey)
         }
         let service = AuthService(auth: supabase)
@@ -86,6 +87,48 @@ final class SessionStore {
         let has = await auth.hasSession
         apply(.restored(hasSession: has))
         if has { await loadAccount() }
+        // A sign-in link that launched the app arrived before the session was known.
+        if let link = linkOpenedWhileRestoring {
+            linkOpenedWhileRestoring = nil
+            await open(link)
+        }
+    }
+
+    @ObservationIgnored private var linkOpenedWhileRestoring: SupabaseAuth.LinkResult?
+
+    /// A URL opened in the app. Returns false when it is not a sign-in link (another handler may want it).
+    @discardableResult
+    func openURL(_ url: URL) async -> Bool {
+        guard let link = SupabaseAuth.linkResult(url) else { return false }
+        if phase == .restoring {
+            linkOpenedWhileRestoring = link
+        } else {
+            await open(link)
+        }
+        return true
+    }
+
+    private func open(_ link: SupabaseAuth.LinkResult) async {
+        // Only while signing in: a link never replaces a session or interrupts a request in flight.
+        guard acceptsLink else { return }
+        let email: String? = if case .code = link { await auth.pendingLinkEmail() } else { nil }
+        // Checked again after the wait: a second link or a new email may have started meanwhile.
+        guard acceptsLink else { return }
+        guard case .code(let code) = link, let email else {
+            apply(.linkFailed)
+            return
+        }
+        apply(.linkOpened(email: email))
+        guard case .verifying = phase else { return }
+        do {
+            try await auth.completeLink(authCode: code)
+            apply(.verified)
+            await loadAccount()
+        } catch let failure as SupabaseAuth.Failure {
+            apply(failure == .rejected ? .linkFailed : .verifyFailed(failure))
+        } catch {
+            apply(.verifyFailed(.unavailable))
+        }
     }
 
     func sendCode(to email: String) async {
@@ -215,6 +258,13 @@ final class SessionStore {
         } catch {
             canRetryAccount = true
             apply(.accountFailed(.transport))
+        }
+    }
+
+    private var acceptsLink: Bool {
+        switch phase {
+        case .signedOut, .awaitingCode: true
+        default: false
         }
     }
 
