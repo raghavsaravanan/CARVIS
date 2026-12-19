@@ -3,7 +3,6 @@ import Foundation
 // Small contract stand-ins let the controller run on macOS without Vapi, Meta, or AVAudioSession.
 struct Vehicle: Equatable, Sendable { let model: String }
 struct ConversationHandle: Equatable, Sendable { let sessionID: String; let deviceToken: String }
-struct ConversationCall: Sendable { let generation: Int; let variableValues: [String: String]; var binding: CallBinding? = nil }
 struct ConversationState: Sendable { let summary: String }
 struct ConversationAPIError: LocalizedError { let status: Int; var errorDescription: String? { "server error" } }
 

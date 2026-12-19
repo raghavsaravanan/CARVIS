@@ -7,13 +7,6 @@ struct ConversationHandle: Equatable, Sendable {
     let deviceToken: String
 }
 
-struct ConversationCall: Sendable {
-    let generation: Int
-    let variableValues: [String: String]
-    /// Only a `/v1` call has one (M4-6b); the legacy path leaves it nil.
-    var binding: CallBinding? = nil
-}
-
 struct CameraCommand: Equatable, Sendable {
     let requestID: String
     let generation: Int

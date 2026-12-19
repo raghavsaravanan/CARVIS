@@ -37,18 +37,6 @@ protocol VoiceSessionBackend: Sendable {
     func state(_ handle: ConversationHandle) async throws -> ConversationState
 }
 
-/// A `/v1` call (M4-6b): its ID and the one-time bind nonce. Held in memory for one bind; never stored or logged,
-/// so every textual form redacts the nonce. A call with a binding is started on Vapi with its `variableValues`
-/// alone and bound only after Vapi reports it connected.
-struct CallBinding: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    let callID: String
-    let nonce: String
-
-    var description: String { "CallBinding(callID: \(callID), nonce: <redacted>)" }
-    var debugDescription: String { description }
-    var customMirror: Mirror { Mirror(self, children: ["callID": callID]) }
-}
-
 enum VoiceSessionEvent: Equatable {
     case connected
     case ended(String?)

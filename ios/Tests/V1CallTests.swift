@@ -65,6 +65,18 @@ struct V1CallTests {
             check(!text.contains(nonce) && !text.contains("k2abc"), "nonce redacted: \(text)")
         }
 
+        // Every holder of the nonce or the Vapi variables redacts them: the call value kept for the whole call too.
+        let held = ConversationCall(generation: 1, variableValues: decoded.vapiVariables,
+                                    binding: CallBinding(callID: decoded.callID, nonce: decoded.bindNonce))
+        for holder: Any in [held, held.binding!, decoded, V1.BindBody(vapiCallID: "vapi-1", bindNonce: nonce)] {
+            var text = ""
+            dump(holder, to: &text)
+            for form in [String(describing: holder), String(reflecting: holder), text] {
+                check(!form.contains(nonce) && !form.contains("k2abc"), "holder redacts the nonce: \(form)")
+            }
+        }
+        check(String(describing: held).contains("generation: 1"), "the call is still described")
+
         // Start over the wire: sent once, even after a 401; a 503 is voice unavailable.
         CallStub.reset([(201, startJSON)])
         let started = try? await client.startCall(conversationID: "conv-7f")

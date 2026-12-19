@@ -30,6 +30,7 @@ swiftc -module-cache-path /tmp/carvis-conversation-swift-cache \
 echo "== Voice session controller =="
 swiftc -module-cache-path /tmp/carvis-voice-swift-cache \
   ios/Carvis/Carvis/Assistant/VoiceSessionController.swift \
+  ios/Carvis/Carvis/Assistant/ConversationCall.swift \
   ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
   ios/Carvis/Carvis/Backend/V1/V1Client.swift \
   ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
@@ -98,6 +99,7 @@ swiftc -module-cache-path /tmp/carvis-call-swift-cache \
   ios/Carvis/Carvis/Backend/V1/V1Client.swift \
   ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
   ios/Carvis/Carvis/Backend/V1/V1Calls.swift \
+  ios/Carvis/Carvis/Assistant/ConversationCall.swift \
   ios/Tests/V1CallTests.swift \
   -o /tmp/carvis-call-tests
 /tmp/carvis-call-tests

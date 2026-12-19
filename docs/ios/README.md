@@ -124,7 +124,9 @@ Only the public project URL and the publishable key are in the app; the backend 
   `variableValues` (no metadata, no other override, so a question said with the wake phrase is delivered as a message
   after the route check rather than through `firstMessageMode`); `POST /v1/calls/{id}/bind` follows only after Vapi
   reports the call connected, and the call counts as connected only once bound; End sends `POST /v1/calls/{id}/end`.
-  The nonce stays in memory for that one bind and is redacted from every description. A 503 (`ingress_not_v2` until
+  The nonce is held in memory for the whole call (in the call's `variableValues`, as the contract puts it in
+  `vapi_variables`, and in its binding), never written to disk or logged; the descriptions, debug descriptions and
+  dumps of `ConversationCall`, `CallBinding`, `V1.CallStart` and `V1.BindBody` redact it. A 503 (`ingress_not_v2` until
   B5e) says voice is unavailable while typed questions stay; `conversation_ended`, `snapshot_stale`,
   `vehicle_archived`, `stale_generation`, `bind_conflict`, 403 `bind_unverified` and 429 each have their own copy.
   Without the setting, voice keeps the legacy `/conversation/sessions` path unchanged.

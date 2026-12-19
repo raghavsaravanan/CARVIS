@@ -3,7 +3,7 @@ import Foundation
 /// Voice over `/v1` (roadmap 15, M4-6b), used only when `V1VoiceSwitch` is on; off, the legacy `ConversationClient`
 /// carries voice unchanged. The call goes on the conversation typed questions use (`AnswerStore`, the Garage-confirmed
 /// snapshot), so spoken and typed turns share it. Start is sent once without an `Idempotency-Key`; bind and end name the
-/// call by its ID; the nonce lives only in the call value until the bind. Every failure becomes a `V1VoiceError` with
+/// call by its ID; the nonce is held in memory in the call value (`ConversationCall`) for the whole call, redacted. Every failure becomes a `V1VoiceError` with
 /// visible copy. Unvalidated against live Vapi: that is release gate B5e, with the owner's approval.
 final class V1VoiceBackend: VoiceSessionBackend {
     private let answers: AnswerStore
