@@ -452,3 +452,4 @@ import api_v1.calls  # noqa: E402,F401
 import api_v1.export  # noqa: E402,F401
 import api_v1.coverage  # noqa: E402,F401  (M4-2)
 import api_v1.questions  # noqa: E402,F401  (M4-5)
+import api_v1.jobs  # noqa: E402,F401  (M4-8a)

@@ -79,6 +79,19 @@ REGISTER: dict[str, dict[str, tuple[str, str]]] = {
     "audit_events": table(
         "keep", "security log for a year, without content; " + POINTER + " or to nothing", "id", "created_at",
         "workspace_id", "actor_user_id", "action", "target_id", "request_id", "row_count"),
+    "work_orders": table(
+        "keep", "a shop's job, the shop's record (work orders exist only in shops); " + POINTER + " or holds no person",
+        "id", "workspace_id", "vehicle_id", "vehicle_snapshot_id", "title", "reference", "status", "created_by",
+        "created_at", "started_at", "completed_at", "completed_by", "version",
+        completion_summary=("empty", "set to NULL by the purge when the user completed the job (free text)"),
+        assignee_user_id=("empty", "set to NULL by the purge: the job returns to the shop's queue")),
+    "observations": table(
+        "keep", "a shop's job note; " + POINTER, "id", "workspace_id", "work_order_id", "author_user_id", "created_at",
+        "acknowledged_by", "acknowledged_at",
+        text=("empty", "set to NULL by the purge when the user wrote it (free text)")),
+    "work_order_events": table(
+        "keep", "the job's append-only history without free text; " + POINTER, "id", "workspace_id", "work_order_id",
+        "kind", "actor_user_id", "at", "observation_id"),
     "vocabulary": table("keep", NO_PERSON, "kind", "key", "label", "created_at"),
     "brain_scopes": table("keep", NO_PERSON + "; a shop's scope is the shop's", "id", "kind", "workspace_id",
                           "synthetic", "created_at"),

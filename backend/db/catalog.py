@@ -91,9 +91,14 @@ it the only violation is a role that a later revision creates:
 - at revision 0020 and later (M4-2b; without a recorded revision, while ``users_self_update`` or an UPDATE of ``carvis_app``
   on ``users`` exists, and only together with 0019), ``carvis_app`` may also update ``users.display_name`` and
   ``updated_at``, through :data:`PROFILE_POLICIES` only: its own row while it is active. Before 0020 both are unexpected;
+- at revision 0021 and later (M4-8a, ADR-0012; without a recorded revision, while one of :data:`WORK_TABLES` or
+  :data:`WORK_FUNCTIONS` exists, and only together with 0019), the three work-order tables exist with exactly
+  :data:`WORK_TABLE_PRIVILEGES`, :data:`WORK_POLICIES`, :data:`WORK_TRIGGERS` and the shapes of :data:`WORK_SHAPES`; their
+  four functions are unchanged, ``work_orders_assignee()`` is ``carvis_account``'s definer that nobody may execute, and
+  ``purge_account`` is 0021's. Before 0021 none of the tables or functions may exist, and ``purge_account`` is 0019's;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
-  allows ``create_feedback``, and with the resolver also ``create_conversation``, so a later migration that rewrites the
-  list fails instead of breaking keyed requests.
+  allows ``create_feedback``, with the resolver also ``create_conversation``, and from 0021 the two work-order
+  operations, so a later migration that rewrites the list fails instead of breaking keyed requests.
 
 The policy, constraint, operation and trigger rules compare ``pg_get_expr``, ``pg_get_constraintdef`` and ``pg_get_triggerdef``
 text, whose schema qualification follows ``search_path``. They are read with only ``pg_catalog`` on the path, so a
@@ -730,6 +735,99 @@ ACCOUNT_FUNCTIONS = {
 SNAPSHOT_GUARD_0005 = "73f9245e31e9bee233376f0c29c4be57350eff4991f7528b2ba0b6e3ab0b1ec6"
 ACTIVE_OWNER_TRIGGER = (f"CREATE TRIGGER memberships_active_owner AFTER INSERT ON {SCHEMA}.memberships FOR EACH ROW "
                         f"EXECUTE FUNCTION {SCHEMA}.memberships_active_owner()")
+# From 0021 (M4-8a, ADR-0012): shop work orders, their activity log and observations. Every expression as PostgreSQL 16
+# renders it; ``_manager`` is the caller's own owner or admin membership of the row's shop.
+WORK_REVISION = "0021_work_orders"
+WORK_TABLES = ("work_orders", "observations", "work_order_events")
+WORK_OPERATIONS = ("create_work_order", "create_observation")
+WORK_DEFINER = f"{SCHEMA}.work_orders_assignee()"
+WORK_DEFINER_ALLOW_LIST = {ACCOUNT_ROLE: {WORK_DEFINER: {f"{ACCOUNT_ROLE}=X/{ACCOUNT_ROLE}"}}}
+WORK_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    (APP_ROLE, "work_orders"): {("SELECT", "")}
+    | {("INSERT", c) for c in ("workspace_id", "vehicle_id", "title", "reference", "assignee_user_id", "created_by")}
+    | {("UPDATE", c) for c in ("status", "vehicle_snapshot_id", "assignee_user_id", "completion_summary")},
+    (APP_ROLE, "observations"): {("SELECT", ""), ("UPDATE", "acknowledged_by")}
+    | {("INSERT", c) for c in ("workspace_id", "work_order_id", "author_user_id", "text")},
+    (APP_ROLE, "work_order_events"): {("INSERT", c) for c in (
+        "workspace_id", "work_order_id", "kind", "actor_user_id", "observation_id")},
+    (MAINTENANCE_ROLE, "work_orders"): {("SELECT", "completed_by"), ("SELECT", "assignee_user_id"),
+                                        ("UPDATE", "completion_summary"), ("UPDATE", "assignee_user_id")},
+    (MAINTENANCE_ROLE, "observations"): {("SELECT", "author_user_id"), ("UPDATE", "text")},
+}
+_ME = "(NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid"
+
+
+def _manager(table: str) -> str:
+    return (f"(EXISTS ( SELECT 1\n   FROM {SCHEMA}.memberships m\n  WHERE ((m.workspace_id = {table}.workspace_id) "
+            f"AND (m.user_id = {_ME}) AND (m.role = ANY (ARRAY['owner'::text, 'admin'::text])))))")
+
+
+def _visible_work_order(table: str, condition: str = "") -> str:
+    return (f"(EXISTS ( SELECT 1\n   FROM {SCHEMA}.work_orders w\n  WHERE ((w.id = {table}.work_order_id) "
+            f"AND (w.workspace_id = {table}.workspace_id){condition})))")
+
+
+_ASSIGNEE_IS_ME = f"(assignee_user_id = {_ME})"
+WORK_POLICIES = {
+    ("work_orders", "work_orders_read"):
+        ("SELECT", True, (APP_ROLE,), f"({_TENANT_EXPR} AND ({_ASSIGNEE_IS_ME} OR {_manager('work_orders')}))", None),
+    ("work_orders", "work_orders_insert"):
+        ("INSERT", True, (APP_ROLE,), None,
+         f"({_TENANT_EXPR} AND (created_by = {_ME}) AND ({_manager('work_orders')} OR ({_ASSIGNEE_IS_ME} AND "
+         "(status = 'scheduled'::text))))"),
+    ("work_orders", "work_orders_manager_update"):
+        ("UPDATE", True, (APP_ROLE,), f"({_TENANT_EXPR} AND {_manager('work_orders')})", None),
+    ("work_orders", "work_orders_assignee_update"):
+        ("UPDATE", True, (APP_ROLE,), f"({_TENANT_EXPR} AND {_ASSIGNEE_IS_ME})",
+         f"({_ASSIGNEE_IS_ME} AND ((status <> 'cancelled'::text) OR ((created_by = {_ME}) AND (started_at IS NULL))))"),
+    ("observations", "observations_read"): ("SELECT", True, (APP_ROLE,), _visible_work_order("observations"), None),
+    ("observations", "observations_insert"):
+        ("INSERT", True, (APP_ROLE,), None,
+         f"((author_user_id = {_ME}) AND (text IS NOT NULL) AND " + _visible_work_order(
+             "observations", f" AND (w.status = 'in_progress'::text) AND (w.assignee_user_id = {_ME})") + ")"),
+    ("observations", "observations_acknowledge"):
+        ("UPDATE", True, (APP_ROLE,), f"((acknowledged_by IS NULL) AND {_manager('observations')})",
+         f"((acknowledged_by = {_ME}) AND {_manager('observations')})"),
+    ("work_order_events", "work_order_events_insert"):
+        ("INSERT", True, (APP_ROLE,), None,
+         f"((actor_user_id = {_ME}) AND {_visible_work_order('work_order_events')})"),
+    ("observations", "observations_account_purge_read"):
+        ("SELECT", True, (MAINTENANCE_ROLE,), _user_due("observations.author_user_id"), None),
+    ("observations", "observations_account_purge_clear"):
+        ("UPDATE", True, (MAINTENANCE_ROLE,), _user_due("observations.author_user_id"), "(text IS NULL)"),
+    ("work_orders", "work_orders_account_purge_read"):
+        ("SELECT", True, (MAINTENANCE_ROLE,),
+         f"({_user_due('work_orders.completed_by')} OR {_user_due('work_orders.assignee_user_id')} OR "
+         "(assignee_user_id IS NULL))", None),
+    ("work_orders", "work_orders_account_purge_summary"):
+        ("UPDATE", True, (MAINTENANCE_ROLE,), _user_due("work_orders.completed_by"), "(completion_summary IS NULL)"),
+    ("work_orders", "work_orders_account_purge_unassign"):
+        ("UPDATE", True, (MAINTENANCE_ROLE,), _user_due("work_orders.assignee_user_id"), "(assignee_user_id IS NULL)"),
+}
+# The same row shape as CONVERSATION_TRIGGERS; exactly these on the three tables. tgtype: ROW 1, BEFORE 2, INSERT 4,
+# DELETE 8, UPDATE 16, TRUNCATE 32.
+WORK_TRIGGERS = (
+    ("work_orders", "work_orders_assignee", "work_orders_assignee", 1 | 2 | 4 | 16, ("assignee_user_id",), None),
+    ("work_orders", "work_orders_guard", "work_orders_guard", 1 | 2 | 4 | 16, (), None),
+    ("observations", "observations_acknowledge", "observations_acknowledge", 1 | 2 | 16, (), None),
+    ("work_order_events", "work_order_events_immutable", "work_order_events_immutable", 1 | 2 | 8 | 16, (), None),
+    ("work_order_events", "work_order_events_no_truncate", "work_order_events_immutable", 2 | 32, (), None),
+)
+# As BRAIN_FUNCTIONS and DECISION_SHAPES.
+WORK_FUNCTIONS = {
+    f"{SCHEMA}.work_orders_guard()": "c105a5e1a3d260a727e2c0765c38839d9608b19b20d7282911f81c21f07a5c96",
+    WORK_DEFINER: "d763fcf8dc3c42a3d75dec11e2f56bb01f5a5cf62fa165d3e3a3d530e752db04",
+    f"{SCHEMA}.observations_acknowledge()": "e1620a3949fa58b39582d3938dd063d3eae669ee54b2fd7d29937871ed12abb0",
+    f"{SCHEMA}.work_order_events_immutable()": "702326b640671644fefe7eb4fb94153a4d1ed2d7abbd01e0b51ddb69641a96b1",
+}
+WORK_SHAPES = {
+    "work_orders": "550a81ec4997edee24205708269c3008307d307c1cfae7ea81ebf6387a51566c",
+    "observations": "a0eeb982306422a034b1a68de8325d289c9ea0a1821a53cc0039c8842b4a4d2a",
+    "work_order_events": "c94e3bc471b7b332defbe1fbd0bccad4321846559600070143b1248dafdcc510",
+}
+# 0021's purge_account: 0019's, and before emptying the user its observation text, its summaries and its assignments.
+WORK_ACCOUNT_FUNCTIONS = {
+    f"{SCHEMA}.purge_account(pg_catalog.uuid)": "94addc838d57d5ffcb85585aa8c53f7c0f7c03d3632e04459a2ef0c0cb61b944"}
 # M2 B7a-2: the application sees the newest head, and the decisions about the records that it sees.
 DECISION_POLICIES = {
     ("brain_updates", "brain_updates_read"): ("SELECT", True, (APP_ROLE,), _VERIFIED_EXPR, None),
@@ -905,6 +1003,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     account = isolated and (_any_of(connection, ACCOUNT_ROLE, "request_account_deletion")
                             or bool(_columns(connection, "users", ("delete_after",))))
     profile = account and _profile(connection, revisions)
+    work = profile and _work(connection, revisions)
     erasure = decisions and bool(_rows(
         connection, "SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
                     "WHERE n.nspname = :schema AND p.proname = ANY(:f)", schema=SCHEMA,
@@ -924,6 +1023,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
         definer_owners[KEEPER_ROLE] = {**definer_owners[KEEPER_ROLE], **ERASURE_DEFINER_ALLOW_LIST[KEEPER_ROLE]}
     if account:
         definer_owners[MAINTENANCE_ROLE] = {**definer_owners.get(MAINTENANCE_ROLE, {}), **ACCOUNT_MAINTENANCE_ROUTINES}
+    if work:
+        definer_owners[ACCOUNT_ROLE] = {**definer_owners[ACCOUNT_ROLE], **WORK_DEFINER_ALLOW_LIST[ACCOUNT_ROLE]}
     definers = {signature: (owner, acl) for owner, routines in definer_owners.items()
                 for signature, acl in routines.items()}
     found: list[str] = []
@@ -1145,13 +1246,14 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     found.extend(_constraint_violations(connection, "calls", "binding", BINDING_CONSTRAINTS, bool(binding)))
     commented = bool(_columns(connection, "feedback", ("comment",)))
     found.extend(_constraint_violations(connection, "feedback", "comment", COMMENT_CONSTRAINTS, commented))
-    found.extend(_account_violations(connection, account))
+    found.extend(_account_violations(connection, account, work))
+    found.extend(_work_violations(connection, work))
     # History triggers (M2 B6a): exact and exclusive on each of their tables, while that table exists.
     found.extend(_history_trigger_violations(
         connection, (*(DECISION_TRIGGERS if decisions else ()), *(ERASURE_TRIGGERS if erasure else ()))))
 
     # Exact privileges on the identity and tenant tables.
-    present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES, *DECISION_TABLES]) | brain
+    present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES, *DECISION_TABLES, *WORK_TABLES]) | brain
     found.extend(_policy_violations(connection, present, {**EXACT_POLICIES,
                                                           **(N8_POLICIES if isolated else BEFORE_N8_POLICIES),
                                                           **(USERS_POLICIES if isolated else {}),
@@ -1163,7 +1265,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                                                           **(DECISION_POLICIES if decisions else {}),
                                                           **(ERASURE_POLICIES if erasure else {}),
                                                           **(ACCOUNT_POLICIES if account else {}),
-                                                          **(PROFILE_POLICIES if profile else {})}))
+                                                          **(PROFILE_POLICIES if profile else {}),
+                                                          **(WORK_POLICIES if work else {})}))
     if retention and "audit_events" not in present:
         found.append("audit_events_missing")
     privileges = {**EXACT_TABLE_PRIVILEGES, **({} if isolated else BEFORE_N8_TABLE_PRIVILEGES),
@@ -1174,11 +1277,12 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                   **(DECISION_TABLE_PRIVILEGES if decisions else {}),
                   **(ERASURE_TABLE_PRIVILEGES if erasure else {}),
                   **(ACCOUNT_TABLE_PRIVILEGES if account else {}),
-                  **(PROFILE_TABLE_PRIVILEGES if profile else {})}
+                  **(PROFILE_TABLE_PRIVILEGES if profile else {}),
+                  **(WORK_TABLE_PRIVILEGES if work else {})}
     for role in limited_roles:
         found.extend(_definer_role_violations(connection, role, {table for r, table in privileges if r == role}))
     required = ({"create_feedback"} if "feedback" in present else set()) | (
-        {"create_conversation"} if resolver else set())
+        {"create_conversation"} if resolver else set()) | (set(WORK_OPERATIONS) if work else set())
     if not required <= set(operation_check_values(operation_check_definition(connection)) or []):
         found.append(f"operation_check:{OPERATION_CHECK}")
     for table in sorted(present):
@@ -1222,6 +1326,37 @@ def _profile(connection: Connection, revisions: set[str]) -> bool:
                 or _rows(connection, "SELECT 1 WHERE pg_catalog.has_table_privilege(:r, :t, 'UPDATE') "
                                      "OR pg_catalog.has_any_column_privilege(:r, :t, 'UPDATE')",
                          r=APP_ROLE, t=f"{SCHEMA}.users"))
+
+
+def _work(connection: Connection, revisions: set[str]) -> bool:
+    """Whether 0021's work orders are required: by the revision when one is known, else while a table or function of it
+    is there."""
+    if revisions:
+        return all(revision >= WORK_REVISION for revision in revisions)
+    return bool(_tables(connection, WORK_TABLES) or set(_function_digests(connection)) & set(WORK_FUNCTIONS))
+
+
+def _work_violations(connection: Connection, shipped: bool) -> list[str]:
+    """M4-8a: the three tables with their shapes and exactly their triggers, and the four functions unchanged; before 0021
+    none of them."""
+    tables, functions = _tables(connection, WORK_TABLES), _function_digests(connection)
+    if not shipped:
+        return [f"work_table_unexpected:{table}" for table in sorted(tables)] + [
+            f"work_function_unexpected:{signature}" for signature in sorted(set(functions) & set(WORK_FUNCTIONS))]
+    found = [f"work_table_missing:{table}" for table in sorted(set(WORK_TABLES) - tables)]
+    shapes = _table_shapes(connection, WORK_TABLES)
+    found += [f"work_table:{table}" for table, shape in WORK_SHAPES.items() if table in tables and shapes.get(table) != shape]
+    found += [f"work_function:{signature}" for signature, body in WORK_FUNCTIONS.items() if functions.get(signature) != body]
+    present = _trigger_rows(connection, sorted(tables))
+    expected = {(table, name): (SCHEMA, function, tgtype, when, columns)
+                for table, name, function, tgtype, columns, when in WORK_TRIGGERS if table in tables}
+    for key, want in sorted(expected.items()):
+        actual = present.get(key)
+        if actual is None:
+            found.append(f"work_trigger_missing:{key[0]}:{key[1]}")
+        elif (actual[0], actual[1], actual[2], actual[4], actual[5]) != want or actual[3] not in ("O", "A"):
+            found.append(f"work_trigger:{key[0]}:{key[1]}")
+    return found + [f"unexpected_trigger:{table}:{name}" for table, name in sorted(set(present) - set(expected))]
 
 
 def _any_of(connection: Connection, role: str, function: str, table: str | None = None) -> bool:
@@ -1371,7 +1506,7 @@ def _owner_violations(connection: Connection, shipped: bool) -> list[str]:
                     if functions.get(signature) != body]
 
 
-def _account_violations(connection: Connection, shipped: bool) -> list[str]:
+def _account_violations(connection: Connection, shipped: bool, work: bool = False) -> list[str]:
     """M2 B8c: the trigger that keeps an active owner over a new member, the functions of 0019 unchanged, the date's
     constraint; without 0019 none of them, and the snapshot guard of 0005."""
     with _catalog_search_path(connection):
@@ -1392,7 +1527,8 @@ def _account_violations(connection: Connection, shipped: bool) -> list[str]:
     trigger = triggers.get("memberships_active_owner")
     if trigger is None or trigger[0] not in ("O", "A") or trigger[1] != ACTIVE_OWNER_TRIGGER:
         found.append("account_trigger:memberships:memberships_active_owner")
-    return found + [f"account_function:{signature}" for signature, body in ACCOUNT_FUNCTIONS.items()
+    expected = {**ACCOUNT_FUNCTIONS, **(WORK_ACCOUNT_FUNCTIONS if work else {})}  # from 0021 the purge is 0021's
+    return found + [f"account_function:{signature}" for signature, body in expected.items()
                     if functions.get(signature) != body]
 
 
