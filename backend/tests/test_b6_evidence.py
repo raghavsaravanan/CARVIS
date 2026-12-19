@@ -300,8 +300,11 @@ def test_history_reads_use_workspace_leading_indexes(scratch, people):
     chain(scratch, people, "a")
     with psycopg.connect(scratch.db_admin) as conn:
         conn.execute("SET LOCAL enable_seqscan = off")
+        # This file's store predates the synthetic marker (0011); the index choice does not depend on that subquery.
+        statement = history.LIST_CONVERSATIONS.replace(history._SIMULATED.format(alias="c"), "false AS simulated")
+        assert "w.synthetic" not in statement
         listed = " ".join(r[0] for r in conn.execute(
-            "EXPLAIN " + history.LIST_CONVERSATIONS.replace(":ws", f"'{people['wa']}'").replace(
+            "EXPLAIN " + statement.replace(":ws", f"'{people['wa']}'").replace(
                 ":u", f"'{people['a']}'").replace(":rows", "26")).fetchall())
         references = " ".join(r[0] for r in conn.execute(
             f"EXPLAIN SELECT ordinal FROM carvis.{TABLE} WHERE workspace_id = '{people['wa']}' "
