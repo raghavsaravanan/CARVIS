@@ -1,3 +1,4 @@
+# ci-shard: db-10
 """M2 source removal: the erasure of an ended document, on real PostgreSQL 16 at revision 0018.
 
 Decisions are made by the operators' logins of ``test_b7a2_decisions.py`` and questions asked through the answer transaction

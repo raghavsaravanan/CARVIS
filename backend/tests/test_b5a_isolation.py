@@ -1,3 +1,4 @@
+# ci-shard: db-8
 """M2 B5a: who can read a transcript, and what the archive cascade can do, at revision 0010 on real PostgreSQL 16.
 
 Each test names the B5 design's test ID (design sections 5 and 10.1). a and c are members of the shop workspace ``ws``;

@@ -1,3 +1,4 @@
+# ci-shard: db-9
 """M2 B7b-1: the role ``carvis_loader``, loading, the synthetic workspace and the owner of every shop, on
 real PostgreSQL 16. Each test names the group of the design that it proves (section 6).
 

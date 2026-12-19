@@ -1,3 +1,4 @@
+# ci-shard: db-9
 """M2 B8b: the feedback comment through the real ``/v1`` app, and the four limits of the purge, on PostgreSQL 16.
 
 Tests 17, 18 and 19 of the B8 design (section 8). Old rows are seeded by the superuser with triggers off, the only way to

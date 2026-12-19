@@ -1,3 +1,4 @@
+# ci-shard: db-3
 """M2 B6a: migration 0008 (evidence references, the release stamp, the history-list index) on real PostgreSQL 16.
 
 Each test names the B6 design's test ID and invariant rows (design sections 1, 10 and 11). Statements run as

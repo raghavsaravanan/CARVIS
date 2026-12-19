@@ -1,3 +1,4 @@
+# ci-shard: db-2
 """M2 B6a: the evidence-reference rules of migration 0008 on real PostgreSQL 16 (the release rule, links, other DML
 paths, the N-8 composition and the indexes).
 

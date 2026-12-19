@@ -1,3 +1,4 @@
+# ci-shard: db-9
 """M2 source removal: migration 0018 and its catalog rules. Drift is applied by the superuser in a transaction that is
 rolled back. Same server requirements as ``test_b1_migrations.py``.
 """

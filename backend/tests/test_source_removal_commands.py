@@ -1,3 +1,4 @@
+# ci-shard: db-11
 """M2 source removal: the operators' commands and the register (``brain.updates``, ``brain.register``) at revision 0018, on
 real PostgreSQL 16. Built on ``test_b7c_updates.py``: one register per test, and a "restore" puts an earlier copy of the
 database in the place of the current one.

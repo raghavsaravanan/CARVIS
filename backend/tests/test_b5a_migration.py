@@ -1,3 +1,4 @@
+# ci-shard: db-8
 """M2 B5a: migration 0010 (owner-only transcripts, the cascade role) and the revision-decided catalog rules.
 
 Each test names the B5 design's test ID (design sections 4.1 and 10.1). Catalog drift is applied by the superuser in a

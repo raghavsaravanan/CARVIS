@@ -1,3 +1,4 @@
+# ci-shard: db-1
 """M2 B1: Alembic chain, provider-neutral roles, schema ownership and real-PostgreSQL readiness.
 
 The history tests need no database. The rest need a **throwaway** PostgreSQL 16+ server whose
