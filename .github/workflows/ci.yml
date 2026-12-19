@@ -914,6 +914,17 @@ jobs:
             -o /tmp/carvis-dial-tests
           /tmp/carvis-dial-tests
 
+      - name: Bay Mode and wake feasibility
+        run: |
+          swiftc ios/Carvis/Carvis/Assistant/ConversationMachine.swift \
+            ios/Carvis/Carvis/Design/DialState.swift \
+            ios/Carvis/Carvis/Glasses/WakePhraseMatcher.swift \
+            ios/Carvis/Carvis/BayMode/BayModeMachine.swift \
+            ios/Carvis/Carvis/BayMode/WakeFeasibility.swift \
+            ios/Tests/BayModeTests.swift \
+            -o /tmp/carvis-bay-tests
+          /tmp/carvis-bay-tests
+
       - name: V1 contract, sign-in and client
         run: |
           swiftc ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
@@ -930,6 +941,15 @@ jobs:
             ios/Tests/GarageTests.swift \
             -o /tmp/carvis-garage-tests
           /tmp/carvis-garage-tests
+
+      - name: Typed questions, answers and refusals
+        run: |
+          swiftc ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+            ios/Tests/AnswerTests.swift \
+            -o /tmp/carvis-answer-tests
+          /tmp/carvis-answer-tests
 
   spacetimedb:
     name: SpacetimeDB module typecheck

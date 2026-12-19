@@ -58,6 +58,17 @@ swiftc -module-cache-path /tmp/carvis-dial-swift-cache \
   ios/Tests/DialStateTests.swift \
   -o /tmp/carvis-dial-tests
 /tmp/carvis-dial-tests
+
+echo "== Bay Mode and wake feasibility =="
+swiftc -module-cache-path /tmp/carvis-bay-swift-cache \
+  ios/Carvis/Carvis/Assistant/ConversationMachine.swift \
+  ios/Carvis/Carvis/Design/DialState.swift \
+  ios/Carvis/Carvis/Glasses/WakePhraseMatcher.swift \
+  ios/Carvis/Carvis/BayMode/BayModeMachine.swift \
+  ios/Carvis/Carvis/BayMode/WakeFeasibility.swift \
+  ios/Tests/BayModeTests.swift \
+  -o /tmp/carvis-bay-tests
+/tmp/carvis-bay-tests
 swiftc -module-cache-path /tmp/carvis-v1-swift-cache \
   ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
   ios/Carvis/Carvis/Backend/V1/V1Client.swift \
@@ -71,6 +82,13 @@ swiftc -module-cache-path /tmp/carvis-garage-swift-cache \
   ios/Tests/GarageTests.swift \
   -o /tmp/carvis-garage-tests
 /tmp/carvis-garage-tests
+swiftc -module-cache-path /tmp/carvis-answer-swift-cache \
+  ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+  ios/Tests/AnswerTests.swift \
+  -o /tmp/carvis-answer-tests
+/tmp/carvis-answer-tests
 
 echo "== SpacetimeDB TypeScript =="
 if [[ ! -x backend/spacetimedb/module/node_modules/.bin/tsc ]]; then

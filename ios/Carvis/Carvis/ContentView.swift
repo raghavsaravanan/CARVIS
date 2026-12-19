@@ -11,11 +11,15 @@ struct ContentView: View {
     @State private var chats: ChatHistory
     @State private var shops = ShopStore()
     @State private var assistant: CarvisConversationCoordinator
+    /// Bay Mode (foreground hands-free activation); hands off to `assistant`'s call start.
+    @State private var bay: BayModeController
     @State private var tab: ShellTab = Self.initialTab
     /// Present only when the build configures CARVIS accounts.
     @State private var account: SessionStore?
     /// The signed-in Garage of the selected workspace; replaced when the workspace changes.
     @State private var garage: GarageStore?
+    /// Typed questions of the selected workspace, over its Garage's confirmed vehicle.
+    @State private var answers: AnswerStore?
     @Namespace private var zoom
 
     init() {
@@ -31,11 +35,14 @@ struct ContentView: View {
         _chats = State(initialValue: chats)
         let assistant = CarvisConversationCoordinator(glasses: glasses, accounts: accounts, chats: chats, garage: garage, speech: speech)
         _assistant = State(initialValue: assistant)
+        let bay = BayModeController(assistant: assistant)
+        _bay = State(initialValue: bay)
         let config = CarvisConfig.fromInfoPlist()
         if config.accountsEnabled, let api = config.apiBaseURL, let auth = config.auth {
             let store = SessionStore(apiBaseURL: api, auth: auth, signInWithApple: config.signInWithApple)
-            // Signing out or switching workspace ends any call first.
-            store.onSessionEnded = { [weak assistant] in
+            // Signing out or switching workspace turns Bay Mode off and ends any call first.
+            store.onSessionEnded = { [weak assistant, weak bay] in
+                bay?.disable()
                 guard let assistant, assistant.isPhoneCallVisible else { return }
                 assistant.endConversation()
             }
@@ -67,10 +74,11 @@ struct ContentView: View {
             if store.isReady {
                 AppShell(role: store.role, selection: $tab, garage: garage.map { garage in
                     { AnyView(GarageView(store: garage, simulated: store.selectedWorkspace?.simulated == true)) }
-                }) {
+                }, answers: answers) {
                     AccountWorkspaceHome(store: store, garage: garage) { tab = .garage }
                 }
                 .environment(assistant)
+                .environment(bay)
                 .safeAreaInset(edge: .bottom) {
                     if assistant.isPhoneCallVisible && tab != .call {
                         PhoneCallBar()
@@ -86,6 +94,7 @@ struct ContentView: View {
         .onOpenURL { url in Task { await store.openURL(url) } }
         .onChange(of: store.isReady ? store.selectedWorkspaceID : nil, initial: true) { _, workspace in
             garage = workspace == nil ? nil : GarageStore(session: store)
+            answers = garage.map { AnswerStore(session: store, garage: $0) }
         }
         .onChange(of: store.role) { _, _ in tab = .workspace }
         .preferredColorScheme(.light)
@@ -105,6 +114,7 @@ struct ContentView: View {
         .environment(chats)
         .environment(shops)
         .environment(assistant)
+        .environment(bay)
         .safeAreaInset(edge: .bottom) {
             // The Call tab has its own End Call; elsewhere this keeps it reachable.
             if assistant.isPhoneCallVisible && tab != .call {
