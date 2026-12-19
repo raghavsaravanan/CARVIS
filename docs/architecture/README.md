@@ -61,15 +61,18 @@ architecture that scales without fundamental redesign, nothing more than necessa
 Decision records: [`../decisions/`](../decisions/) 0001–0012. ADR-0001 was accepted by the owner on
 2026-11-22 and ADR-0002 to ADR-0004 on 2026-11-23. On 2026-12-11 the owner accepted ADR-0006 as amended by ADR-0010
 at the architectural level (detailed evidence protocol: ADR-0011, accepted 2026-12-13) and ADR-0009 for the D-4 retention values;
-on 2026-12-13 the rest of ADR-0009. ADR-0005, ADR-0007 and ADR-0008 remain `proposed`. Each record's status line is authoritative.
+on 2026-12-13 the rest of ADR-0009; on 2026-12-19 ADR-0012, with the owner's decisions recorded in it. ADR-0005, ADR-0007 and ADR-0008 remain `proposed`. Each record's status line is authoritative.
 
 ## Scope guard for V1
 
 In: personal workspace plus operator-provisioned shop association, Garage, durable conversations,
 evidence display, feedback, account deletion, Brain review through operator commands, one
-staging and one production environment, an independent nightly database dump.
+staging and one production environment, an independent nightly database dump. Added by the owner on
+2026-12-19 (ADR-0012, roadmap 15): shop jobs with technician observations and completion summaries,
+user-created shops, shop invitations, a demonstration shop for rehearsing onboarding, and the manager
+dashboard on iPhone and the web (M4-13).
 
-Deferred: invitations/SSO/multi-organization UI, owner dashboards, usage billing, a generic job
+Deferred: SSO, an organization layer above shops, analytics suites, usage billing, a generic job
 queue, OpenTelemetry collectors, rank fusion or reranking unless the R3 comparison adopts it
 ([12-m2-roadmap.md](12-m2-roadmap.md)), HA/multi-region, Brain upload UI, phone
 camera input, a paid VIN-decode vendor. A PR that adds a table or service not required by a P0 row

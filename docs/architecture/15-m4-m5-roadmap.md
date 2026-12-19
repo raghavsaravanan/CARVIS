@@ -1,7 +1,7 @@
 # 15 — M4 and M5 roadmap: approved design reconciled with the repository
 
 **Status:** current plan, 2026-12-19. It reconciles the approved Figma design with `main` at `769c41d`.
-Product scope lives in the [V1 contract](../product/v1-product-experience-contract.md) (revision 1.8), which
+Product scope lives in the [V1 contract](../product/v1-product-experience-contract.md) (revision 1.9), which
 records the owner's direction of 2026-12-19. This file holds the engineering sequence and the acceptance
 criteria for each package. The M2/M3 sequence and the owner decisions are in [12](12-m2-roadmap.md).
 
@@ -18,6 +18,22 @@ walkthrough (24 frames), 03 design system, 04 connected-shop concepts, 05 mechan
 mobile (M01–M12), 07 manager web (W01–W06), and 08 interaction, motion and sound (V1–V8 dial states, HCI
 specification). The file's own handoff says the connected-shop flows were post-V1 under contract revision 1.7 and
 need the owner's scope reconciliation. The direction above is that reconciliation, and revision 1.8 records it.
+
+## Owner decisions (2026-12-19, second, verbatim)
+
+> Accept ADR-0012's architectural direction and proceed with M4-8 through M4-10. Ensure the implementation supports
+> our approved voice-first journey, including technician-initiated job drafts, voice-confirmed observations and job
+> completion summaries, and an isolated demonstration of shop onboarding and invitations. Approve observation-text
+> removal when its author's account is purged. Update the existing web UI restriction to permit the approved manager
+> dashboard in M4-13, using the same backend and authorization model as the mobile app. Preserve all evidence
+> verification, tenant isolation, privacy and synthetic-data boundaries. Do not claim external synchronization that
+> has not occurred. Continue autonomously, favoring the simplest correct implementation and the complete end-to-end
+> product experience.
+
+What follows from this:
+- **ADR-0012** is accepted, with these decisions written into its Decision section.
+- **`AGENTS.md`** now permits the M4-13 manager dashboard and nothing else on the web.
+- **M4-8 to M4-10** proceed in the serialized order below.
 
 ## What this changes, and what it keeps
 
@@ -69,7 +85,7 @@ Legend: **Exists** is on `main` and tested. **Extend** builds on something that 
 | Bay Mode and wake word (T02, T03, T12, V1, V2, V7) | `VoiceListener` (on-device Apple Speech, glasses mic only), `CarvisWakeListener` (Meta DAT), `WakePhraseMatcher` | Allow the phone or headset microphone, foreground only, on-device only | Bay Mode state machine with the hand-off to the call; feasibility harness | **Physical-device validation** (owner approval): noise, false wakes, battery, route changes |
 | Manager mobile (M01–M11) | Roles `owner`, `admin`, `member` | Role-aware navigation from `/v1/workspaces` roles | Manager screens over the jobs API | None |
 | Manager voice (M12) | None | None | Out of V1 (see above) | Live voice gate |
-| Manager web (W01–W06) | None | None | A web surface. **Conflicts with `AGENTS.md`** ("do not add a web product UI"); it needs the owner's change of that rule, so it is the last M4 package and conditional | Hosting (free tier only) |
+| Manager web (W01–W06) | None | None | A web surface. **Permitted by the owner on 2026-12-19** (`AGENTS.md` updated): the manager dashboard only, on the same `/v1` API, authentication and authorization as the app; the last M4 package | Hosting (free tier only) |
 | Legacy cutover (D-3, B9) | Legacy routes contained | None | Remove the app's legacy calls; close the legacy routes | None |
 
 ## Design deviations required by the contracts
@@ -103,14 +119,36 @@ the experiment measures this.
 (openWakeWord-class, Core ML) is the fallback if battery or false wakes fail the targets. It is a new dependency and
 would need an ADR. Commercial engines need a paid licence, which is excluded for now.
 
-**Background and locked-screen wake** is an M5 experiment, not a V1 promise.
+**Background and locked-screen wake** is the target experience (owner, 2026-12-19). Foreground Bay Mode is the first
+implementation, not the final design.
 
-**Targets, measured on a device in shop noise.** These are proposals for the owner:
+The voice architecture is not finalized until a physical-device investigation answers:
+- whether a capture started in the foreground survives backgrounding and screen lock with the `audio` background
+  mode;
+- how interruptions and route changes end the capture, and how the app recovers when reopened;
+- the battery and thermal cost;
+- the App Review position.
+
+The investigation is part of the M4-11 run sheet. Its runs need the owner's device and approval. Adding the `audio`
+background mode is a separate, reviewed change. V1 makes no background or lock-screen promise until the
+investigation passes.
+
+**Targets, measured on a device in shop noise.** The owner adopted these on 2026-12-19 as initial acceptance
+thresholds, to be revised from measurements, not as permanent limits:
 - false wakes: at most 1 per hour;
 - missed wakes: at most 10 %;
 - wake to listening: at most 1.5 s;
 - battery: at most 8 % per hour in standby;
 - no capture after "Off duty", sign-out, permission loss or an interruption.
+
+**Measured with particular attention** (owner, 2026-12-19):
+- workshop noise: air tools, compressors, radios, other voices;
+- Bluetooth headset behaviour: HFP connect and disconnect, switching routes mid-standby, headset buttons;
+- response latency;
+- battery consumption;
+- audio interruptions: phone calls, Siri, other apps, alarms.
+
+Live Vapi testing keeps its separate authorization (B5e).
 
 ## M4 packages (serialized pull requests)
 
@@ -131,12 +169,12 @@ Classes as in [development-workflow](../development-workflow.md#risk-classes). *
 | M4-5 | Backend: typed question into the answer transaction (Stage S and fallback) | A | Same gate, oracle and refusals as the voice path; snapshot-bound; rate-limited; no legacy fallback |
 | M4-6 | iOS Call and answer: dial, `/v1` conversation, typed question, call start, bind and end behind the B5e switch, evidence card, source details, refusal reasons | A (client display of evidence) | The spoken and displayed answer are the same turn; simulated is always labelled; End Call always reachable; no automatic retry of call start |
 | M4-7 | iOS History, feedback, account (export, deletion, restore, owner transfer) | C | Matches the frozen API; `text_available: false` shows neutral copy |
-| M4-8 | Backend: work orders (jobs), events, observations, invitations, shop creation, integrations status (ADR-0012) | B | RLS and authorization negatives for every role; a technician sees only assigned jobs; a manager sees observations, never transcripts; invitation single-use, expiring, revocable, authenticated; synthetic shops isolated; migration up and down |
-| M4-9 | iOS mechanic job journey T00–T13 | C | Start requires a confirmed snapshot; completion needs explicit confirmation; sync shown as simulated or none, never claimed |
-| M4-10 | iOS manager mobile M01–M11 with the role switch | C | Navigation follows the server role; no control a role cannot use |
+| M4-8 | Backend: work orders (jobs), events, observations, invitations, shop creation (real and demonstration), completion summaries, integrations status (ADR-0012, accepted) | B | RLS and authorization negatives for every role; a technician sees only assigned jobs; a manager sees observations, never transcripts; invitation single-use, expiring, revocable, authenticated; synthetic shops isolated; migration up and down |
+| M4-9 | iOS mechanic job journey T00–T13, voice-first: a job draft the technician starts, voice-confirmed observations and completion summary (on-device drafting, exact read-back) | B (audio ownership, privacy) | Start requires a confirmed snapshot; nothing is stored without the technician's confirmation and no audio or transcript leaves the device; pure-state tests for drafting capture (foreground only, never while a call or `VoiceSessionController` holds audio, released before a call, typing fallback where on-device recognition is unsupported, voice confirmation only in its window); physical-device run-sheet items; completion needs explicit confirmation; sync shown as simulated or none, never claimed |
+| M4-10 | iOS manager mobile M01–M11 with the role switch, and the isolated onboarding demonstration (create a simulated shop, invite, accept) | C | Navigation follows the server role; no control a role cannot use; a demonstration shop is labelled simulated throughout and its invitations admit only to it |
 | M4-11 | Bay Mode and foreground wake word, with the feasibility harness | B (audio ownership, privacy) | Pure-state tests for the off, standby, activating, in-call, waiting and paused states and the hand-off to Vapi; no capture outside standby; device run sheet ready |
 | M4-12 | Legacy cutover (D-3, B9): the app uses `/v1` only; legacy routes closed | B | No legacy route reachable outside local; voice preservation tests green |
-| M4-13 | Manager web W01–W06 (**only after the owner changes the `AGENTS.md` web rule**) | B | Same API and roles as iPhone; no secrets in links; job link opens the app after sign-in |
+| M4-13 | Manager web W01–W06 (permitted by the owner on 2026-12-19) | B | Same API and roles as iPhone; no secrets in links; job link opens the app after sign-in |
 
 ## M5: deployment and TestFlight validation
 

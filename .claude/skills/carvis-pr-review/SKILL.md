@@ -62,7 +62,8 @@ Confirm: base is `main` of `raghavsaravanan/CARVIS`; branch uses an allowed pref
 contracts, ingestion, Vapi, Nemotron, and Meta Wearables are unchanged unless a scoped migration says
 otherwise. Ingestion writes pending-review v2 records only to unaliased staging; no OCR auto-verified,
 no alias mutation, no weakened evidence checks, no cross-vehicle fallback, no change to the legacy
-collection outside `docs/backend/qdrant-v2-migration.md`. No web product UI added.
+collection outside `docs/backend/qdrant-v2-migration.md`. No web product UI added except the
+owner-approved manager dashboard (roadmap 15, M4-13) on the same `/v1` API and authorization as the app.
 
 **Safety of answers.** No invented specs, part numbers, warnings, or procedures; refusal and
 clarification paths intact; similarity, model confidence, OCR, or images never act as proof.
