@@ -1,3 +1,4 @@
+# ci-shard: db-4
 """M2 B2b-2: two-phase request session context and the app-level harness, on real PostgreSQL 16.
 
 Covers doc 04 "Validation" 3 (pool leak), 4 (interleaving), 5 (rollback/exception), 8 (revocation through the real

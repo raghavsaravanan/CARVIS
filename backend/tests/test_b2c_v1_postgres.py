@@ -1,3 +1,4 @@
+# ci-shard: db-2
 """M2 B2c: /v1 end to end on real PostgreSQL 16 (labels: local; CI's service container).
 
 The app's real ``/v1`` routes run through ``httpx.ASGITransport`` on one event loop, with the B2a request engine on a

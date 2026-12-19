@@ -4,7 +4,7 @@
 Commands (standard library only, so the plan and hygiene jobs need no dependency install):
 
     ci-plan.py categories --event <name> [--base <sha> --head <sha>]   # prints KEY=value lines for $GITHUB_OUTPUT
-    ci-plan.py shard <unit|db-1|...|db-11>                              # prints the pytest paths/args, one per line
+    ci-plan.py shard <unit|db-1|...|db-12>                              # prints the pytest paths/args, one per line
     ci-plan.py partition                                               # every collected test in exactly one shard
     ci-plan.py junit <file>                                            # zero tests, a skip or an error fails
 
@@ -17,6 +17,7 @@ Paths come from ``git diff --name-only --no-renames -z`` (NUL-separated, unquote
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import xml.etree.ElementTree as ET
@@ -24,49 +25,42 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = "backend/tests"
-# Balanced from measured local durations (2026-12-12, at M2 B4; CI ran about 2-3x slower): db-1 ~170 s, db-2 ~174 s,
-# db-3 ~176 s, db-4 ~190 s, db-5 ~243 s (test_b4_migration alone), db-6 ~151 s. M2 B6a added test_b6_evidence
-# (~35 s) to db-2, test_b6_migration (~62 s) and test_b6_history (~80 s); its CI run took 10m44 for db-5, 9m31 for db-1
-# and 8m08 for db-6. M2 B6b adds db-7 with its own two files (~55 s and ~65 s) and test_b6_history, and moves
-# test_b6_migration from db-1 to db-6: db-1 ~170 s, db-2 ~209 s, db-6 ~213 s, db-7 ~205 s. db-5 is one file, so only
-# splitting that file can shorten it. M2 B5a adds db-8 with its three files (~210 s), runs
-# the two files of db-6 at two heads (~270 s) and moves test_b6_migration to db-3 (~240 s).
-# M2 B7a-1 adds db-9 with its two database files (~140 s); M2 B5b adds its one file there (~110 s).
-# M2 B8a adds its one file to db-7 (~90 s); M2 B5d adds db-10 with its one file (~105 s) and that
-# of B5c (~100 s), with which db-1 took 13m57 in CI.
-# M2 B7b-1 adds test_b7b_loader_migration (~75 s) to db-8 and test_b7b_loader (~30 s) to db-9.
-# M2 B7a-2 adds db-11 with its two files (~235 s, 30 s of it one real wait); B7c adds its commands (~25 s).
-# M2 B7d adds its scope (~15 s) and B7e its answer path and Stage S (~50 s) to db-4, the shortest shard (db-10 with
-# them took 405 s locally).
-# M2 B10 adds test_b10_database_tls (~10 s) to db-9 and cases to test_b2a_runtime_login (~30 s).
-# M2 B10 staging preparation adds test_b10_backup_restore (~140 s locally) to db-11, the shortest shard (201 s).
-# M2 B8b adds test_b8b_comment (~210 s locally) to db-9 and test_b8b_migration (~65 s) to db-1, the shortest shards after
-# B8d's export (shard times on #52's run). test_b6_history moves from db-7 to db-4 (the shortest, 254 s on #57's run): with B8b, b6b_feedback and b6_history
-# migrate to 0017 in each test, and db-7 passed its 15 minutes in CI (13m36 already without B8b, on #58).
-# M2 B8d adds test_b8d_export (~85 s) to db-2, the shortest shard (217 s on #57's run).
-# M2 B7b-2 adds test_b7b2_ingest_load (~20 s) to db-1, the shortest shard (220 s on #60's run).
-# A new real-PostgreSQL test file must
-# be added to a shard; left out, it runs in unit, which has no PostgreSQL and requires it, so it fails instead of
-# skipping. Add a shard when any shard exceeds about 8 minutes in CI (each job's timeout is 15 minutes).
-DB_SHARDS = {
-    "db-1": ["test_b1_migrations.py", "test_b2a_migrations.py", "test_b2a_runtime_login.py", "test_b2a_connection.py",
-             "test_b8b_migration.py", "test_b7b2_ingest_load.py"],
-    "db-2": ["test_b2b1_identity.py", "test_b2c_v1_postgres.py", "test_b6_evidence.py",
-             "test_b8d_export.py"],
-    "db-3": ["test_b3a_garage.py", "test_b3b_migration.py", "test_b6_migration.py"],
-    "db-4": ["test_b3b_vehicles.py", "test_b2b2_context.py", "test_b7d_scope.py", "test_b7e_answer_path.py",
-             "test_b7e_stage_s.py", "test_b6_history.py"],
-    "db-5": ["test_b4_migration.py"],
-    "db-6": ["test_b4_concurrency.py", "test_b4_store.py"],
-    "db-7": ["test_b6b_migration.py", "test_b6b_feedback.py", "test_b8a_retention.py"],
-    "db-8": ["test_b5a_migration.py", "test_b5a_isolation.py", "test_b5a_ownership.py",
-             "test_b7b_loader_migration.py"],
-    "db-9": ["test_b7a_knowledge_migration.py", "test_b7a_knowledge.py", "test_b5b_conversation_start.py",
-             "test_b7b_loader.py", "test_b10_database_tls.py",
-             "test_b8b_comment.py"],
-    "db-10": ["test_b5c_call_bind.py", "test_b5d_tool_webhook.py"],
-    "db-11": ["test_b7a2_decisions.py", "test_b7a2_decisions_migration.py", "test_b7c_updates.py", "test_b10_backup_restore.py"],
-}
+# Each real-PostgreSQL test file names its shard in its first line, ``# ci-shard: db-N``; every other test file runs in
+# unit, which has no PostgreSQL and requires it (CARVIS_REQUIRE_POSTGRES=1), so a database test left there fails
+# instead of skipping. A new file picks the shortest shard of the latest CI run; this script never lists files.
+# ``partition`` fails on a database file without a header, a header elsewhere than the first line, an unknown or
+# empty shard, and any test that does not run exactly once. Add a shard (here, in ci.yml and in ci-gate.py) when any
+# shard exceeds about 8 minutes in CI (each job's timeout is 15 minutes).
+DB_SHARDS = tuple(f"db-{n}" for n in range(1, 13))
+HEADER = re.compile(r"# ci-shard: (\S+)")
+# A test file that mentions any of these needs PostgreSQL (the shared fixture, the URL or the require switch).
+DB_MARKERS = ("admin_url", "CARVIS_TEST_POSTGRES_URL", "CARVIS_REQUIRE_POSTGRES")
+
+
+def read_shards(tests: Path | None = None) -> tuple[dict[str, list[str]], list[str]]:
+    """Map each database shard to its test files from their headers; also return every header problem."""
+    tests = tests or ROOT / TESTS
+    shards: dict[str, list[str]] = {shard: [] for shard in DB_SHARDS}
+    problems = []
+    for path in sorted(tests.glob("test_*.py")):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        first = HEADER.fullmatch(lines[0]) if lines else None
+        if any(line.lstrip().startswith("# ci-shard") for line in lines[1:]) or (
+                first is None and lines and lines[0].lstrip().startswith("# ci-shard")):
+            problems.append(f"{path.name}: the shard header must be exactly '# ci-shard: db-N' on the first line")
+        elif first is not None:
+            if first.group(1) not in shards:
+                problems.append(f"{path.name}: unknown shard {first.group(1)!r} (known: {', '.join(DB_SHARDS)})")
+            else:
+                shards[first.group(1)].append(path.name)
+        elif any(marker in "\n".join(lines) for marker in DB_MARKERS):
+            problems.append(f"{path.name}: a real-PostgreSQL test file needs a '# ci-shard: db-N' first line")
+    for shard, names in shards.items():
+        if not names:
+            problems.append(f"{shard}: no test file names this shard")
+    return shards, problems
+
+
 SHARDS = ("unit", *DB_SHARDS)
 CATEGORIES = ("full", "backend", "ios", "spacetimedb", "deps", "lockfile")
 FULL_EVENTS = {"push", "schedule", "workflow_dispatch"}
@@ -113,10 +107,13 @@ def changed_paths(base: str, head: str) -> list[str] | None:
 
 
 def shard_args(shard: str) -> list[str]:
-    if shard in DB_SHARDS:
-        return [f"{TESTS}/{name}" for name in DB_SHARDS[shard]]
+    shards, problems = read_shards()
+    if problems:  # fail closed in every job, not only in partition: an empty argument list would run everything
+        raise SystemExit("shard headers are invalid:\n" + "\n".join(problems))
+    if shard in shards:
+        return [f"{TESTS}/{name}" for name in shards[shard]]
     if shard == "unit":
-        listed = {name for names in DB_SHARDS.values() for name in names}
+        listed = {name for names in shards.values() for name in names}
         return [f"{TESTS}/{p.name}" for p in sorted((ROOT / TESTS).glob("test_*.py")) if p.name not in listed]
     raise SystemExit(f"unknown shard {shard!r}")
 
@@ -130,14 +127,7 @@ def collect(args: list[str]) -> list[str]:
 
 
 def partition() -> list[str]:
-    problems = []
-    for shard, names in DB_SHARDS.items():
-        for name in names:
-            if not (ROOT / TESTS / name).is_file():
-                problems.append(f"{shard}: {name} does not exist")
-    listed = [name for names in DB_SHARDS.values() for name in names]
-    if len(listed) != len(set(listed)):
-        problems.append("a test file is listed in more than one database shard")
+    _, problems = read_shards()
     if problems:
         return problems
     # Compared per test function with counts: parametrize IDs are not stable across collections (one test builds
