@@ -1,3 +1,4 @@
+# ci-shard: db-12
 """M2 B5d: version 2 of ``/vapi-tool``.
 
 Each test names the B5 design's test ID (design section 10.1). No server can run version 2 (T-SET-1 in
@@ -10,6 +11,7 @@ import asyncio
 import itertools
 import json
 import logging
+import re
 import time
 
 import httpx
@@ -1142,9 +1144,14 @@ def test_nothing_that_was_said_is_logged(scratch, head, login, people, server, c
     logged = [r for r in caplog.records if not r.name.startswith("asyncio")]
     text = " ".join(str(r.__dict__) for r in logged).lower()
     assert "vapi_tool_call" in text and "vapi_call_ended" in text and "vapi_lookup_failed" in text
-    for marker in ("zq", "wheel nut", "101", "zorvane", "quell", SECRET, PREVIOUS, "vapi-1"):
+    for marker in ("zq", "wheel nut", "zorvane", "quell", SECRET, PREVIOUS, "vapi-1"):
         assert not [r.getMessage() for r in logged if marker in str(r.__dict__.get("carvis_fields", "")).lower()
                     or marker in r.getMessage().lower()], marker
+    # The answer's number, exactly: a substring check also matched a timing or a hashed ID that contained "101" (flaky).
+    for r in logged:
+        texts = [r.getMessage(), *(str(value) for key, value in (r.__dict__.get("carvis_fields") or {}).items()
+                                   if not key.endswith("_ms"))]
+        assert not [t for t in texts if re.search(r"(?<![0-9A-Za-z.])101(?![0-9A-Za-z.])", t)], r.getMessage()
     fields = [r.carvis_fields for r in logged if r.getMessage() == "vapi_tool_call"]
     assert [f["outcome"] for f in fields] == ["answered", "clarification", "unknown_tool", "invalid_request",
                                               "lookup_failed", "call_not_ready"]

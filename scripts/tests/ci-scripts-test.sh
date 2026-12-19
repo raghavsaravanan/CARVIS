@@ -71,10 +71,50 @@ with tempfile.TemporaryDirectory() as d:
     check("control character forces full", plan.changed_paths(head, head2) is None)
     check("git failure forces full", plan.changed_paths("0" * 40, head) is None)
     plan.ROOT = root
-# shards map sanity
-listed = [n for names in plan.DB_SHARDS.values() for n in names]
-check("db shards disjoint", len(listed) == len(set(listed)))
-check("db shard files exist", all((root / plan.TESTS / n).is_file() for n in listed))
+# shard headers, on a synthetic test directory (each file names its shard in its first line)
+def headers(files):
+    d = Path(tempfile.mkdtemp()); tests = d / plan.TESTS; tests.mkdir(parents=True)
+    base = {f"test_s{n}.py": f"# ci-shard: {shard}\nimport x\n" for n, shard in enumerate(plan.DB_SHARDS)}
+    for name, text in {**base, **files}.items():
+        (tests / name).write_text(text) if text is not None else None
+    return d, plan.read_shards(tests)
+d, (shards, problems) = headers({"test_unit.py": "def test(): pass\n",
+                                  "test_extra.py": "# ci-shard: db-3\ndef test(admin_url): pass\n",
+                                  "test_plain_header.py": "# ci-shard: db-12\ndef test(): pass\n"})
+check("valid headers have no problems", problems == [])
+check("headers map files to shards", shards["db-3"] == ["test_extra.py", "test_s2.py"]
+      and shards["db-12"] == ["test_plain_header.py", "test_s11.py"])
+saved_root = plan.ROOT; plan.ROOT = d
+check("unit takes exactly the files without a header",
+      plan.shard_args("unit") == [f"{plan.TESTS}/test_unit.py"])
+check("a shard lists its files", plan.shard_args("db-3") == [f"{plan.TESTS}/test_extra.py", f"{plan.TESTS}/test_s2.py"])
+plan.ROOT = saved_root
+bad = {
+    "a database file without a header": {"test_db.py": "def test(admin_url): pass\n"},
+    "a file naming the URL without a header": {"test_db.py": "import os\nos.getenv('CARVIS_TEST_POSTGRES_URL')\n"},
+    "a file naming the require switch without a header": {"test_db.py": "x = 'CARVIS_REQUIRE_POSTGRES'\n"},
+    "a header on the second line": {"test_db.py": '"""doc"""\n# ci-shard: db-1\ndef test(admin_url): pass\n'},
+    "two headers": {"test_db.py": "# ci-shard: db-1\n# ci-shard: db-2\n"},
+    "a malformed header": {"test_db.py": "# ci-shard:db-1\n"},
+    "a header with trailing text": {"test_db.py": "# ci-shard: db-1 db-2\n"},
+    "an unknown shard": {"test_db.py": "# ci-shard: db-99\n"},
+    "the unit shard named in a header": {"test_db.py": "# ci-shard: unit\n"},
+    "an empty shard": {"test_s0.py": None},
+}
+for label, files in bad.items():
+    d, (_, problems) = headers(files)
+    check(f"headers refuse {label}", problems != [])
+    plan.ROOT = d
+    try:
+        plan.shard_args("unit"); refused = False
+    except SystemExit:
+        refused = True
+    plan.ROOT = saved_root
+    check(f"shard refuses to run with {label}", refused)
+# the real suite
+shards, problems = plan.read_shards()
+check("real headers have no problems", problems == [])
+listed = [n for names in shards.values() for n in names]
 check("unit excludes db files", not set(plan.shard_args("unit")) & {f"{plan.TESTS}/{n}" for n in listed})
 # partition (needs pytest: runs in verify.sh; the CI unit job runs the real check itself)
 try:
@@ -84,12 +124,10 @@ except ImportError:
     have_pytest = False
 if have_pytest:
     check("partition OK on the real suite", plan.partition() == [])
-    saved, saved_collect = dict(plan.DB_SHARDS), plan.collect
-    plan.DB_SHARDS = {**saved, "db-3": saved["db-3"] + [saved["db-1"][0]]}
-    check("partition refuses a file in two shards", plan.partition() != [])
-    plan.DB_SHARDS = {**saved, "db-3": saved["db-3"] + ["test_does_not_exist.py"]}
-    check("partition refuses a missing file", plan.partition() != [])
-    plan.DB_SHARDS = saved
+    saved_read, saved_collect = plan.read_shards, plan.collect
+    plan.read_shards = lambda tests=None: ({}, ["test_x.py: a real-PostgreSQL test file needs a header"])
+    check("partition reports header problems", plan.partition() != [])
+    plan.read_shards = saved_read
     def dropping(args, real=saved_collect):
         nodes = real(args)
         if args != plan.shard_args("db-1"):
@@ -135,7 +173,8 @@ for gate_name, jobs in gate.GATES.items():
         check(f"{gate_name}/{job} skipped while its category is true fails", gate.decide(gate_name, n) != [])
 for result in ("failure", "cancelled", "neutral", ""):
     check(f"unit {result!r} fails", gate.decide("backend", needs("backend", {"unit": result}, outputs(backend=True))))
-docs_only = {j: "skipped" for j in ("lockfile", "unit", "db-1", "db-2", "db-3", "db-4", "db-5", "db-6", "db-7", "db-8", "db-9", "db-10", "db-11")}
+docs_only = {j: "skipped" for j in ("lockfile", "unit", *plan.DB_SHARDS)}
+check("the backend gate needs every shard", set(plan.DB_SHARDS) <= set(gate.GATES["backend"]))
 check("docs-only skips pass", gate.decide("backend", needs("backend", docs_only, outputs())) == [])
 check("skip with category true fails", gate.decide("backend", needs("backend", docs_only, outputs(backend=True))))
 check("skip under full fails", gate.decide("backend", needs("backend", docs_only, {**outputs(), "full": "true"})))

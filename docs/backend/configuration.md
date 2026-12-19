@@ -42,6 +42,32 @@ both `SPACETIMEDB_URI` and `SPACETIMEDB_TOKEN` are set (telemetry on), `SPACETIM
 `george_specs` and `hackutd` apply only with `CARVIS_ENV=local`. To keep a deployment's current
 behavior, set these variables to the values it was implicitly using.
 
+## Provider credentials and other variables
+
+The variables that the sections below do not cover. Credentials belong in the local `backend/.env` only; none is
+needed by the tests or CI.
+
+| Variable | Read by | Meaning |
+| --- | --- | --- |
+| `VISION_PROVIDER` | API (`/vision-query`, camera photos) | `nemotron` (default); any other value uses OpenAI. Optional visual context only, never vehicle or repair-fact proof. |
+| `NVIDIA_API_KEY` | API | The vision key when `VISION_PROVIDER=nemotron`; missing, the vision call answers `not_configured`. |
+| `OPENAI_API_KEY` | API | The vision key for any other `VISION_PROVIDER`. |
+| `VISION_MODEL` | API | The model of a non-Nemotron provider (default `gpt-5.5`). |
+| `NEMOTRON_MAX_TOKENS` | API | The vision answer's token limit (default 2048). |
+| `QDRANT_URL`, `QDRANT_API_KEY` | API, `qdrant_v2`, `staging_synthetic` | A remote Qdrant; set both or neither (local storage otherwise). On Render both are required. |
+| `CARVIS_INGEST_COLLECTION` | legacy ingestion (`qdrant_v2`) | The unaliased staging collection that `/upload` writes pending records to (default `carvis_specs_v2`). |
+| `CARVIS_PARSER_VERSION` | legacy ingestion (`ingest.py`) | The LlamaParse version of `/upload` parsing (default `latest`); part of the parse-cache key. Brain ingestion takes `--parser-version` instead. |
+| `RENDER` | API, webhook auth | Set by Render; with `CARVIS_ENV=local` the API refuses to start. |
+| `VAPI_PRIVATE_KEY` | `vapi_assistant.py` (operator) | The Vapi API key for creating or updating an assistant; not needed for `--dry-run`. Never read by the API. |
+| `VAPI_ASSISTANT_ID` | `vapi_assistant.py` | The assistant to update; must be unset with `--staging`, which only creates one. |
+| `VAPI_CREDENTIAL_ID` | `vapi_assistant.py --staging` | The dashboard credential that holds the webhook secret (or `--credential-id`), so no secret is written into the assistant. |
+| `RECORDER_HMAC_SECRET` | `vapi/recorder.py` (staging voice test) | Which HMAC forms of a signature header match, for the recorded test calls. |
+| `RECORDER_PLAN` | `vapi/recorder.py` | Steps for successive tool calls: `ok`, `error` or `delay:N` (N from 0 to 60). |
+| `STAGING_ACCESS_TOKEN` | `ops/staging/call_page.py` | The test user's access token for the local call page; prompted for when unset. |
+| `CARVIS_TEST_FAIL_AT` | migrations 0004, 0008, 0013 (tests) | With `CARVIS_ENV=local` only: fail a migration at the named step, to test its rollback. |
+
+The B7f switch is documented by its own package.
+
 ## Operator upload endpoint
 
 `/upload` is an operator-only endpoint. It rejects every request (401) that does not carry exactly one
@@ -212,6 +238,16 @@ about 30,000 records by the 4 MB size of an update.
 - Turning it off does not remove comments already stored; the retention purge sets each one to NULL at 88 days
   ([09](../architecture/09-deployment-operations.md), "Retention").
 
+## Account purge (M2 B8c)
+
+- `CARVIS_IDENTITY_ADMIN_KEY`: optional, a secret. The identity provider's admin key, used only by the hourly account
+  pass to delete the sign-in record of an account whose deletion date has passed. There is no URL setting: the address
+  is derived from the verified issuer, `<CARVIS_AUTH_ISSUER>/admin/users/`, and only `DELETE` of one user is sent. It
+  needs the issuer settings, one token of printable characters, and outside `local` an `https` issuer without
+  credentials or query; an unusable value refuses boot outside `local` and is ignored in `local`. Unset outside `local`:
+  each due account fails loudly (`account_purge_failed`, stage `identity_unconfigured`) and stays. Why this key and how
+  its use is narrowed: [09](../architecture/09-deployment-operations.md), "Account purge".
+
 ## Runtime roles, runtime login and JWT verification (M2 B2a)
 
 - Migration `0003_runtime_roles` adds `carvis_bootstrap` and `carvis_provisioner` (`NOLOGIN`), revokes
@@ -239,6 +275,11 @@ about 30,000 records by the 4 MB size of an update.
   members) and name the failed conditions only. One member is accepted: the migration login, with the
   automatic ADMIN-only membership it has when it created the runtime login itself, as on Supabase (doc 04,
   "Roles"). The login's credential is created by the deployment and never enters the repository.
+  A downgrade past 0003 drops the runtime roles and with them this membership: after any downgrade and
+  re-upgrade, run `grant` again, then `check`.
+- Migrations never grant a role to, or revoke it from, `CURRENT_USER`: Supabase's `supautils` crashes the
+  server on that form. They name the migration login explicitly; `test_migrations_no_current_user_grant`
+  enforces it.
 - `/readyz` now reads the version table as `carvis_app` (`SET LOCAL ROLE`). Outside `local` it also
   runs the same runtime-login check on the connected login, so a superuser, `BYPASSRLS` or otherwise
   unsafe login, or one that may not switch to `carvis_app`, reports `database_misconfigured`. Runtime

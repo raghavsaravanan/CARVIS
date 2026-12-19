@@ -1,3 +1,4 @@
+# ci-shard: db-6
 """M2 B4: stepped two-connection races on real PostgreSQL 16 (design sections 4 and 11, T-CONC-*, T-TURN-5, T-WH-1).
 
 Every lock in the admit triggers and in the store has a test here that fails without it (design section 4, "What each

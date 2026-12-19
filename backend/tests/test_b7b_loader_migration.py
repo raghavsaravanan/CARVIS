@@ -1,3 +1,4 @@
+# ci-shard: db-3
 """M2 B7b-1: migration 0015 and its catalog rules (T-MIG of the design's section 6). Drift is applied by the superuser in a
 transaction that is rolled back. Same server requirements as ``test_b1_migrations.py``.
 """
@@ -168,7 +169,7 @@ def test_every_drift_is_reported(scratch, head):
         ([f"GRANT SELECT (id) ON carvis.users TO {LOADER_ROLE}"],
          [f"table_privileges:{LOADER_ROLE}:users", f"unexpected_access:{LOADER_ROLE}:carvis.users"]),
         ([f"CREATE POLICY t ON carvis.users FOR SELECT TO {LOADER_ROLE} USING (true)"],
-         [f"unexpected_access:{LOADER_ROLE}:carvis.users"]),
+         [f"unexpected_access:{LOADER_ROLE}:carvis.users", "unexpected_policy:users:t"]),  # exact since M2 B8c
         ([f"GRANT INSERT ON carvis.vocabulary TO {LOADER_ROLE}"], [f"table_privileges:{LOADER_ROLE}:vocabulary"]),
         (["GRANT INSERT ON carvis.evidence_records TO carvis_worker"], ["table_privileges:carvis_worker:evidence_records"]),
         (["GRANT EXECUTE ON FUNCTION carvis.brain_text_allowed(uuid) TO carvis_app"],

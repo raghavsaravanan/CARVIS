@@ -1,3 +1,4 @@
+# ci-shard: db-2
 """M2 B8d: ``GET /v1/me/export`` through the real ``/v1`` app on PostgreSQL 16 (B8 design, section 8, test 20).
 
 The schema is the newest one, so a column that a later migration adds to an exported table fails
@@ -57,7 +58,7 @@ EXPORTED = {
 CONTAINER = "the item it is inside, or linked to, shows it"
 LEFT_OUT = {
     "users": {"auth_issuer": "sign-in identifier", "auth_subject": "sign-in identifier", "status": "always active here",
-              "updated_at": "no meaning for the person"},
+              "delete_after": "always empty while active", "updated_at": "no meaning for the person"},
     "workspaces": {"personal_owner_user_id": "the caller", "synthetic": "marks test workspaces"},
     "memberships": {"workspace_id": CONTAINER, "user_id": "the caller"},
     "vehicles": {"archived_xact": "transaction number"},

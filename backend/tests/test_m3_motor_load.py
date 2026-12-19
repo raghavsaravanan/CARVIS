@@ -1,3 +1,4 @@
+# ci-shard: db-2
 """M3 MOTOR proof of concept on real PostgreSQL 16: a draft of ``brain.motor`` loads pending through the existing loader
 when it names the fictional make, and the existing synthetic rules refuse a real-looking make, keeping nothing. The
 adapter adds no make rule of its own. Every response is a synthetic file of ``tests/fixtures/motor-synthetic``."""

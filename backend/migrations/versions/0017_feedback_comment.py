@@ -62,6 +62,15 @@ INDEXES = {"feedback_purge_idx": "feedback (created_at) WHERE comment IS NOT NUL
            "idempotency_keys_purge_idx": "idempotency_keys (created_at)"}
 
 
+def _me() -> str:
+    """The current role as a quoted name, read at the moment of use.
+
+    ``GRANT ... TO CURRENT_USER`` crashes the server process under Supabase's ``supautils`` (rehearsal on
+    supabase/postgres 17.6.1.064, 2026-12-18), so grants and revokes name the role explicitly instead.
+    """
+    return op.get_bind().execute(text("SELECT pg_catalog.quote_ident(current_user)")).scalar_one()
+
+
 def _clear(table: str, columns: str) -> str:
     """As in 0013: the row lock applies the UPDATE policy to the inner read, so a cleared row is neither counted nor
     locked."""
@@ -140,13 +149,13 @@ def _as_maintenance() -> Iterator[None]:
         _exec(f"GRANT CREATE ON SCHEMA {S} TO {MAINTENANCE_ROLE}")
     superuser = _scalar("SELECT rolsuper FROM pg_catalog.pg_roles WHERE rolname = current_user")
     if not superuser:
-        _exec(f"GRANT {MAINTENANCE_ROLE} TO CURRENT_USER WITH INHERIT FALSE, SET TRUE")
+        _exec(f"GRANT {MAINTENANCE_ROLE} TO {_me()} WITH INHERIT FALSE, SET TRUE")
     with as_role(op.get_bind(), MAINTENANCE_ROLE):
         yield
     _maybe_fail("temporary_grant")
     # Revoked only after success; on failure the transaction rollback removes both grants too.
     if not superuser:
-        _exec(f"REVOKE {MAINTENANCE_ROLE} FROM CURRENT_USER GRANTED BY CURRENT_USER")
+        _exec(f"REVOKE {MAINTENANCE_ROLE} FROM {_me()} GRANTED BY {_me()}")
     with as_owner(op.get_bind()):
         _exec(f"REVOKE CREATE ON SCHEMA {S} FROM {MAINTENANCE_ROLE}")
 

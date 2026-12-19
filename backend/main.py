@@ -46,6 +46,7 @@ from settings import load_settings
 from api_v1.auth import build_v1_runtime
 from api_v1.errors import install as install_v1_errors
 from api_v1.routes import router as v1_router
+from api_v1.account import account_router  # noqa: E402 - after the router: it adds the shop owners' routes to it (M2 B8c)
 from vapi import ingress as vapi_ingress
 from db.readiness import READY, STARTING, ReadinessProbe, expected_head
 from request_limits import DEFAULT_BODY_LIMIT_BYTES, MULTIPART_ENVELOPE_BYTES, BodyLimit, MiB, body_limited_route
@@ -1158,9 +1159,23 @@ async def lifespan(app: FastAPI):
     # The retention purge (M2 B8a): one pass now and one every hour. It never delays or stops the start.
     retention = None
     if settings.database_ready_to_probe:
+        from db.accounts import Accounts, IdentityEraser
         from db.retention import Retention
+        from webhook_auth import LOCAL
 
-        retention = Retention(settings.database_url)
+        # The account purge (M2 B8c) runs after each pass, with its own log entry and outcome.
+        identity = None
+        if settings.identity_eraser is not None:
+            import httpx
+
+            eraser_client = httpx.AsyncClient(trust_env=False, follow_redirects=False)
+            app.state.v1.closers.append(eraser_client.aclose)
+            identity = IdentityEraser(eraser_client, settings.auth.issuer, settings.identity_eraser.admin_url,
+                                      settings.identity_eraser.key)
+        accounts = Accounts(settings.database_url, identity, lambda: getattr(app.state.v1, "vapi", None),
+                            local=settings.environment == LOCAL)
+        app.state.v1.closers.append(accounts.close)
+        retention = Retention(settings.database_url, after=accounts.run_once)
         retention.start()
     try:
         yield
@@ -1281,6 +1296,7 @@ app.add_middleware(RequestIdMiddleware)
 # V1HeadersMiddleware (no-store) is added after RequestIdMiddleware, so it wraps it.
 install_v1_errors(app)
 app.include_router(v1_router)
+app.include_router(account_router)  # the three account routes, which also admit an account being deleted (M2 B8c)
 
 
 # --- Health and readiness (M2 B1) ----------------------------------------------------------------

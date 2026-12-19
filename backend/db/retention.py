@@ -89,9 +89,11 @@ class Retention:
     """The passes of one server process. ``sleep`` is replaced in tests."""
 
     def __init__(self, url: DatabaseUrl, interval_seconds: float = INTERVAL_SECONDS,
-                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+                 after: Callable[[], Awaitable[object]] | None = None) -> None:
         self._conninfo, self._resolver = libpq_conninfo(url), SharedResolver(threads=1)
         self._interval, self._sleep = interval_seconds, sleep
+        self._after = after  # the account purge (M2 B8c): after each pass, whatever its outcome; it logs its own
         self._task: asyncio.Task | None = None
 
     async def run_once(self) -> bool:
@@ -116,6 +118,8 @@ class Retention:
     async def _loop(self) -> None:
         while True:
             await self.run_once()
+            if self._after is not None:
+                await self._after()
             await self._sleep(self._interval)
 
     def start(self) -> None:

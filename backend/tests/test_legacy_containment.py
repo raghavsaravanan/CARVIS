@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 import conversation
 import main
+from api_v1.account import account_router
 from api_v1.routes import router as v1_router
 from legacy_containment import legacy_routes_on
 from spec_retrieval import SpecificationRefusal
@@ -86,7 +87,7 @@ def shops(lookup):
 
 def test_every_route_without_its_own_authentication_is_contained():
     """A new route on the app must be contained, or be named here on purpose."""
-    v1 = {route.path for route in flat_routes(v1_router.routes)}
+    v1 = {route.path for route in flat_routes([*v1_router.routes, *account_router.routes])}  # M2 B8c: account routes
     own_rules = {"/health", "/healthz", "/readyz", "/upload", "/vapi-tool"}
     others = {route.path for route in flat_routes(main.app.routes) if not getattr(type(route), "contained", False)}
     assert others == v1 | own_rules

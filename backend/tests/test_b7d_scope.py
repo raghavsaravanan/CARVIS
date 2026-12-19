@@ -1,3 +1,4 @@
+# ci-shard: db-4
 """M2 B7d: which records matter, on real PostgreSQL 16 at revision 0016, read as ``carvis_app``.
 
 The cases are those of ``docs/architecture/13-evidence-protocol.md`` section 8. The outcome of each belongs to B7e; here it is

@@ -1,3 +1,4 @@
+# ci-shard: db-3
 """M2 B3b: migration 0006 on real PostgreSQL 16 (restore-only guard, idempotency_keys, catalog).
 
 Same server requirements as ``test_b1_migrations.py``.

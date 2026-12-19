@@ -1,3 +1,4 @@
+# ci-shard: db-5
 """M2 B5b: migration 0012, ``carvis_resolver`` and ``resolve_call``, the resolver context, and ``POST /v1/conversations``.
 
 Each test names the B5 design's test ID (design section 10.1). No code can bind a call before B5c, so bound calls are
@@ -190,7 +191,7 @@ def test_every_drift_of_the_resolver_is_reported(scratch, head):
         (["GRANT SELECT (id) ON carvis.turns TO carvis_resolver"],
          ["table_privileges:carvis_resolver:turns", "unexpected_access:carvis_resolver:carvis.turns"]),
         (["CREATE POLICY extra ON carvis.users FOR SELECT TO carvis_resolver USING (true)"],
-         ["unexpected_access:carvis_resolver:carvis.users"]),
+         ["unexpected_access:carvis_resolver:carvis.users", "unexpected_policy:users:extra"]),  # exact since M2 B8c
         (["GRANT CREATE ON SCHEMA carvis TO carvis_resolver"],
          ["role_create:carvis_resolver:carvis", "schema_privileges:carvis_resolver"]),
         ([f"DROP POLICY {calls}"], ["policy_missing:calls:calls_resolver_read"]),
