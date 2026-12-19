@@ -174,6 +174,8 @@ class V1Runtime:
     account_limit: PerMinute = field(default_factory=lambda: PerMinute(ACCOUNT_REQUESTS_PER_MINUTE))  # M2 B8c
     question_limit: PerMinute = field(default_factory=lambda: PerMinute(QUESTIONS_PER_MINUTE))  # M4-5
     job_limit: PerMinute = field(default_factory=lambda: PerMinute(JOB_WRITES_PER_MINUTE))  # M4-8a
+    # M4-8b: shop creation and invitation writes, per user, at the rate of conversation starts (ADR-0012).
+    shop_limit: PerMinute = field(default_factory=lambda: PerMinute(CONVERSATIONS_PER_MINUTE))
     # The version 2 ingress: a vapi.client.VapiClient. No setting builds one before live validation (M2 B5e); until then
     # only tests set it. Without it a call can be neither started nor bound, and /vapi-tool is the legacy handler.
     vapi: object | None = None

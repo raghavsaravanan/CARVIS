@@ -30,7 +30,7 @@ from tests.test_b2b1_identity import login  # noqa: F401
 from tests.test_b2b2_context import captured, clean, raw_state
 
 RUNTIME = "b1_runtime"
-HEAD = "0011_knowledge"  # GET /v1/workspaces reads the synthetic marker of 0011 (M4-2)
+HEAD = "0022_shops_invitations"  # GET /v1/workspaces reads the synthetic marker of 0011 (M4-2) and 0022's demonstration marker (M4-8b)
 
 
 @pytest.fixture
@@ -79,10 +79,13 @@ def user_id_of(scratch, subject: str) -> str:
 
 
 def add_shop(scratch, user_id: str, name: str, role: str = "member") -> str:
-    workspace = _sql(scratch.db_admin, f"INSERT INTO carvis.workspaces (kind, name) VALUES ('shop', '{name}') "
-                                       "RETURNING id::text", fetch=True)[0][0]
-    _sql(scratch.db_admin, f"INSERT INTO carvis.memberships (workspace_id, user_id, role) "
-                           f"VALUES ('{workspace}', '{user_id}', '{role}')")
+    """A shop with the one membership, seeded as an operator would. From 0015 a shop needs an owner and from 0019 an active
+    one; the seed skips those triggers (replica role), so a shop with only a ``member`` stays possible here."""
+    workspace = str(uuid.uuid4())
+    _sql(scratch.db_admin, "BEGIN", "SET LOCAL session_replication_role = replica",
+         f"INSERT INTO carvis.workspaces (id, kind, name) VALUES ('{workspace}', 'shop', '{name}')",
+         f"INSERT INTO carvis.memberships (workspace_id, user_id, role) VALUES ('{workspace}', '{user_id}', '{role}')",
+         "COMMIT")
     return workspace
 
 
@@ -177,7 +180,8 @@ def test_non_active_user_is_401_with_no_tenant_transaction(scratch, login, statu
         assert (await client.get("/v1/me", headers=auth("tech-gone"))).status_code == 200
 
     run(login, setup)
-    _sql(scratch.db_admin, f"UPDATE carvis.users SET status = '{status}' WHERE auth_subject = 'tech-gone'")
+    _sql(scratch.db_admin, f"UPDATE carvis.users SET status = '{status}', delete_after = CASE WHEN '{status}' = 'deleting' "
+                           "THEN now() + interval '1 day' END WHERE auth_subject = 'tech-gone'")  # 0019's date rule
 
     async def scenario(client, runtime, engine):
         with captured() as statements:
@@ -226,7 +230,8 @@ def test_pagination_and_revocation(scratch, login):
     assert {item["id"] for item in b_with_a_cursor["items"]} <= {other, personal_b}
     assert bad.status_code == 422 and bad.json()["error"]["code"] == "validation_failed"
 
-    _sql(scratch.db_admin, f"DELETE FROM carvis.memberships WHERE workspace_id = '{shops[1]}'")
+    _sql(scratch.db_admin, "BEGIN", "SET LOCAL session_replication_role = replica",  # an operator's removal (see add_shop)
+         f"DELETE FROM carvis.memberships WHERE workspace_id = '{shops[1]}'", "COMMIT")
 
     async def after(client, runtime, engine):
         return (await client.get("/v1/workspaces", headers=auth("tech-a"))).json()
