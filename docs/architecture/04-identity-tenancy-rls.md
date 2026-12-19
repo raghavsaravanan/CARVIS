@@ -323,7 +323,8 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
   entry file, on all of them but `vocabulary`; each policy asks for a synthetic scope or a synthetic parent. So it can
   add nothing to a real source, also now that source removal (`0018_source_removal`) has lifted `source_documents_synthetic_only`.
 - `SELECT` and `INSERT` on `workspaces`, only synthetic shops, and on `memberships`, only of synthetic workspaces.
-- No `UPDATE`, no `DELETE`, no other table. It may execute `brain_text_allowed`, which the admit triggers call.
+- No `DELETE`, and no `UPDATE` that can change a row (the one `UPDATE` grant, below, only locks). No other table than
+  these. It may execute `brain_text_allowed`, which the admit triggers call.
 - From M4-8c (`0023_fixture_jobs`): `SELECT` and `INSERT` on `vehicles`, `vehicle_snapshots`, `work_orders`,
   `observations` and `work_order_events`, only rows of a fixture shop (synthetic, not a demonstration shop), for a
   fixture shop's first fictional job data (`brain.entries jobs`). A snapshot goes through `vehicle_snapshots_confirm`,
@@ -331,8 +332,18 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
   `vehicles_loader_lock`, `WITH CHECK (false)`, so no update passes. Its work-order insert policy also checks what only it
   can supply: a snapshot of that vehicle, and creation, start and completion times in order and not in the future; 0021's
   guard and assignee triggers apply as for everybody. It may execute `uuid_v7()` (a snapshot's ID).
+- Also from 0023, the guard trigger `loader_fixture_only` (`BEFORE INSERT`, SECURITY INVOKER) on each of those five
+  tables. Row triggers fire in name order and all before the policy's `WITH CHECK`, so without it a loader row for a real
+  or demonstration shop would reach 0021's definer `work_orders_assignee`, which reads memberships through
+  `app.workspace_ids` (a setting the loader sets itself) and would answer 23514 for a non-member where the policy answers
+  42501 for a member: an oracle for another shop's members. The guard sorts first, and when `current_user` is
+  `carvis_loader` it refuses with 42501 (`loader_fixture_only`) unless the row's shop, for a snapshot its vehicle's, is a
+  fixture shop the role sees (synthetic, `kind = 'shop'`, not a demonstration shop). Every other role passes it
+  untouched. The other triggers there read as the loader and are safe today; the guard keeps a later trigger from
+  reopening this. The catalog check pins it.
 - The command runs one `READ COMMITTED` transaction under `SET LOCAL ROLE`, and takes an advisory lock on the document or
-  workspace, because the role cannot lock a row. The owner of a new shop is checked at the commit
+  workspace: it can lock no knowledge, shop or membership row (it locks a fixture vehicle only, through
+  `vehicle_snapshots_confirm`). The owner of a new shop is checked at the commit
   ([03](03-data-model.md), `memberships`). From B8c each new shop membership is also checked at once by
   `memberships_active_owner` ("Account lifecycle"), for which the role reads `(id, status)` of users who are members of a
   workspace it can see; the entry point inserts owners first.

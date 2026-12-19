@@ -18,7 +18,7 @@ import psycopg
 import pytest
 
 from brain.entries import fixture_id, main
-from db.catalog import FIXTURE_POLICIES
+from db.catalog import FIXTURE_GUARD, FIXTURE_POLICIES, FIXTURE_TRIGGERS
 from tests.test_b1_migrations import _sql, admin_url, scratch, scratch_database  # noqa: F401
 from tests.test_b2a_migrations import MIGRATOR, migrator, ok, run_alembic  # noqa: F401
 from tests.test_b2a_runtime_login import runtime_login
@@ -155,7 +155,8 @@ def call(database, who, method, path, headers=None, body=None):
 
 def test_round_trip_and_catalog(scratch, migrator):  # noqa: F811
     """0022 → 0023 → 0022 → 0023 as a login that is not a superuser: catalog clean each way, the same schema each way, no
-    function changed; the new policies are exactly FIXTURE_POLICIES. A forced failure changes nothing."""
+    function changed and one added (the guard); the new policies are exactly FIXTURE_POLICIES, the new triggers exactly
+    FIXTURE_TRIGGERS. A forced failure changes nothing."""
     ok(run_alembic(migrator, "upgrade", PREVIOUS))
     before, code = schema(scratch.db_admin), bodies(scratch)
     result = run_alembic(migrator, "upgrade", HEAD, CARVIS_ENV="local", CARVIS_TEST_FAIL_AT="policies")
@@ -163,9 +164,15 @@ def test_round_trip_and_catalog(scratch, migrator):  # noqa: F811
     assert schema(scratch.db_admin) == before
     ok(run_alembic(migrator, "upgrade", HEAD))
     after = schema(scratch.db_admin)
-    assert violations(scratch.db_admin) == [] and bodies(scratch) == code
+    assert violations(scratch.db_admin) == []
+    added = bodies(scratch)
+    assert set(added) - set(code) == {FIXTURE_GUARD}
+    assert {k: v for k, v in added.items() if k in code} == code
     new = {(t, n) for t, n, *_ in after["policies"] if (t, n) not in {(r[0], r[1]) for r in before["policies"]}}
     assert new == set(FIXTURE_POLICIES)
+    triggers = "SELECT c.relname, g.tgname FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid " \
+               "WHERE NOT g.tgisinternal AND g.tgname = 'loader_fixture_only'"
+    assert set(admin(scratch, triggers)) == {entry[:2] for entry in FIXTURE_TRIGGERS}
     ok(run_alembic(migrator, "downgrade", PREVIOUS))
     assert schema(scratch.db_admin) == before and violations(scratch.db_admin) == []
     ok(run_alembic(migrator, "upgrade", HEAD))
@@ -176,13 +183,15 @@ def test_the_catalog_refuses_a_widened_loader_policy(prepared):
     """A loader policy that is not exactly 0023's is a violation (the catalog stays exact)."""
     assert violations(prepared.db_admin) == []
     _sql(prepared.db_admin, "BEGIN", "CREATE POLICY vehicles_loader_more ON carvis.vehicles FOR DELETE TO carvis_loader "
-                                     "USING (true)", "GRANT DELETE ON carvis.work_orders TO carvis_loader", "COMMIT")
+                                     "USING (true)", "GRANT DELETE ON carvis.work_orders TO carvis_loader",
+         "ALTER TABLE carvis.work_orders DISABLE TRIGGER loader_fixture_only", "COMMIT")
     try:
-        assert {"unexpected_policy:vehicles:vehicles_loader_more", "table_privileges:carvis_loader:work_orders"} <= set(
-            violations(prepared.db_admin))
+        assert {"unexpected_policy:vehicles:vehicles_loader_more", "table_privileges:carvis_loader:work_orders",
+                "fixture_trigger:work_orders:loader_fixture_only"} <= set(violations(prepared.db_admin))
     finally:
         _sql(prepared.db_admin, "BEGIN", "DROP POLICY vehicles_loader_more ON carvis.vehicles",
-             "REVOKE DELETE ON carvis.work_orders FROM carvis_loader", "COMMIT")
+             "REVOKE DELETE ON carvis.work_orders FROM carvis_loader",
+             "ALTER TABLE carvis.work_orders ENABLE TRIGGER loader_fixture_only", "COMMIT")
     assert violations(prepared.db_admin) == []
 
 
@@ -332,7 +341,7 @@ def test_the_loader_adds_nothing_outside_a_fixture_shop(loader, world, shop):
         assert loader_refused(loader, vehicle, (workspace,))[0] == "42501"
     for target in (p["v1"], p["vd"]):
         assert loader_refused(loader, "INSERT INTO carvis.vehicle_snapshots (vehicle_id, vehicle_version) VALUES (%s, 1)",
-                              (target,), user=p["o"], workspaces=[p["s1"]]) == ("23503", "vehicle_snapshots_vehicle_visible")
+                              (target,), user=p["o"], workspaces=[p["s1"]]) == GUARDED
     job = ("INSERT INTO carvis.work_orders (id, workspace_id, vehicle_id, title, created_by) VALUES "
            "(gen_random_uuid(), %s, %s, 'X', %s)")
     for workspace, target in ((p["s1"], p["v1"]), (p["demo"], p["vd"])):
@@ -355,6 +364,64 @@ def test_the_loader_adds_nothing_outside_a_fixture_shop(loader, world, shop):
     for table in JOB_TABLES:
         assert loader_refused(loader, f"DELETE FROM carvis.{table}")[0] == "42501"
         assert loader_refused(loader, f"UPDATE carvis.{table} SET workspace_id = workspace_id")[0] == "42501"
+
+
+GUARDED = ("42501", "loader_fixture_only")
+
+
+def test_no_trigger_answers_the_loader_about_a_real_or_demonstration_shop(loader, world, shop):
+    """0023's guard runs before every other trigger: for a shop that is not a fixture shop, whoever the row names and
+    whatever ``app.workspace_ids`` claims, the loader gets the same refusal. Without it, 0021's definer
+    ``work_orders_assignee`` (which reads memberships through the forgeable context) answered 23514 for a non-member and
+    let the policy answer 42501 for a member or the owner."""
+    p = world
+    _sql(loader.db_admin, f"INSERT INTO carvis.memberships VALUES ('{p['demo']}', '{p['t']}', 'member')")
+    try:
+        job = ("INSERT INTO carvis.work_orders (id, workspace_id, vehicle_id, title, assignee_user_id, status, created_by) "
+               "VALUES (gen_random_uuid(), %s, %s, 'x', %s, 'scheduled', %s)")
+        # (shop, its vehicle, its owner, a member, a non-member)
+        for workspace, vehicle, owner, member, outsider in (("s1", "v1", "o", "t", "y"), ("demo", "vd", "n", "t", "y")):
+            # The forged context of the reproduction (as the owner, or as an outsider); with the loader's own fixture
+            # shop beside it; and no context.
+            for actor, forged in ((owner, [p[workspace]]), (outsider, [p[workspace]]), (owner, [p[workspace], shop]),
+                                  (None, ())):
+                answers = {who: loader_refused(loader, job, (p[workspace], p[vehicle], p[who], p[owner]),
+                                               user=p[actor] if actor else None, workspaces=forged)
+                           for who in (owner, member, outsider)}
+                assert set(answers.values()) == {GUARDED}, (workspace, actor, forged, answers)
+            # Every other table the loader inserts into: the same answer for an existing row and for none.
+            vehicle_row = ("INSERT INTO carvis.vehicles (id, workspace_id, year, make, model) VALUES "
+                           "(gen_random_uuid(), %s, 2021, %s, 'X')")
+            for make in ("SimMotors", "Ford"):
+                assert loader_refused(loader, vehicle_row, (p[workspace], make), user=p[owner],
+                                      workspaces=[p[workspace]]) == GUARDED
+            for target in (p[vehicle], str(uuid.uuid4())):
+                assert loader_refused(loader, "INSERT INTO carvis.vehicle_snapshots (vehicle_id, vehicle_version) VALUES "
+                                              "(%s, 1)", (target,), user=p[owner], workspaces=[p[workspace]]) == GUARDED
+        for job_id in (p["j1"], str(uuid.uuid4())):
+            for statement in ("INSERT INTO carvis.observations (id, workspace_id, work_order_id, author_user_id, text) "
+                              "VALUES (gen_random_uuid(), %s, %s, %s, 'X')",
+                              "INSERT INTO carvis.work_order_events (id, workspace_id, work_order_id, kind, "
+                              "actor_user_id) VALUES (gen_random_uuid(), %s, %s, 'created', %s)"):
+                for author in ("o", "t", "y"):
+                    assert loader_refused(loader, statement, (p["s1"], job_id, p[author]), user=p["o"],
+                                          workspaces=[p["s1"]]) == GUARDED
+        # In the fixture shop the guard lets the row through to 0021's own checks, which answer there as before.
+        ws = uuid.UUID(shop)
+        assert loader_refused(loader, job, (shop, fixture_id(ws, "vehicle", "sim-two"), p["o"], p["m"]), user=p["m"],
+                              workspaces=[shop])[1] == "work_orders_assignee_active"
+    finally:
+        _sql(loader.db_admin, f"DELETE FROM carvis.memberships WHERE workspace_id = '{p['demo']}' AND user_id = '{p['t']}'")
+
+
+def test_the_guard_leaves_every_other_role_alone(loader, world):
+    """Not the loader: the application inserts into a real shop as before (the trigger returns the row untouched)."""
+    p = world
+    made = run(loader, p, "o", "INSERT INTO carvis.work_orders (workspace_id, vehicle_id, title, assignee_user_id, "
+                               f"created_by) VALUES ('{p['s1']}', '{p['v1']}', 'Guarded', '{p['t']}', '{p['o']}') "
+                               "RETURNING title")
+    assert made == "Guarded"
+    _sql(loader.db_admin, "DELETE FROM carvis.work_orders WHERE title = 'Guarded'")
 
 
 def test_a_loaded_work_order_is_consistent(loader, world, shop):

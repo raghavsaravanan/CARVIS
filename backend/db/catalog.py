@@ -99,7 +99,9 @@ it the only violation is a role that a later revision creates:
 - at revision 0023 and later (M4-8c, ADR-0012 "Synthetic shops"; without a recorded revision, while one of
   :data:`FIXTURE_POLICIES` exists, and only together with 0022), ``carvis_loader`` also holds exactly
   :data:`FIXTURE_TABLE_PRIVILEGES` and :data:`FIXTURE_POLICIES` on the five job tables (rows of fixture shops only) and
-  may execute ``uuid_v7()``. Before 0023 it holds nothing on them;
+  may execute ``uuid_v7()``, and each of the five tables carries :data:`FIXTURE_TRIGGERS` (the loader's guard, which
+  runs before every other trigger there) with :data:`FIXTURE_FUNCTIONS` unchanged. Before 0023 it holds nothing on
+  them, and the guard and its function are unexpected;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, with the resolver also ``create_conversation``, and from 0021 the two work-order
   operations, so a later migration that rewrites the list fails instead of breaking keyed requests.
@@ -949,6 +951,13 @@ FIXTURE_POLICIES = {
 FIXTURE_ROUTINE_ACLS = {  # a snapshot's ID
     f"{SCHEMA}.uuid_v7()": SHOP_ROUTINE_ACLS[f"{SCHEMA}.uuid_v7()"] | {f"{LOADER_ROLE}=X/{OWNER_ROLE}"},
 }
+# The guard of 0023: before every other row trigger (name order) and the insert policy, it refuses a loader row whose
+# shop is not a fixture shop, so no other trigger can answer for a real or demonstration shop. Same row shape as
+# CONVERSATION_TRIGGERS; tgtype ROW 1, BEFORE 2, INSERT 4.
+FIXTURE_GUARD = f"{SCHEMA}.loader_fixture_only()"
+FIXTURE_TRIGGERS = tuple((table, "loader_fixture_only", "loader_fixture_only", 1 | 2 | 4, (), None)
+                         for table in FIXTURE_TABLES)
+FIXTURE_FUNCTIONS = {FIXTURE_GUARD: "19854dd2728871235e3bae2c80d389c6d97428fa43b80035b5a9f23524e40d22"}  # as BRAIN_FUNCTIONS
 # M2 B7a-2: the application sees the newest head, and the decisions about the records that it sees.
 DECISION_POLICIES = {
     ("brain_updates", "brain_updates_read"): ("SELECT", True, (APP_ROLE,), _VERIFIED_EXPR, None),
@@ -1377,6 +1386,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     found.extend(_work_violations(connection, work))
     found.extend(_constraint_violations(connection, "workspaces", "shop", SHOP_CONSTRAINTS, shops))
     found.extend(_shop_violations(connection, shops))
+    found.extend(_fixture_violations(connection, fixtures))
     # History triggers (M2 B6a): exact and exclusive on each of their tables, while that table exists.
     found.extend(_history_trigger_violations(
         connection, (*(DECISION_TRIGGERS if decisions else ()), *(ERASURE_TRIGGERS if erasure else ()))))
@@ -1490,7 +1500,8 @@ def _work_violations(connection: Connection, shipped: bool) -> list[str]:
             found.append(f"work_trigger_missing:{key[0]}:{key[1]}")
         elif (actual[0], actual[1], actual[2], actual[4], actual[5]) != want or actual[3] not in ("O", "A"):
             found.append(f"work_trigger:{key[0]}:{key[1]}")
-    return found + [f"unexpected_trigger:{table}:{name}" for table, name in sorted(set(present) - set(expected))]
+    return found + [f"unexpected_trigger:{table}:{name}" for table, name in sorted(set(present) - set(expected))
+                    if (table, name) not in _FIXTURE_TRIGGER_KEYS]  # _fixture_violations has them
 
 
 def _shops(connection: Connection, revisions: set[str]) -> bool:
@@ -1511,6 +1522,30 @@ def _fixtures(connection: Connection, revisions: set[str]) -> bool:
                                   "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
                                   "WHERE n.nspname = :schema AND p.polname = ANY(:names)", schema=SCHEMA,
                       names=[name for _, name in FIXTURE_POLICIES]))
+
+
+_FIXTURE_TRIGGER_KEYS = {entry[:2] for entry in FIXTURE_TRIGGERS}
+
+
+def _fixture_violations(connection: Connection, shipped: bool) -> list[str]:
+    """M4-8c: the loader's guard on each of the five tables, exact and enabled, and its function unchanged; before 0023
+    neither of them."""
+    functions = _function_digests(connection)
+    present = {key: row for key, row in _trigger_rows(connection, list(FIXTURE_TABLES)).items()
+               if key in _FIXTURE_TRIGGER_KEYS}
+    if not shipped:
+        return [f"fixture_function_unexpected:{signature}" for signature in sorted(set(functions) & set(FIXTURE_FUNCTIONS))
+                ] + [f"unexpected_trigger:{table}:{name}" for table, name in sorted(present)]
+    found = [f"fixture_function:{signature}" for signature, body in FIXTURE_FUNCTIONS.items()
+             if functions.get(signature) != body]
+    for table, name, function, tgtype, columns, when in FIXTURE_TRIGGERS:
+        actual = present.get((table, name))
+        if actual is None:
+            found.append(f"fixture_trigger_missing:{table}:{name}")
+        elif (actual[0], actual[1], actual[2], actual[4], actual[5]) != (SCHEMA, function, tgtype, when, columns) \
+                or actual[3] not in ("O", "A"):
+            found.append(f"fixture_trigger:{table}:{name}")
+    return found
 
 
 def _shop_violations(connection: Connection, shipped: bool) -> list[str]:
@@ -1616,7 +1651,10 @@ def _conversation_trigger_violations(connection: Connection) -> list[str]:
                 or a_enabled not in ("O", "A"):
             found.append(f"conversation_trigger:{key[0]}:{key[1]}")
     # The synthetic triggers have their own rule (_brain_violations), which also runs without conversation tables.
-    for key in sorted(set(present) - set(expected) - OTHER_ALLOWED_TRIGGERS - {t[:2] for t in SYNTHETIC_TRIGGERS}):
+    # So have the synthetic triggers (_brain_violations, which also runs without conversation tables) and the loader's
+    # guard (_fixture_violations).
+    for key in sorted(set(present) - set(expected) - OTHER_ALLOWED_TRIGGERS - {t[:2] for t in SYNTHETIC_TRIGGERS}
+                      - _FIXTURE_TRIGGER_KEYS):
         found.append(f"unexpected_trigger:{key[0]}:{key[1]}")
     return found
 

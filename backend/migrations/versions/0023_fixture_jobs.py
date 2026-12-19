@@ -24,9 +24,20 @@ column grants that the loaded rows need:
 4. **Observations and events** are inserted with their times and people; events stay append-only (0021).
 5. ``carvis.uuid_v7()``: the loader may execute it, because a snapshot's ID is its default and the trigger's value.
 
-Nothing else changes: no function, no trigger, no table. The downgrade revokes the grants and drops the policies; the
-loaded rows stay, and only the loader loses its access to them. Test hook: forced failures are honored only when
-``CARVIS_ENV`` is ``local``.
+6. **The guard trigger** ``loader_fixture_only`` (``BEFORE INSERT``, one row at a time) on each of the five tables. Row
+   triggers run in name order and all of them before the insert policy's ``WITH CHECK``, so without it a loader row
+   for a real or demonstration shop would meet 0021's ``work_orders_assignee`` first: a definer that reads memberships
+   through ``app.workspace_ids``, which the loader sets itself, and whose answer (refused by the policy, or refused as
+   an inactive assignee) would tell it who belongs to that shop. The guard's name sorts before every other trigger on
+   these tables; when ``current_user`` is ``carvis_loader`` (only reached by ``SET ROLE``, doc 04) it refuses with
+   42501 unless the row's shop, for a snapshot its vehicle's, is a fixture shop that the loader sees (synthetic, a
+   shop, not a demonstration shop). For every other role it does nothing. It covers the tables whose triggers are safe
+   today too (the invoker triggers read as the loader, and ``observations`` and ``work_order_events`` have none at
+   INSERT), so that a later trigger cannot reopen this.
+
+Nothing else changes: no table, and no existing function or trigger. The downgrade drops the guard, revokes the grants
+and drops the policies; the loaded rows stay, and only the loader loses its access to them. Test hook: forced failures
+are honored only when ``CARVIS_ENV`` is ``local``.
 
 Revision ID: 0023_fixture_jobs
 Revises: 0022_shops_invitations
@@ -40,7 +51,7 @@ import os
 from alembic import op
 from sqlalchemy import text
 
-from db.roles import LOADER_ROLE, METADATA_SCHEMA, SCHEMA, as_owner
+from db.roles import ISSUER_ROLES, LOADER_ROLE, METADATA_SCHEMA, SCHEMA, as_owner
 
 revision = "0023_fixture_jobs"
 down_revision = "0022_shops_invitations"
@@ -89,6 +100,31 @@ POLICIES = {
 }
 
 
+# Before every other row trigger on the five tables (they fire in name order), and before the insert policy.
+GUARD_NAME = "loader_fixture_only"
+GUARD = f"""CREATE FUNCTION {S}.{GUARD_NAME}() RETURNS trigger
+LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $fn$
+DECLARE v_workspace uuid;
+BEGIN
+  IF current_user <> '{LOADER_ROLE}' THEN
+    RETURN NEW;
+  END IF;
+  -- Read as the loader, which sees fixture shops and their vehicles only. A snapshot's workspace is set later, by
+  -- vehicle_snapshots_confirm, from its vehicle.
+  IF TG_TABLE_NAME = 'vehicle_snapshots' THEN
+    SELECT v.workspace_id INTO v_workspace FROM {S}.vehicles AS v WHERE v.id = NEW.vehicle_id;
+  ELSE
+    v_workspace := NEW.workspace_id;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM {S}.workspaces AS w WHERE w.id = v_workspace AND w.synthetic AND w.kind = 'shop'
+                    AND NOT w.demonstration) THEN
+    RAISE EXCEPTION USING ERRCODE = '42501', CONSTRAINT = '{GUARD_NAME}', MESSAGE = 'refused: not a fixture shop';
+  END IF;
+  RETURN NEW;
+END
+$fn$"""
+
+
 class FixtureJobsMigrationError(RuntimeError):
     """The database cannot take this revision safely. Names objects and conditions only."""
 
@@ -99,6 +135,14 @@ def _scalar(sql: str, **params):
 
 def _exec(sql: str) -> None:
     op.get_bind().exec_driver_sql(sql)
+
+
+def _close(statement: str) -> None:
+    """As 0022: ``statement`` contains ``{grantee}``; applied to PUBLIC and each existing issuer role."""
+    issuers = [row[0] for row in op.get_bind().execute(
+        text("SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(:r) ORDER BY 1"), {"r": list(ISSUER_ROLES)})]
+    for grantee in ("PUBLIC", *issuers):
+        _exec(statement.format(grantee=grantee))
 
 
 def _maybe_fail(step: str) -> None:
@@ -127,12 +171,20 @@ def upgrade() -> None:
         _exec(f"GRANT EXECUTE ON FUNCTION {S}.uuid_v7() TO {LOADER_ROLE}")
         for (table, name), rule in POLICIES.items():
             _exec(f"CREATE POLICY {name} ON {S}.{table} {rule}")
+        _exec(GUARD)
+        _close(f"REVOKE ALL ON FUNCTION {S}.{GUARD_NAME}() FROM {{grantee}}")
+        for table in TABLES:
+            _exec(f"CREATE TRIGGER {GUARD_NAME} BEFORE INSERT ON {S}.{table} FOR EACH ROW "
+                  f"EXECUTE FUNCTION {S}.{GUARD_NAME}()")
         _maybe_fail("policies")
     _check_catalog(revision, "Catalog check failed")
 
 
 def downgrade() -> None:
     with as_owner(op.get_bind()):
+        for table in TABLES:
+            _exec(f"DROP TRIGGER {GUARD_NAME} ON {S}.{table}")
+        _exec(f"DROP FUNCTION {S}.{GUARD_NAME}()")
         for table, name in POLICIES:
             _exec(f"DROP POLICY {name} ON {S}.{table}")
         for table in GRANTS:
