@@ -281,3 +281,54 @@ struct BayWakeGate {
         return now - (utteranceStartedAt ?? now)
     }
 }
+
+/// Who is holding the screen awake. The idle timer is disabled while any claim is held, and the system
+/// value is written only when that changes, so Bay Mode turning off never ends the harness's soak.
+nonisolated struct KeepAwakeClaims {
+    enum Claim: Hashable { case bayMode, harness }
+    private var held: Set<Claim> = []
+
+    var keepsAwake: Bool { !held.isEmpty }
+
+    /// Returns the new keep-awake value when it changed, nil when nothing needs writing.
+    mutating func set(_ claim: Claim, _ on: Bool) -> Bool? {
+        let before = keepsAwake
+        if on { held.insert(claim) } else { held.remove(claim) }
+        return keepsAwake == before ? nil : keepsAwake
+    }
+}
+
+/// Starts the capture one attempt at a time and abandons an attempt that was stopped while it waited.
+/// Starting takes several awaits (permissions, the audio session); a stop during any of them invalidates
+/// the attempt, and the remaining steps do not run, so a stopped start never installs a second tap or
+/// captures after the machine left standby.
+@MainActor
+final class CaptureStarter {
+    private(set) var generation = 0
+    private var starting = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    /// A stop: any attempt in progress is abandoned before its next step.
+    func invalidate() { generation += 1 }
+
+    /// Runs `steps` in order, after any earlier attempt has finished. Returns false, having skipped the
+    /// remaining steps, if `invalidate()` was called once the attempt began.
+    func run(_ steps: [() async throws -> Void]) async throws -> Bool {
+        while starting {
+            await withCheckedContinuation { waiters.append($0) }
+        }
+        starting = true
+        defer {
+            starting = false
+            let waiting = waiters
+            waiters = []
+            waiting.forEach { $0.resume() }
+        }
+        let attempt = generation
+        for step in steps {
+            guard attempt == generation else { return false }
+            try await step()
+        }
+        return attempt == generation
+    }
+}

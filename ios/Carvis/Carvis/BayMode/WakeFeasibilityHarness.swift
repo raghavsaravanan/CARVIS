@@ -63,7 +63,7 @@ final class WakeFeasibilityHarness {
         mode = newMode
         if newMode == .guided { guided = GuidedWakeRun() }
         log(.runStarted(newMode.rawValue))
-        UIApplication.shared.isIdleTimerDisabled = true
+        ScreenAwake.set(.harness, true)
         await startListening()
         segmentStart = .now
         startTicker()
@@ -77,7 +77,7 @@ final class WakeFeasibilityHarness {
         listener.stop()
         listening = false
         log(.runEnded)
-        UIApplication.shared.isIdleTimerDisabled = false
+        ScreenAwake.set(.harness, false)
         sampleBattery()
     }
 
@@ -114,6 +114,8 @@ final class WakeFeasibilityHarness {
             input = listener.inputDescription
             lastError = nil
             log(.captureStarted(route: listener.inputDescription))
+        } catch BayWakeListener.Failure.stopped {
+            listening = false   // stopped on purpose while starting
         } catch {
             listening = false
             lastError = error.localizedDescription

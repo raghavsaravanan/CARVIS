@@ -92,7 +92,15 @@ Turn the harness off. Workspace (or Call tab) › **Enable Bay Mode** › **Enab
 6. Receive a phone call in standby: paused.
 7. **End shift**: off; the screen sleeps normally again. Sign out with Bay Mode on: off, indicator off.
 8. Turn Speech Recognition off in Settings, return, Resume: paused with "Allow speech recognition…", no capture.
-9. **Live call only (separately authorized):** say "Hey CARVIS" ten times across the shift. Each time the dial
+9. Pull down Control Centre, then Notification Centre, then open the app switcher, each for 10 s, without leaving
+   the app. iOS makes the app *inactive*, not backgrounded, and Bay Mode does not pause for that today. Record
+   whether the microphone indicator stays on and whether a wake is heard (open question, review finding 5).
+10. Turn the passcode off, then lock and unlock. Bay Mode's lock signal (`protectedDataWillBecomeUnavailable`) is
+    sent only with a passcode; without one it relies on the background signal. Record whether it pauses (finding 5).
+11. Play the shop radio from this iPhone (Music or a streaming app), then enable Bay Mode. Standby takes the audio
+    session without mixing, so other apps' audio stops. Record whether it stops, and whether it resumes after Pause
+    or End shift (finding 6).
+12. **Live call only (separately authorized):** say "Hey CARVIS" ten times across the shift. Each time the dial
    shows Activating, the capture is released (indicator blinks off), and the existing call starts. After the call
    ends, standby returns. The harness's "Wake to listening" reads these activations.
 
@@ -173,7 +181,10 @@ Device: not run. iOS: not run. Headset: not run. Build commit: not run. Tester a
 | R6.6 | Phone call in standby | Both | Bay Mode paused | not run | paused | |
 | R6.7 | End shift, sign-out | Both | off, indicator off, screen sleeps | not run | no capture | |
 | R6.8 | Permission loss | Both | paused with reason, no capture | not run | no capture | |
-| R6.9 | Live call (authorized only) | Both | wake to listening p90 | not run | ≤ 1.5 s | |
+| R6.9 | Control Centre, Notification Centre, app switcher (inactive) | Both | indicator on? wake heard? | not run | decide from data (finding 5) | |
+| R6.10 | Lock without a passcode | Both | Bay Mode paused? | not run | paused (finding 5) | |
+| R6.11 | Shop radio from this iPhone | Both | other audio stops at standby? resumes after pause? | not run | decide from data (finding 6) | |
+| R6.12 | Live call (authorized only) | Both | wake to listening p90 | not run | ≤ 1.5 s | |
 
 If the false-wake or battery threshold fails with Apple Speech, the documented fallback is a dedicated
 keyword-spotting model (openWakeWord-class, Core ML). It is a new dependency and needs an ADR first.

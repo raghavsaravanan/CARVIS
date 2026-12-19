@@ -14,6 +14,8 @@ final class BayWakeListener {
     enum Failure: LocalizedError {
         case speechPermission, microphonePermission, onDeviceUnsupported, recognizerUnavailable, noMicrophone
         case audioBusy
+        case alreadyRunning
+        case stopped
         case audio(String)
 
         var errorDescription: String? {
@@ -24,6 +26,8 @@ final class BayWakeListener {
             case .recognizerUnavailable: "On-device speech recognition isn't available right now."
             case .noMicrophone: "No microphone is available."
             case .audioBusy: "A call is using the microphone."
+            case .alreadyRunning: "Already listening."
+            case .stopped: "Stopped before the microphone started."
             case .audio(let message): "The microphone couldn't start: \(message)"
             }
         }
@@ -48,6 +52,7 @@ final class BayWakeListener {
     private var task: SFSpeechRecognitionTask?
     private var taskID = 0
     private var gate = BayWakeGate()
+    private let starter = CaptureStarter()
     private var restartTimer: Task<Void, Never>?
     private var silenceTimer: Task<Void, Never>?
     private var observers: [any NSObjectProtocol] = []
@@ -61,50 +66,94 @@ final class BayWakeListener {
 
     // MARK: Start and stop
 
+    /// Starts listening. One start runs at a time; a `stop()` while it waits abandons it before its next
+    /// step (throwing `.stopped`), so it never installs a second tap or captures after being stopped.
     func start() async throws {
-        guard !isRunning else { return }
-        guard !AudioOwnership.conversationOwnsAudio else { throw Failure.audioBusy }
-        guard await Self.speechAuthorization() == .authorized else { throw Failure.speechPermission }
-        guard await AVAudioApplication.requestRecordPermission() else { throw Failure.microphonePermission }
-        guard let recognizer else { throw Failure.recognizerUnavailable }
-        guard recognizer.supportsOnDeviceRecognition else { throw Failure.onDeviceUnsupported }
-        guard recognizer.isAvailable else { throw Failure.recognizerUnavailable }
+        let recognizer = recognizer
+        var input = "No input"
+        let completed: Bool
         do {
-            inputDescription = try await AudioSessionQueue.run {
-                let session = AVAudioSession.sharedInstance()
-                try session.setCategory(.playAndRecord, mode: .measurement,
-                                        options: [.allowBluetoothHFP, .defaultToSpeaker])
-                try session.setActive(true)
-                return Self.describe(session.currentRoute.inputs.first?.portType)
-            }
-            let input = engine.inputNode
-            let format = input.outputFormat(forBus: 0)
+            completed = try await starter.run([
+                { [self] in if self.isRunning { throw Failure.alreadyRunning } },
+                { guard !AudioOwnership.conversationOwnsAudio else { throw Failure.audioBusy } },
+                { guard await Self.speechAuthorization() == .authorized else { throw Failure.speechPermission } },
+                { guard await AVAudioApplication.requestRecordPermission() else { throw Failure.microphonePermission } },
+                {
+                    guard let recognizer else { throw Failure.recognizerUnavailable }
+                    guard recognizer.supportsOnDeviceRecognition else { throw Failure.onDeviceUnsupported }
+                    guard recognizer.isAvailable else { throw Failure.recognizerUnavailable }
+                },
+                {
+                    // A call may have taken the audio while permissions were pending.
+                    guard !AudioOwnership.conversationOwnsAudio else { throw Failure.audioBusy }
+                    do {
+                        input = try await AudioSessionQueue.run {
+                            let session = AVAudioSession.sharedInstance()
+                            try session.setCategory(.playAndRecord, mode: .measurement,
+                                                    options: [.allowBluetoothHFP, .defaultToSpeaker])
+                            try session.setActive(true)
+                            return Self.describe(session.currentRoute.inputs.first?.portType)
+                        }
+                    } catch {
+                        throw Failure.audio(error.localizedDescription)
+                    }
+                },
+                { [self] in try self.startEngine() },
+            ])
+        } catch Failure.alreadyRunning {
+            return
+        } catch {
+            teardown()
+            releaseSession()
+            throw error
+        }
+        guard completed else {
+            // Stopped while starting: whatever the attempt set up is released again.
+            teardown()
+            releaseSession()
+            throw Failure.stopped
+        }
+        inputDescription = input
+        isRunning = true
+        observe()
+        beginRecognition()
+    }
+
+    private func startEngine() throws {
+        do {
+            let node = engine.inputNode
+            let format = node.outputFormat(forBus: 0)
             guard format.sampleRate > 0 else { throw Failure.noMicrophone }
-            Self.installTap(on: input, format: format, box: box)
+            Self.installTap(on: node, format: format, box: box)
             engine.prepare()
             try engine.start()
         } catch {
             teardown()
             throw (error as? Failure) ?? Failure.audio(error.localizedDescription)
         }
-        isRunning = true
-        observe()
-        beginRecognition()
     }
 
-    /// Stops listening. The session is left for whoever uses audio next.
+    /// Stops listening (and abandons a start in progress). The session is left for whoever uses audio next.
     func stop() {
-        guard isRunning || engine.isRunning else { return }
+        starter.invalidate()
         teardown()
-        AudioSessionQueue.runDetached {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        }
+        releaseSession()
     }
 
     /// Stops listening and returns once iOS has released the microphone, so a call can take it.
     func stopAndRelease() async {
+        starter.invalidate()
         teardown()
+        guard !AudioOwnership.conversationOwnsAudio else { return }
         _ = try? await AudioSessionQueue.run {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
+    /// Deactivates the shared session, unless a call owns the audio (as `VoiceListener.stop()` does).
+    private func releaseSession() {
+        guard !AudioOwnership.conversationOwnsAudio else { return }
+        AudioSessionQueue.runDetached {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }

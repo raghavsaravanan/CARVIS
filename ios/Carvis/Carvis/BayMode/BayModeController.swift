@@ -66,7 +66,7 @@ final class BayModeController {
         let effects = machine.handle(event)
         effects.forEach(run)
         if !machine.isOn || event == .disable { wakeAt = nil }
-        UIApplication.shared.isIdleTimerDisabled = machine.keepsScreenAwake
+        ScreenAwake.set(.bayMode, machine.keepsScreenAwake)
         if !machine.capturing { inputDescription = nil }
     }
 
@@ -84,6 +84,8 @@ final class BayModeController {
                         return
                     }
                     inputDescription = listener.inputDescription
+                } catch BayWakeListener.Failure.stopped {
+                    return   // stopped while starting; the stop's own effect already applied
                 } catch {
                     guard generation == captureGeneration else { return }
                     send(.captureFailed(error.localizedDescription))
@@ -159,6 +161,9 @@ final class BayModeController {
         if audioBusy, !machine.callActive {
             send(.callStarted)
         } else if !audioBusy, machine.callActive {
+            // A phone call that began during the app's own call (ignored then) still holds the phone:
+            // pause for it rather than returning to standby.
+            if callObserver.calls.contains(where: { !$0.hasEnded }) { send(.phoneCallActive) }
             send(.callReleased)
         }
     }
@@ -186,5 +191,18 @@ private final class CallDelegate: NSObject, CXCallObserverDelegate {
     nonisolated func callObserver(_ callObserver: CXCallObserver, callChanged call: CXCall) {
         guard !call.hasEnded else { return }
         MainActor.assumeIsolated { onActiveCall() }
+    }
+}
+
+/// The one writer of the idle timer. Bay Mode and the developer harness each hold a claim; the screen may
+/// sleep only when neither does, and the system value is written only when that changes.
+@MainActor
+enum ScreenAwake {
+    private static var claims = KeepAwakeClaims()
+
+    static func set(_ claim: KeepAwakeClaims.Claim, _ on: Bool) {
+        if let keepAwake = claims.set(claim, on) {
+            UIApplication.shared.isIdleTimerDisabled = keepAwake
+        }
     }
 }

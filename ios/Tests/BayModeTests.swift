@@ -19,7 +19,7 @@ struct BayModeTests {
         return machine
     }
 
-    static func main() {
+    static func main() async {
         machineRules()
         foregroundOnly()
         pauses()
@@ -30,6 +30,8 @@ struct BayModeTests {
         wakeGate()
         guidedRun()
         verdicts()
+        keepAwakeClaims()
+        await captureStarter()
         print("\(checks) Bay Mode checks passed")
     }
 
@@ -124,6 +126,14 @@ struct BayModeTests {
             check(machine.handle(.callReleased) == [] && machine.state == .paused(reason),
                   "\(event) in a call: no re-arm after the call")
         }
+        // A phone call that began during the app's own call: the controller reports it when the call
+        // releases (BayModeController.callChanged), and Bay Mode stays paused instead of re-arming.
+        var duringCall = standby()
+        _ = duringCall.handle(.callStarted)
+        _ = duringCall.handle(.phoneCallActive)
+        check(duringCall.handle(.callReleased) == [] && duringCall.state == .paused(.phoneCall) && !duringCall.capturing,
+              "a phone call still active when the app's call releases keeps Bay Mode paused")
+
         var machine = standby()
         _ = machine.handle(.routeLost)
         _ = machine.handle(.pause)
@@ -267,6 +277,23 @@ struct BayModeTests {
         check(listener.contains("requiresOnDeviceRecognition = true"), "recognition is on-device only")
         check(listener.contains("supportsOnDeviceRecognition"), "unsupported on-device recognition fails closed")
         check(!listener.contains("print("), "the listener logs nothing it hears")
+        // Releasing the shared session never happens while a call owns the audio (as VoiceListener.stop()).
+        for function in ["private func releaseSession()", "func stopAndRelease() async"] {
+            guard let range = listener.range(of: function) else {
+                check(false, "listener has \(function)")
+                continue
+            }
+            let body = listener[range.upperBound...].prefix(400)
+            let guardAt = body.range(of: "guard !AudioOwnership.conversationOwnsAudio else { return }")
+            let deactivateAt = body.range(of: "setActive(false")
+            check(guardAt != nil && deactivateAt != nil && guardAt!.lowerBound < deactivateAt!.lowerBound,
+                  "\(function) checks call ownership before deactivating the session")
+        }
+        check(listener.components(separatedBy: "setActive(false").count - 1 == 2,
+              "the session is deactivated only in the two guarded places")
+        let harness = (try? String(contentsOfFile: "\(directory)/WakeFeasibilityHarness.swift", encoding: .utf8)) ?? ""
+        check(!harness.contains("isIdleTimerDisabled") && !controller.contains("isIdleTimerDisabled = machine"),
+              "only ScreenAwake writes the idle timer")
     }
 
     // MARK: Wake gate
@@ -363,6 +390,84 @@ struct BayModeTests {
         check(summary.contains("12.50  route change: old device unavailable, input Bluetooth headset"), "summary has events")
         check(summary.contains("tester: Air tools running"), "summary has tester marks")
         check(!summary.lowercased().contains("transcript:"), "no transcript in the summary")
+    }
+}
+
+extension BayModeTests {
+    // MARK: Keep-awake claims
+
+    static func keepAwakeClaims() {
+        var claims = KeepAwakeClaims()
+        check(!claims.keepsAwake, "nobody holds the screen at first")
+        check(claims.set(.harness, true) == true, "the harness soak keeps the screen awake")
+        check(claims.set(.bayMode, false) == nil, "Bay Mode being off writes nothing while the harness runs")
+        check(claims.set(.bayMode, false) == nil, "repeated events write nothing")
+        check(claims.set(.bayMode, true) == nil && claims.keepsAwake, "a second claim changes nothing")
+        check(claims.set(.harness, false) == nil && claims.keepsAwake, "Bay Mode still holds it")
+        check(claims.set(.bayMode, false) == false && !claims.keepsAwake, "the last release lets it sleep")
+    }
+
+    // MARK: One capture start at a time, abandoned when stopped
+
+    @MainActor
+    static func captureStarter() async {
+        let starter = CaptureStarter()
+        var log: [String] = []
+        var completed = (try? await starter.run([{ log.append("a") }, { log.append("b") }])) ?? false
+        check(completed && log == ["a", "b"], "an uninterrupted start runs every step")
+
+        // A stop during an await abandons the remaining steps (no second tap, no capture after a pause).
+        log = []
+        completed = (try? await starter.run([
+            { log.append("permission") },
+            { starter.invalidate(); log.append("session") },
+            { log.append("tap") },
+        ])) ?? true
+        check(!completed && log == ["permission", "session"], "a stopped start skips its remaining steps")
+
+        // A stop after the last step still reports the start as abandoned, so the caller tears it down.
+        completed = (try? await starter.run([{ starter.invalidate() }])) ?? true
+        check(!completed, "a start stopped during its last step is not reported as started")
+
+        // Two starts never interleave: the second waits for the first to finish.
+        log = []
+        let first = Task { @MainActor in
+            try? await starter.run([
+                { log.append("first: begin"); try? await Task.sleep(for: .milliseconds(30)) },
+                { log.append("first: tap") },
+            ])
+        }
+        await Task.yield()
+        let second = Task { @MainActor in
+            try? await starter.run([{ log.append("second: begin") }, { log.append("second: tap") }])
+        }
+        _ = await first.value
+        _ = await second.value
+        check(log == ["first: begin", "first: tap", "second: begin", "second: tap"], "starts run one at a time: \(log)")
+
+        // A pause and resume during a pending start: the pending one is abandoned, the new one runs.
+        log = []
+        let pending = Task { @MainActor in
+            try? await starter.run([
+                { log.append("old: permission"); try? await Task.sleep(for: .milliseconds(30)) },
+                { log.append("old: tap") },
+            ])
+        }
+        await Task.yield()
+        starter.invalidate()   // pause
+        let resumed = Task { @MainActor in try? await starter.run([{ log.append("new: tap") }]) }
+        check(await pending.value == false, "the pending start is abandoned")
+        check(await resumed.value == true, "the resumed start runs")
+        check(log == ["old: permission", "new: tap"], "exactly one tap after pause and resume: \(log)")
+
+        struct Refused: Error {}
+        do {
+            _ = try await starter.run([{ throw Refused() }, { log.append("never") }])
+            check(false, "a failing step throws")
+        } catch {
+            check(error is Refused && !log.contains("never"), "a failing step stops the start")
+        }
+        check((try? await starter.run([{}])) == true, "a failed start does not block the next one")
     }
 }
 
