@@ -232,3 +232,81 @@ def test_a_limit_or_sequence_with_other_digits_is_refused(raw, quantity):
 ])
 def test_a_stage_word_beside_a_limit_or_sequence_in_prose_is_refused(excerpt, raw, quantity):
     refused(prose(raw, quantity, excerpt))
+
+
+# --- Review findings, round 2 (Opus, on 7d08ce1) -----------------------------------------------------------------------
+# The third blocking finding on the word lists, so the design was simplified again. B1: every text of the source (headers
+# included) goes through the one ALLOWED check, on both paths, so a lookalike header cannot hide a stage word. B2: the
+# stage words are built from the shared vocabulary (the number words and the turn words of the prose and unit checks), so
+# the lists cannot drift apart.
+
+CY_ANGLE = "Аngle"  # Cyrillic A
+FW_FINAL = "Ｆｉｎａｌ"  # fullwidth
+SEQ = sequence(("20", "N·m"), ("90", "degree"))
+
+
+@pytest.mark.parametrize("stage", [CY_ANGLE, FW_FINAL, "Ｓｔａｇｅ 2"])
+def test_review2_b1_a_lookalike_header_is_refused(stage):
+    refused(cell(f"Bolt | Torque (N·m) | {stage}", "Head | 20 | 90", "Torque (N·m)", "20", NM20))
+    refused(cell(f"Bolt | Torque | {stage}", "Head | max. 150 N·m | 90", "Torque", "max. 150 N·m", limit("max", "150", "N·m")))
+    refused(cell(f"Bolt | Torque | {stage}", "Head | 20 N·m + 90° | 45", "Torque", "20 N·m + 90°", SEQ))
+
+
+@pytest.mark.parametrize("header", ["Item | Thickness (mm) | Ｎｏｔｅ", "Ítem | Thickness (mm) | Note"])
+def test_review2_b1_any_header_outside_the_allowed_set_is_refused(header):
+    """Not only beside a torque: the header is a text of the source like any other."""
+    refused(cell(header, "Pad | 2 | yes", "Thickness (mm)", "2", {"form": "value", "value": "2", "unit": "mm"}))
+    refused(cell(header, "Pad | min. 2 mm | yes", "Thickness (mm)", "min. 2 mm", limit("min", "2", "mm")))
+
+
+@pytest.mark.parametrize("note", ["tighten 1/4 revolution more", "a quarter more", "half again", "twist through 90",
+                                  "3 clicks", "one click", "2 revolutions", "tighten again"])
+def test_review2_b2_a_further_stage_in_another_cell_is_refused(note):
+    refused(cell("Bolt | Torque (N·m) | Note", f"Head | 40 | {note}", "Torque (N·m)", "40", NM40))
+    refused(cell("Bolt | Torque | Note", f"Head | max. 150 N·m | {note}", "Torque", "max. 150 N·m", limit("max", "150", "N·m")))
+    refused(cell("Bolt | Torque | Note", f"Head | 20 N·m + 90° | {note}", "Torque", "20 N·m + 90°", SEQ))
+
+
+@pytest.mark.parametrize("after", [" and afterwards a quarter revolution more", " and tighten again by a quarter",
+                                   " and afterwards twist through ninety",
+                                   ", twice", ", half again", ", once more", ", tighten again"])
+def test_review2_b2_a_further_stage_in_prose_is_refused(after):
+    refused(prose("40 N·m", NM40, f"Head bolt: 40 N·m{after}"))
+    refused(prose("max. 40 N·m", limit("max", "40", "N·m"), f"Head bolt: max. 40 N·m{after}"))
+    refused(prose("20 N·m + 90°", SEQ, f"Head bolt: 20 N·m + 90°{after}"))
+
+
+@pytest.mark.parametrize("header,excerpt,column,raw,quantity", [
+    ("Bolt | Torque (N·m) | Note", "Head | 40 | Replace the bolt", "Torque (N·m)", "40", NM40),
+    ("Bolt | Torque (N·m) | Note", "Head | 40 | Clean the threads", "Torque (N·m)", "40", NM40),
+    ("Bolt | Torque | Note", "Head | max. 150 N·m | Use new bolts", "Torque", "max. 150 N·m", limit("max", "150", "N·m")),
+    ("Part | Thickness (mm) | Note", "Pad | 2 | a quarter of the disc", "Thickness (mm)", "2",
+     {"form": "value", "value": "2", "unit": "mm"}),  # a stage word refuses only a torque
+])
+def test_review2_ordinary_single_stage_rows_stay_accepted(header, excerpt, column, raw, quantity):
+    assert parse(cell(header, excerpt, column, raw, quantity)).body.quantity
+
+
+@pytest.mark.parametrize("excerpt", ["Wheel nut: 40 N·m", "Tighten the wheel nut to 40 N·m", "Head bolt: 40 N·m, use new bolts"])
+def test_review2_ordinary_single_stage_prose_stays_accepted(excerpt):
+    assert parse(prose("40 N·m", NM40, excerpt)).body.quantity.value == "40"
+
+
+def test_review2_the_stage_words_are_the_shared_vocabulary():
+    """Every turn word and every number word that the prose check knows is a stage word, so the lists cannot drift."""
+    from brain.contracts import COUNTED, NUMBER_WORDS, STAGE_WORDS, TURNS, UNIT_WORDS, prose_problem
+    for word in TURNS:
+        assert STAGE_WORDS.fullmatch(word) and STAGE_WORDS.fullmatch(f"{word}s") and f"{word}s" in UNIT_WORDS
+        assert COUNTED.search(f"a {word}") and prose_problem(f"Tighten {{value:1}} {word}") == "unit"
+    assert {"revolution", "click", "twist"} <= set(TURNS) and {"quarter", "half"} <= NUMBER_WORDS
+    assert all(STAGE_WORDS.fullmatch(word) for word in NUMBER_WORDS)
+
+
+def test_review2_an_invisible_character_is_outside_the_allowed_set():
+    """The separate invisible-character check was folded into the one ALLOWED check, which must therefore hold none."""
+    import unicodedata
+
+    from brain.contracts import ALLOWED
+    assert not any(unicodedata.category(ch) in ("Cf", "Mn", "Zs") and ch != " " for ch in ALLOWED)
+    refused(cell("Bolt | Torque (N·m) | No​te", "Head | 40 | x", "Torque (N·m)", "40", NM40))
+    refused(cell("Bolt | Torque | Note", "Head | max. 150 N·m | x​", "Torque", "max. 150 N·m", limit("max", "150", "N·m")))

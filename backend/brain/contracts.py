@@ -15,11 +15,14 @@ serving both go through :func:`parse` again, so a row that was inserted around i
     code knows (so cut it to one value), and directly beside it stand only ordinary words.
 - What a source says *in words* is found with fixed lists: limits and further stages (:data:`LIMIT`; B7b-2 accepts exactly the forms of
   :func:`limit_or_sequence`), variants of the vehicle (:data:`VARIANT_LABELS`, :data:`VARIANT_WORDS`, which must be set or unresolved) and
-  the axle of the value's column. The words around a value may hold only :data:`ALLOWED` characters (ASCII and a few unit
-  and sign characters), so no lookalike can hide a word or a sign of the lists ("ｍａｘ", Cyrillic "mах", "máx", "90º"). A
-  negation beside a value (:data:`NEGATION`) refuses it, and so does a further stage beside a torque or a sequence (a stage
-  word or an angle in its row, :func:`_further_stage`, or a stage word in its excerpt); "nm" with a lowercase n is not
-  N·m. They are a net, not proof: the reviewer compares the record with the page.
+  the axle of the value's column. The value and every text of its source (section, table, excerpt, header and value
+  column) may hold only :data:`ALLOWED` characters (ASCII and a few unit and sign characters), so no lookalike or
+  invisible character can hide a word or a sign of the lists ("ｍａｘ", Cyrillic "mах", a fullwidth "Ｆｉｎａｌ" header,
+  "máx", "90º"). A negation beside a value (:data:`NEGATION`) refuses it, and so does a further stage beside a torque or
+  a sequence (a stage word or an angle in its row, :func:`_further_stage`, or a stage word in its excerpt); the stage
+  words (:data:`STAGE_WORDS`) include every number word and every turn word (:data:`TURNS`) of the prose check. "nm"
+  with a lowercase n is not N·m. They are a net, not proof (headers are not read for limit words or negations, and
+  "+ 90" or "90 grad" holds no stage word): the reviewer compares the record with the page.
 - A quantity in prose (the title, text, warnings and conditions of a procedure, a step or a warning, and every ``when``) is
   a placeholder ``{value:N}`` for the Nth entry of ``requires``. :func:`prose_problem` is a fixed list, not proof that a
   text states no quantity: the reviewer confirms that. A specification's own conditions, warnings and notes are the
@@ -56,16 +59,18 @@ NUMBER_WORDS = frozenset("""zero one two three four five six seven eight nine te
     sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million dozen
     dozens once twice thrice single double triple quadruple pair pairs couple first second third fourth fifth sixth seventh
     eighth ninth tenth half halves thirds quarter quarters fourths fifths eighths tenths""".split())
-UNIT_WORDS = frozenset("""nm newton newtons ftlb ftlbs lbft inlb inlbs feet inch inches pounds millimeter millimeters
+# Words of turning a fastener on: a unit in prose ("a turn", "{value:1} clicks") and a further stage of a torque.
+TURNS = ("turn", "rotation", "revolution", "click", "twist")
+_TURN = "|".join(TURNS)
+UNIT_WORDS = {f"{word}s" for word in TURNS} | frozenset("""nm newton newtons ftlb ftlbs lbft inlb inlbs feet inch inches pounds millimeter millimeters
     millimetre millimetres centimeter centimeters centimetre centimetres meter meters metre metres mm cm psi kpa liter liters
     litre litres ml quart quarts qt pint pints gallon gallons ounce ounces oz gram grams kg degree degrees celsius fahrenheit
-    seconds minute minutes hour hours mile miles kilometer kilometers kilometre kilometres km percent turns rotations
-    revolutions clicks mils thou psig psia lbin kgfm kgfcm kgcm kilogram kilograms kilopascal kilopascals""".split())
+    seconds minute minutes hour hours mile miles kilometer kilometers kilometre kilometres km percent mils thou psig psia lbin kgfm kgfcm kgcm kilogram kilograms kilopascal kilopascals""".split())
 UNIT_SYMBOLS = re.compile(r"n\s*[·⋅.*-]\s*m\b|\b(?:ft|in|lbf?)\s*[·⋅.*-]?\s*(?:lbs?|lbf|ft|in)\b|[°%′″]")
 COUNTED = re.compile(r"\b(?:an?|full|complete|partial|part|another|extra|further|additional|more|last|final)\s+"
-                     r"(?:turn|rotation|revolution|click)\b")
+                     rf"(?:{_TURN})\b")
 # Ordinary words too ("pry bar", "turn the wrench"), so refused only directly after a placeholder.
-AFTER_A_VALUE = re.compile(r"\}\s*(?:bar|foot|pound|turn|rotation|revolution|click)\b", re.I)
+AFTER_A_VALUE = re.compile(rf"\}}\s*(?:bar|foot|pound|{_TURN})\b", re.I)
 
 
 def prose_problem(text: str) -> str | None:
@@ -268,9 +273,11 @@ LIMIT = re.compile(r"\b(?:max|min|maximum|minimum|limits?|least|most|up\s+to|exc
 SECTION_LIMIT = re.compile(r"\b(?:max|min|maximum|minimum|limits?)\b", re.I)
 # A negation beside a value says it is not the value ("not max. 12 mm", "do not use 12 mm"); checked wherever LIMIT is.
 NEGATION = re.compile(r"\b(?:not|never|nor|none|without|except|unless|cannot)\b|\bno\b(?!\.)|n['’]t\b", re.I)
-# Words of one stage of several, or of a further stage of a torque (an angle), in a header, another cell or the excerpt.
-STAGE_WORDS = re.compile(r"\b(?:stages?|steps?|pass(?:es)?|first|second|third|final|initial|angle|turns?|rotations?|then|"
-                          r"\d+(?:st|nd|rd|th))\b", re.I)
+# Words of one stage of several, or of a further stage of a torque, in a header, another cell or the excerpt: a few stage
+# words, every turn word (:data:`TURNS`) and every number word (:data:`NUMBER_WORDS`: "first", "a quarter", "twice"). Built
+# from the prose vocabulary, so the lists cannot drift apart.
+STAGE_WORDS = re.compile(rf"\b(?:stages?|steps?|pass(?:es)?|final|initial|angle|then|again|(?:{_TURN})s?|"
+                         rf"{'|'.join(sorted(NUMBER_WORDS))}|\d+(?:st|nd|rd|th))\b", re.I)
 # "nm" with a lowercase n may be nanometres: only a capital N names newton metres, whatever the case of the m.
 LOWER_NM = re.compile(r"(?<![^\W\d_])n\s*[·•⋅.]?\s*[mM](?![^\W\d_])")
 # The only characters that the words around a value may hold: any other one may stand for a letter or a sign of the lists
@@ -325,14 +332,16 @@ def _unit(text: str) -> str | None:
     return None if unit == "N·m" and LOWER_NM.search(text) else unit
 
 
-def _wording_problem(texts: list[str], section: str, raw: str) -> str | None:
-    """Why the words around a value refuse it: a character outside :data:`ALLOWED` anywhere in ``texts``, ``section`` or
-    ``raw``, a limit word or a stage (:data:`LIMIT`), or a negation (:data:`NEGATION`)."""
-    if any(ch not in ALLOWED for text in (*texts, section, raw) for ch in text):
+def _wording_problem(source: Source, raw: str, texts: list[str]) -> str | None:
+    """Why the words around a value refuse it: a character outside :data:`ALLOWED` in ``raw`` or in any text of the source
+    (so in every text that a check reads, headers included; an invisible character is outside it too), a limit word or a
+    stage in ``texts`` (:data:`LIMIT`), or a negation in ``texts`` or the section (:data:`NEGATION`)."""
+    every = (raw, source.section, source.table, source.excerpt, source.header, source.value_column)
+    if any(ch not in ALLOWED for text in every if text for ch in text):
         return "a character outside the allowed set"
-    if any(LIMIT.search(text) for text in texts) or SECTION_LIMIT.search(section):
+    if any(LIMIT.search(text) for text in texts) or SECTION_LIMIT.search(source.section):
         return "a limit or a sequence"
-    if any(NEGATION.search(text) for text in (*texts, section)):
+    if any(NEGATION.search(text) for text in (*texts, source.section)):
         return "a negation"
     return None
 
@@ -430,11 +439,9 @@ def _special_unit(source: Source, raw: str, special: Limit | Sequence) -> str:
             raise ValueError("the value is not the cell of its column")
         others = [cell for header, cell in row.items() if header != source.value_column]
     texts = [rest, *others, source.table or "", source.value_column or ""]
-    problem = _wording_problem(texts, source.section, raw)
+    problem = _wording_problem(source, raw, texts)
     if problem:
         raise ValueError(problem)
-    if any(unicodedata.category(ch) == "Cf" for ch in "".join((raw, source.excerpt, *texts)) + source.section):
-        raise ValueError("an invisible character")
     own = special.unit if isinstance(special, Limit) else special.stages[0].unit
     if source.header is None:
         if own in TORQUE_UNITS and STAGE_WORDS.search(f"{before} {after}"):
@@ -464,11 +471,9 @@ def outside_unit(source: Source, raw: str) -> str | None:
     if special is not None:
         return _special_unit(source, raw, special)
     texts = [text or "" for text in (raw, source.excerpt, source.table, source.value_column)]
-    problem = _wording_problem(texts, source.section, "")
+    problem = _wording_problem(source, raw, texts)
     if problem:
         raise ValueError(problem)
-    if any(unicodedata.category(ch) == "Cf" for ch in "".join(texts) + source.section):
-        raise ValueError("an invisible character")  # it could hide a sign or a word
     bare = PLAIN.fullmatch(raw) is not None
     own = None if bare else parse_quantity(raw).get("unit")
     if own == "N·m" and LOWER_NM.search(raw):
