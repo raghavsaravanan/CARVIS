@@ -220,10 +220,13 @@ def _with_temporary_set(role: str, superuser: bool) -> Iterator[None]:
 # refuses GRANT/REVOKE on them). A domain over an array is not an array type and is included.
 NOT_ARRAY = ("NOT (t.typelem <> 0 AND t.typsubscript = "
              "'pg_catalog.array_subscript_handler'::pg_catalog.regproc)")
+# Nor multirange types (typtype 'm'): their privileges follow their range type, and PostgreSQL 17 refuses
+# GRANT/REVOKE on them ("cannot set privileges of multirange types"; 16 accepted it). Only a range type creates
+# one, and CARVIS schemas must not define range types (doc 04): the post-condition below then refuses.
 PRIVILEGED_TYPES = f"""
     SELECT pg_catalog.format('%I.%I', n.nspname, t.typname) AS name
     FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
-    WHERE n.nspname = :schema AND {NOT_ARRAY} ORDER BY 1"""
+    WHERE n.nspname = :schema AND {NOT_ARRAY} AND t.typtype <> 'm' ORDER BY 1"""
 
 
 def _revoke_types(schema: str, grantee: str) -> None:
