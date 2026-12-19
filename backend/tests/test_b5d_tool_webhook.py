@@ -106,7 +106,19 @@ def server(evidence, monkeypatch):
     monkeypatch.setattr(main, "conversation_tools", None)
     lookups = Lookups(main.search_top_chunk)
     monkeypatch.setattr(main, "search_top_chunk", lookups)
+    monkeypatch.setattr(main, "_snapshot_lookup", transport_lookup)
     return lookups
+
+
+PRODUCTION_LOOKUP = main._snapshot_lookup  # refuses every question; see test_the_server_never_looks_up_outside_the_brain
+
+
+async def transport_lookup(query: str, vehicle: dict[str, str], context: dict[str, str]):
+    """A stand-in for the transport tests only (bind, renewal, replay, read-back, refusal mapping): a search of the
+    fixture's evidence through ``main.search_top_chunk``, in the default shop. The server's own lookup searches nothing
+    and refuses, because in version 2 only the Brain answers."""
+    return await main.search_top_chunk(main.app.state.qdrant, main.app.state.embedder, query, vehicle["year"],
+                                       vehicle["make"], vehicle["model"], main.DEFAULT_SHOP_ID, context)
 
 
 def tool(id_, name="lookup_spec", **arguments) -> dict:
@@ -625,6 +637,30 @@ def test_refusals_say_why_and_are_recorded(scratch, head, login, people, server,
     stored_ = json.dumps([e["result"] for e in entries] + [r[1] for r in rows(scratch, "webhook_events", "id, response")])
     assert not any(marker in stored_.lower() for marker in ("zorvane", "quell", "2031", "camry", "toyota"))
     assert "zqanswer" not in json.dumps(rows(scratch, "webhook_events", "event_key, response")).lower()
+
+
+@pytest.mark.parametrize("where", ["shop", "personal"])
+def test_the_server_never_looks_up_outside_the_brain(scratch, head, login, people, server, monkeypatch, where):
+    """ADR-0011: in version 2 only the Brain answers. With the server's own lookup, a question in a workspace that the
+    Brain does not serve, a shop's or a member's own, is refused with ``brain_unavailable`` and recorded as a refused
+    turn, and Qdrant is never searched, although the server's default shop there holds the matching records."""
+    monkeypatch.setattr(main, "_snapshot_lookup", PRODUCTION_LOOKUP)
+    workspace = people["ws"] if where == "shop" else people["wa"]
+    c = job(scratch, people, "a", workspace, transmission="6-speed manual")
+
+    async def scenario(phone, provider):
+        first = await ask(phone, tool("t-1", query=TORQUE), tool("t-2", query=OIL))
+        return first, await ask(phone, tool("t-1", query=TORQUE))
+
+    first, again = talking(scratch, login, people, scenario, c)
+    text = "Technical answers are not available right now. Please check the service manual."
+    assert [result(e) for e in first] == [{"status": "brain_unavailable", "source_grounded": False, "reason": text}] * 2
+    assert not any("message" in e for e in first) and again == first[:1]
+    assert server.count == 0
+    assert admin(scratch, "SELECT synthetic FROM carvis.workspaces WHERE id = '" + workspace + "'") == [(False,)]
+    assert rows(scratch, "turns", "tool_call_id, question_text, answer_text, outcome, refusal_reason, workspace_id::text") \
+        == [("t-1", TORQUE, None, "refused", "brain_unavailable", workspace),
+            ("t-2", OIL, None, "refused", "brain_unavailable", workspace)]
 
 
 NOT_LOOKUPS = {"confirm_vehicle": "confirm_in_app", "look_at_part": "not_available", "set_work_context": "remembered",

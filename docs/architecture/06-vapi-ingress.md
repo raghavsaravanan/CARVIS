@@ -145,7 +145,11 @@ counts only in a spelling of a closed table; trim, market and engine have no rev
 know is absent, never a guess and never a filter, so a record that depends on it asks for clarification. Every word of the
 question must be on a closed list: another year, or a variant that is not the snapshot's, is `vehicle_conflict`; any other
 word or number is `clarification`. Directly after the car's own name, only a short list of part and job words may follow, so
-"Prius Plug-in" or "BMW i" is `clarification` too, and so is a question about both axles. Then today's lookup runs unchanged, and all its refusals stand.
+"Prius Plug-in" or "BMW i" is `clarification` too, and so is a question about both axles. These checks run in every
+workspace. What follows them is the Brain's (Stage S, below); in a workspace that the Brain does not serve the question
+is refused with `brain_unavailable` ("Technical answers are not available right now. Please check the service manual.",
+without the label), `source_grounded: false`, and recorded as a refused turn. Version 2 never searches Qdrant: it knows
+neither the call's workspace nor PostgreSQL's withdrawals and `allow_excerpt` (ADR-0011).
 
 **Stage S (B7e).** In a synthetic workspace (D-20) `lookup_spec` is answered by the Brain instead: the answer transaction of
 [protocol 13](13-evidence-protocol.md) section 5 (`brain/answer.py`) understands the question, checks the pin first and last,
@@ -156,7 +160,7 @@ records, versions and digests and compiles the same text; otherwise the new refu
 `V1Runtime.brain_pin`, filled from `CARVIS_BRAIN_PIN` (B7f, off by default; [configuration](../backend/configuration.md)); without it
 every such question is `brain_unavailable`. Follow-up
 questions and offers that a "yes" confirms need state between turns and come later; each question stands alone. Every other
-workspace keeps today's lookup.
+workspace is refused as above.
 
 **The label (B7f).** Every result of the Brain, an answer or a refusal, under the pin or without it, late (A6) or repeated,
 carries `"simulated": true`; the stored response keeps it, so a repeat sends it again. A result of any other workspace has no
