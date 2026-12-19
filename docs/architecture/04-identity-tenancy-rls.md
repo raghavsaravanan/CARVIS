@@ -303,7 +303,7 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
 
 - `SELECT` on the eight knowledge tables, every row, so that its checks see everything. `INSERT`, only the columns of an
   entry file, on all of them but `vocabulary`; each policy asks for a synthetic scope or a synthetic parent. So it can
-  add nothing to a real source, also after the source removal package has lifted `source_documents_synthetic_only`.
+  add nothing to a real source, also now that source removal (`0018_source_removal`) has lifted `source_documents_synthetic_only`.
 - `SELECT` and `INSERT` on `workspaces`, only synthetic shops, and on `memberships`, only of synthetic workspaces.
 - No `UPDATE`, no `DELETE`, no other table. It may execute `brain_text_allowed`, which the admit triggers call.
 - The command runs one `READ COMMITTED` transaction under `SET LOCAL ROLE`, and takes an advisory lock on the document or
@@ -327,6 +327,13 @@ evidence protocol, D-13).
 - `brain_update_plan(content)` returns the decisions that a text would make, or the refusal, without adding it.
 - `carvis_keeper` owns its four functions and nothing else, and no login is a member. It reads what the checks need.
   It has `UPDATE` on `evidence_records` only because `LOCK TABLE` asks for it: no policy lets it change a row.
+- Source removal (`0018_source_removal`) gives `carvis_keeper` five more functions (the erasure, its guard and the admit
+  check of a new source row) and what the erasure needs: `UPDATE` of the erasable columns of `source_documents`,
+  `document_revisions`, `source_fragments` and `evidence_records`, read and `UPDATE (answer_text)` of `turns` (the policy
+  only lets it set NULL), and the reference columns of `evidence_references`, each with a `true` policy. The erasure
+  refuses unless every table it reads has a permissive `true` policy for the keeper and no restrictive one, so a later
+  policy cannot hide a row from it unnoticed. The guard on each table admits only the erasure's exact values, so these
+  grants change nothing else. No login gains anything.
 - `carvis_app` reads the number, kind and head of an update, and the decisions about the records that it can see. The
   worker and the loader read none of it.
 - A role that only exists to sign in an operator is created and granted by hand, with the migration login.
