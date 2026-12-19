@@ -368,16 +368,18 @@ private struct CoverageGroup: View {
 
 // MARK: Signed-in Workspace home and profile
 
-/// The Workspace tab when accounts are on: who and where you are, and the profile (sign out, switch).
-/// Jobs and vehicles arrive with M4-4 and M4-9.
+/// The Workspace tab when accounts are on: who and where you are, the active vehicle, Bay Mode, the caller's jobs
+/// (M4-9a) and the profile (sign out, switch).
 struct AccountWorkspaceHome: View {
     let store: SessionStore
     var garage: GarageStore?
+    var jobs: JobStore?
     var openGarage: () -> Void = {}
     @State private var showProfile = false
+    @State private var path: [JobRoute] = []
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             CarvisScreen(simulated: store.selectedWorkspace?.simulated == true) {
                 HStack(alignment: .top) {
                     CarvisScreenHeader(title: "Ready for work", subtitle: workspaceLine)
@@ -394,13 +396,37 @@ struct AccountWorkspaceHome: View {
                         .buttonStyle(.carvisPrimary)
                 }
                 BayModeWorkspaceSection(simulated: store.selectedWorkspace?.simulated == true)
-                CarvisCard(title: "Jobs",
-                           detail: "Jobs for this workspace arrive in a coming update. Use Call to ask about a vehicle.")
+                if let jobs {
+                    WorkspaceJobsSection(store: jobs)
+                }
             }
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showProfile) { ProfileSheet(store: store) }
-            .task(id: garage.map(ObjectIdentifier.init)) { await garage?.reload() }
-            .refreshable { await garage?.reload() }
+            .task(id: garage.map(ObjectIdentifier.init)) {
+                await garage?.reload()
+                await jobs?.reload()
+            }
+            .refreshable {
+                await garage?.reload()
+                await jobs?.reload()
+            }
+            .navigationDestination(for: JobRoute.self) { route in
+                if let jobs { destination(route, jobs) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func destination(_ route: JobRoute, _ jobs: JobStore) -> some View {
+        switch route {
+        case .all:
+            JobsListView(store: jobs)
+        case .new:
+            NewJobView(store: jobs) { job, accepted in
+                if let next = JobNavigation.afterCreate(path, created: job, accepted: accepted) { path = next }
+            }
+        case .job(let job):
+            JobDetailView(store: jobs, job: job, openGarage: openGarage)
         }
     }
 

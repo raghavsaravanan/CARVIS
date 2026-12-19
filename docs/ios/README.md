@@ -130,10 +130,23 @@ Only the public project URL and the publishable key are in the app; the backend 
   B5e) says voice is unavailable while typed questions stay; `conversation_ended`, `snapshot_stale`,
   `vehicle_archived`, `stale_generation`, `bind_conflict`, 403 `bind_unverified` and 429 each have their own copy.
   Without the setting, voice keeps the legacy `/conversation/sessions` path unchanged.
+- Jobs (`Jobs/`, `Backend/V1/V1Jobs.swift`, M4-9a; Figma 05, T01 and T05–T11), typed only: the Workspace home lists
+  the jobs `GET /v1/workspaces/{id}/jobs` returns for the caller (a personal workspace says jobs need a shop), and a
+  technician creates a job for one of the shop's vehicles (`Idempotency-Key`; a retry of the same draft reuses it).
+  Start sends the version on screen and the snapshot confirmed in Garage, and only when it is of the job's vehicle at
+  its current version; otherwise the screen says why and opens Garage. An observation and the completion summary are
+  read back exactly as they will be stored and sent only after "Send to manager" or "Confirm completion"; completion
+  always sends `confirmed: true` from that step alone. One write at a time, nothing is resent by itself: offline, 429
+  and retryable 5xx offer "Try again" (the same request, the same key); every 404, 409 and 422 has its own copy, a
+  version or state conflict reloads the job, a snapshot conflict sends the technician to Garage. The shop-system
+  status says "simulated" in a simulated shop and "No shop system connected" elsewhere, never that anything synced.
+  Job activity is built from the job's times and its observations, because the events table has no read route yet.
+  Voice drafting is M4-9b: drafts carry a `DraftSource` (only `.typed` today) and fill through a `DraftInput`, which
+  never touches the audio session.
 - Not yet on `/v1`: History (M4-7). The deletion status after a 401 comes with M4-7.
 
-Pure checks: `ios/Tests/V1ContractTests.swift`, `ios/Tests/GarageTests.swift`, `ios/Tests/AnswerTests.swift` and
-`ios/Tests/V1CallTests.swift` (in `scripts/verify.sh` and CI).
+Pure checks: `ios/Tests/V1ContractTests.swift`, `ios/Tests/GarageTests.swift`, `ios/Tests/AnswerTests.swift`,
+`ios/Tests/V1CallTests.swift` and `ios/Tests/JobTests.swift` (in `scripts/verify.sh` and CI).
 
 ## Bay Mode (M4-11)
 
