@@ -59,7 +59,7 @@ JWKS path, claims), which B2 tests only against a fake JWKS.
 | `carvis_maintenance` | Owner of `purge_expired` (B8a); later cross-tenant jobs get their own named policies | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`; **not** `BYPASSRLS`. Sees only the ID and the age of turns older than 2112 hours, may only set their two texts to NULL, and may add one `retention_purge` audit event ("Retention purge"). B8c adds the account purge: only rows of a due account ("Account lifecycle"); M4-8a adds three updates that only remove a due account's job texts and assignments |
 | `carvis_account` | Owner of the four account functions (B8c, `0019_account_deletion`), of the trigger function `work_orders_assignee` (M4-8a: a job's assignee must be an active member of its shop) and of `create_shop` and `accept_invitation` (M4-8b, `0022_shops_invitations`) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Reads its own user row and those of its shops' members, its own memberships and its shops'; may change its own status and date, and a membership role only **to** `owner`. M4-8b: may insert a shop of the context (real, or synthetic and demonstration: `workspaces_account_create`), itself as the owner of a shop without members or as a member with an invitation it accepted (`memberships_account_join`), read and accept only the invitation whose hash its function put in `app.invitation_hash`, and execute `uuid_v7()`. The triggers those writes fire need no new SELECT policy: 0019's, over `app.workspace_ids` (to which both functions add the shop), show the shop, its members and its owners. No DELETE, no text ("Account lifecycle") |
 | `carvis_resolver` | Owner of `resolve_call` (B5b) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Reads five columns of `calls` and three of `conversations`, only open calls bound within the last hour, and open conversations ("Webhook path and `resolve_call`") |
-| `carvis_loader` | An operator's `python -m brain.entries` (B7b-1) | `NOLOGIN`; owns nothing. Its member is an operator's login, `WITH INHERIT FALSE, SET TRUE`; never a server's, which the runtime-login check refuses. Reads every knowledge row and inserts into synthetic sources and workspaces only ("Loading evidence") |
+| `carvis_loader` | An operator's `python -m brain.entries` (B7b-1) | `NOLOGIN`; owns nothing. Its member is an operator's login, `WITH INHERIT FALSE, SET TRUE`; never a server's, which the runtime-login check refuses. Reads every knowledge row and inserts into synthetic sources and workspaces only, and (M4-8c) a fixture shop's job data ("Loading evidence") |
 
 Because the login inherits nothing, it can read or change no CARVIS object until a transaction runs
 `SET LOCAL ROLE carvis_app` or `SET LOCAL ROLE carvis_bootstrap`. Readiness also switches to
@@ -323,9 +323,27 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
   entry file, on all of them but `vocabulary`; each policy asks for a synthetic scope or a synthetic parent. So it can
   add nothing to a real source, also now that source removal (`0018_source_removal`) has lifted `source_documents_synthetic_only`.
 - `SELECT` and `INSERT` on `workspaces`, only synthetic shops, and on `memberships`, only of synthetic workspaces.
-- No `UPDATE`, no `DELETE`, no other table. It may execute `brain_text_allowed`, which the admit triggers call.
+- No `DELETE`, and no `UPDATE` that can change a row (the one `UPDATE` grant, below, only locks). No other table than
+  these. It may execute `brain_text_allowed`, which the admit triggers call.
+- From M4-8c (`0023_fixture_jobs`): `SELECT` and `INSERT` on `vehicles`, `vehicle_snapshots`, `work_orders`,
+  `observations` and `work_order_events`, only rows of a fixture shop (synthetic, not a demonstration shop), for a
+  fixture shop's first fictional job data (`brain.entries jobs`). A snapshot goes through `vehicle_snapshots_confirm`,
+  which locks the vehicle `FOR SHARE`: for that alone the role holds `UPDATE (version)` on `vehicles` with the policy
+  `vehicles_loader_lock`, `WITH CHECK (false)`, so no update passes. Its work-order insert policy also checks what only it
+  can supply: a snapshot of that vehicle, and creation, start and completion times in order and not in the future; 0021's
+  guard and assignee triggers apply as for everybody. It may execute `uuid_v7()` (a snapshot's ID).
+- Also from 0023, the guard trigger `loader_fixture_only` (`BEFORE INSERT`, SECURITY INVOKER) on each of those five
+  tables. Row triggers fire in name order and all before the policy's `WITH CHECK`, so without it a loader row for a real
+  or demonstration shop would reach 0021's definer `work_orders_assignee`, which reads memberships through
+  `app.workspace_ids` (a setting the loader sets itself) and would answer 23514 for a non-member where the policy answers
+  42501 for a member: an oracle for another shop's members. The guard sorts first, and when `current_user` is
+  `carvis_loader` it refuses with 42501 (`loader_fixture_only`) unless the row's shop, for a snapshot its vehicle's, is a
+  fixture shop the role sees (synthetic, `kind = 'shop'`, not a demonstration shop). Every other role passes it
+  untouched. The other triggers there read as the loader and are safe today; the guard keeps a later trigger from
+  reopening this. The catalog check pins it.
 - The command runs one `READ COMMITTED` transaction under `SET LOCAL ROLE`, and takes an advisory lock on the document or
-  workspace, because the role cannot lock a row. The owner of a new shop is checked at the commit
+  workspace: it can lock no knowledge, shop or membership row (it locks a fixture vehicle only, through
+  `vehicle_snapshots_confirm`). The owner of a new shop is checked at the commit
   ([03](03-data-model.md), `memberships`). From B8c each new shop membership is also checked at once by
   `memberships_active_owner` ("Account lifecycle"), for which the role reads `(id, status)` of users who are members of a
   workspace it can see; the entry point inserts owners first.
