@@ -828,6 +828,86 @@ WORK_SHAPES = {
 # 0021's purge_account: 0019's, and before emptying the user its observation text, its summaries and its assignments.
 WORK_ACCOUNT_FUNCTIONS = {
     f"{SCHEMA}.purge_account(pg_catalog.uuid)": "94addc838d57d5ffcb85585aa8c53f7c0f7c03d3632e04459a2ef0c0cb61b944"}
+# From 0022 (M4-8b, ADR-0012): shop creation, demonstration shops and invitations. Expressions as PostgreSQL 16 renders
+# them.
+SHOP_REVISION = "0022_shops_invitations"
+SHOP_TABLES = ("invitations",)
+SHOP_OPERATION = "create_shop"
+SHOP_DEFINERS = (f"{SCHEMA}.create_shop(pg_catalog.text,pg_catalog.bool)", f"{SCHEMA}.accept_invitation(pg_catalog.text)")
+SHOP_DEFINER_ALLOW_LIST = {
+    ACCOUNT_ROLE: {signature: {f"{ACCOUNT_ROLE}=X/{ACCOUNT_ROLE}", f"{APP_ROLE}=X/{ACCOUNT_ROLE}"}
+                   for signature in SHOP_DEFINERS}}
+SHOP_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    # No token_hash for the application: the token is shown once and only its hash is stored.
+    (APP_ROLE, "invitations"): {("SELECT", c) for c in (
+        "id", "workspace_id", "role", "created_by", "created_at", "expires_at", "revoked_at", "accepted_by",
+        "accepted_at")} | {("INSERT", c) for c in ("workspace_id", "token_hash", "created_by")} | {("UPDATE", "revoked_at")},
+    (ACCOUNT_ROLE, "invitations"): {("SELECT", c) for c in (
+        "id", "workspace_id", "token_hash", "expires_at", "revoked_at", "accepted_by")} | {("UPDATE", "accepted_by")},
+    (ACCOUNT_ROLE, "workspaces"): ACCOUNT_TABLE_PRIVILEGES[ACCOUNT_ROLE, "workspaces"]
+    | {("SELECT", "synthetic"), ("SELECT", "demonstration")}
+    | {("INSERT", c) for c in ("id", "kind", "name", "synthetic", "demonstration")},
+    (ACCOUNT_ROLE, "memberships"): ACCOUNT_TABLE_PRIVILEGES[ACCOUNT_ROLE, "memberships"]
+    | {("INSERT", c) for c in ("workspace_id", "user_id", "role")},
+}
+_ONE_INVITATION = "(token_hash = NULLIF(current_setting('app.invitation_hash'::text, true), ''::text))"
+_WORKSPACES_EXPR = "((NULLIF(current_setting('app.workspace_ids'::text, true), ''::text))::uuid[])"
+
+
+def _fixture_shop(table: str) -> str:
+    """The row's workspace is a fixture shop: synthetic and not a demonstration shop."""
+    return (f"(EXISTS ( SELECT 1\n   FROM {SCHEMA}.workspaces p\n  WHERE ((p.id = {table}.workspace_id) AND p.synthetic "
+            "AND (NOT p.demonstration))))")
+
+
+SHOP_POLICIES = {
+    ("invitations", "invitations_manager_read"):
+        ("SELECT", True, (APP_ROLE,), f"({_TENANT_EXPR} AND {_manager('invitations')})", None),
+    ("invitations", "invitations_manager_insert"):
+        ("INSERT", True, (APP_ROLE,), None, f"({_TENANT_EXPR} AND (created_by = {_ME}) AND {_manager('invitations')})"),
+    ("invitations", "invitations_manager_revoke"):
+        ("UPDATE", True, (APP_ROLE,),
+         f"({_TENANT_EXPR} AND {_manager('invitations')} AND (revoked_at IS NULL) AND (accepted_by IS NULL))",
+         f"({_TENANT_EXPR} AND {_manager('invitations')})"),
+    ("invitations", "invitations_account_read"): ("SELECT", True, (ACCOUNT_ROLE,), _ONE_INVITATION, None),
+    ("invitations", "invitations_account_accept"):
+        ("UPDATE", True, (ACCOUNT_ROLE,), _ONE_INVITATION, f"({_ONE_INVITATION} AND (accepted_by = {_ME}))"),
+    ("workspaces", "workspaces_account_create"):
+        ("INSERT", True, (ACCOUNT_ROLE,), None,
+         f"((kind = 'shop'::text) AND (demonstration = synthetic) AND (id = ANY {_WORKSPACES_EXPR}))"),
+    ("memberships", "memberships_account_join"):
+        ("INSERT", True, (ACCOUNT_ROLE,), None,
+         f"((user_id = {_ME}) AND {_TENANT_EXPR} AND (((role = 'owner'::text) AND (NOT (EXISTS ( SELECT 1\n"
+         f"   FROM {SCHEMA}.memberships o\n  WHERE (o.workspace_id = memberships.workspace_id))))) OR "
+         f"((role = 'member'::text) AND (EXISTS ( SELECT 1\n   FROM {SCHEMA}.invitations i\n"
+         f"  WHERE ((i.workspace_id = memberships.workspace_id) AND (i.accepted_by = {_ME})))))))"),
+    # carvis_loader: 0015's policies narrowed to fixture shops; a real Brain scope stays readable as before.
+    ("workspaces", "workspaces_loader_read"):
+        ("SELECT", True, (LOADER_ROLE,), "(synthetic AND (kind = 'shop'::text) AND (NOT demonstration))", None),
+    ("workspaces", "workspaces_loader_insert"):
+        ("INSERT", True, (LOADER_ROLE,), None, "(synthetic AND (kind = 'shop'::text) AND (NOT demonstration))"),
+    ("memberships", "memberships_loader_read"): ("SELECT", True, (LOADER_ROLE,), _fixture_shop("memberships"), None),
+    ("memberships", "memberships_loader_insert"): ("INSERT", True, (LOADER_ROLE,), None, _fixture_shop("memberships")),
+    ("brain_scopes", "brain_scopes_loader_read"):
+        ("SELECT", True, (LOADER_ROLE,), f"((NOT synthetic) OR {_fixture_shop('brain_scopes')})", None),
+    ("brain_scopes", "brain_scopes_loader_insert"):
+        ("INSERT", True, (LOADER_ROLE,), None,
+         f"(synthetic AND (kind = 'workspace'::text) AND {_fixture_shop('brain_scopes')})"),
+}
+SHOP_TRIGGERS = (("invitations", "invitations_guard", "invitations_guard", 1 | 2 | 4 | 16, (), None),)
+SHOP_FUNCTIONS = {
+    f"{SCHEMA}.invitations_guard()": "24300c96014b6d9669fb7985973092b93a81aa2caff3adab29ec07ea029e9dd0",
+    SHOP_DEFINERS[0]: "f80f7727c395efe1801c3826658fb0d4aed4eb552a27d6edcef18af736b0017c",
+    SHOP_DEFINERS[1]: "2689d60952a409b089758f9b383f975a0b704b29c8e6ec3c6fbc2160d8d531a4",
+}
+# 0011's guard, which from 0022 also keeps ``demonstration`` (replaces its BRAIN_FUNCTIONS entry).
+SHOP_SYNTHETIC_GUARD = {
+    "carvis.workspaces_synthetic_immutable()": "890ba6e87633345e2c9545c53217b9815ce49cff7a6586addb3b75bee29167a6"}
+SHOP_SHAPES = {"invitations": "3bc09f7755ada5b9b416e8c8bcb8a77e5d9fc5c96dc34e70eb3542721ede1696"}
+SHOP_CONSTRAINTS = {"workspaces_demonstration_synthetic": "CHECK (((NOT demonstration) OR synthetic))"}
+SHOP_ROUTINE_ACLS = {  # create_shop names the new shop
+    f"{SCHEMA}.uuid_v7()": RETENTION_ROUTINE_ACLS[f"{SCHEMA}.uuid_v7()"] | {f"{ACCOUNT_ROLE}=X/{OWNER_ROLE}"},
+}
 # M2 B7a-2: the application sees the newest head, and the decisions about the records that it sees.
 DECISION_POLICIES = {
     ("brain_updates", "brain_updates_read"): ("SELECT", True, (APP_ROLE,), _VERIFIED_EXPR, None),
@@ -1004,6 +1084,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                             or bool(_columns(connection, "users", ("delete_after",))))
     profile = account and _profile(connection, revisions)
     work = profile and _work(connection, revisions)
+    shops = work and _shops(connection, revisions)
     erasure = decisions and bool(_rows(
         connection, "SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
                     "WHERE n.nspname = :schema AND p.proname = ANY(:f)", schema=SCHEMA,
@@ -1025,6 +1106,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
         definer_owners[MAINTENANCE_ROLE] = {**definer_owners.get(MAINTENANCE_ROLE, {}), **ACCOUNT_MAINTENANCE_ROUTINES}
     if work:
         definer_owners[ACCOUNT_ROLE] = {**definer_owners[ACCOUNT_ROLE], **WORK_DEFINER_ALLOW_LIST[ACCOUNT_ROLE]}
+    if shops:
+        definer_owners[ACCOUNT_ROLE] = {**definer_owners[ACCOUNT_ROLE], **SHOP_DEFINER_ALLOW_LIST[ACCOUNT_ROLE]}
     definers = {signature: (owner, acl) for owner, routines in definer_owners.items()
                 for signature, acl in routines.items()}
     found: list[str] = []
@@ -1192,7 +1275,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     routine_acls = {**EXACT_ROUTINE_ACLS, **(GARAGE_ROUTINE_ACLS if garage_present else {}),
                     **(BRAIN_ROUTINE_ACLS if "brain_scopes" in brain else {}),
                     **(RETENTION_ROUTINE_ACLS if retention else {}),
-                    **(LOADER_ROUTINE_ACLS if loader else {})}
+                    **(LOADER_ROUTINE_ACLS if loader else {}),
+                    **(SHOP_ROUTINE_ACLS if shops else {})}
     for signature, expected in routine_acls.items():
         # Matched through the catalog (to_regprocedure needs USAGE on the schema).
         rows = _rows(connection, "SELECT ARRAY(SELECT pg_catalog.unnest(p.proacl)::text ORDER BY 1) "
@@ -1237,7 +1321,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     # Conversation triggers (M2 B4): exact, and the only non-internal triggers on their tables, while the
     # conversation tables exist (revision 0007 on).
     found.extend(_conversation_trigger_violations(connection))
-    found.extend(_brain_violations(connection, brain, erasure))
+    found.extend(_brain_violations(connection, brain, erasure, shops))
     found.extend(_owner_violations(connection, loader))
     if decisions:
         found.extend(_decision_violations(connection, erasure))
@@ -1248,12 +1332,14 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     found.extend(_constraint_violations(connection, "feedback", "comment", COMMENT_CONSTRAINTS, commented))
     found.extend(_account_violations(connection, account, work))
     found.extend(_work_violations(connection, work))
+    found.extend(_constraint_violations(connection, "workspaces", "shop", SHOP_CONSTRAINTS, shops))
+    found.extend(_shop_violations(connection, shops))
     # History triggers (M2 B6a): exact and exclusive on each of their tables, while that table exists.
     found.extend(_history_trigger_violations(
         connection, (*(DECISION_TRIGGERS if decisions else ()), *(ERASURE_TRIGGERS if erasure else ()))))
 
     # Exact privileges on the identity and tenant tables.
-    present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES, *DECISION_TABLES, *WORK_TABLES]) | brain
+    present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES, *DECISION_TABLES, *WORK_TABLES, *SHOP_TABLES]) | brain
     found.extend(_policy_violations(connection, present, {**EXACT_POLICIES,
                                                           **(N8_POLICIES if isolated else BEFORE_N8_POLICIES),
                                                           **(USERS_POLICIES if isolated else {}),
@@ -1266,7 +1352,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                                                           **(ERASURE_POLICIES if erasure else {}),
                                                           **(ACCOUNT_POLICIES if account else {}),
                                                           **(PROFILE_POLICIES if profile else {}),
-                                                          **(WORK_POLICIES if work else {})}))
+                                                          **(WORK_POLICIES if work else {}),
+                                                          **(SHOP_POLICIES if shops else {})}))
     if retention and "audit_events" not in present:
         found.append("audit_events_missing")
     privileges = {**EXACT_TABLE_PRIVILEGES, **({} if isolated else BEFORE_N8_TABLE_PRIVILEGES),
@@ -1278,11 +1365,13 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                   **(ERASURE_TABLE_PRIVILEGES if erasure else {}),
                   **(ACCOUNT_TABLE_PRIVILEGES if account else {}),
                   **(PROFILE_TABLE_PRIVILEGES if profile else {}),
-                  **(WORK_TABLE_PRIVILEGES if work else {})}
+                  **(WORK_TABLE_PRIVILEGES if work else {}),
+                  **(SHOP_TABLE_PRIVILEGES if shops else {})}
     for role in limited_roles:
         found.extend(_definer_role_violations(connection, role, {table for r, table in privileges if r == role}))
     required = ({"create_feedback"} if "feedback" in present else set()) | (
-        {"create_conversation"} if resolver else set()) | (set(WORK_OPERATIONS) if work else set())
+        {"create_conversation"} if resolver else set()) | (set(WORK_OPERATIONS) if work else set()) | (
+        {SHOP_OPERATION} if shops else set())
     if not required <= set(operation_check_values(operation_check_definition(connection)) or []):
         found.append(f"operation_check:{OPERATION_CHECK}")
     for table in sorted(present):
@@ -1356,6 +1445,41 @@ def _work_violations(connection: Connection, shipped: bool) -> list[str]:
             found.append(f"work_trigger_missing:{key[0]}:{key[1]}")
         elif (actual[0], actual[1], actual[2], actual[4], actual[5]) != want or actual[3] not in ("O", "A"):
             found.append(f"work_trigger:{key[0]}:{key[1]}")
+    return found + [f"unexpected_trigger:{table}:{name}" for table, name in sorted(set(present) - set(expected))]
+
+
+def _shops(connection: Connection, revisions: set[str]) -> bool:
+    """Whether 0022's shops and invitations are required: by the revision when one is known, else while the table, the
+    marker or a function of it is there."""
+    if revisions:
+        return all(revision >= SHOP_REVISION for revision in revisions)
+    return bool(_tables(connection, SHOP_TABLES) or _columns(connection, "workspaces", ("demonstration",))
+                or set(_function_digests(connection)) & set(SHOP_FUNCTIONS))
+
+
+def _shop_violations(connection: Connection, shipped: bool) -> list[str]:
+    """M4-8b: the invitations table with its shape and exactly its trigger, the marker, and the three functions
+    unchanged; before 0022 none of them."""
+    tables, functions = _tables(connection, SHOP_TABLES), _function_digests(connection)
+    marker = _columns(connection, "workspaces", ("demonstration",))
+    if not shipped:
+        return [f"shop_table_unexpected:{table}" for table in sorted(tables)] + [
+            "shop_column_unexpected:workspaces.demonstration" for _ in marker] + [
+            f"shop_function_unexpected:{signature}" for signature in sorted(set(functions) & set(SHOP_FUNCTIONS))]
+    found = [f"shop_table_missing:{table}" for table in sorted(set(SHOP_TABLES) - tables)]
+    found += [] if marker else ["shop_column_missing:workspaces.demonstration"]
+    shapes = _table_shapes(connection, SHOP_TABLES)
+    found += [f"shop_table:{table}" for table, shape in SHOP_SHAPES.items() if table in tables and shapes.get(table) != shape]
+    found += [f"shop_function:{signature}" for signature, body in SHOP_FUNCTIONS.items() if functions.get(signature) != body]
+    present = _trigger_rows(connection, sorted(tables))
+    expected = {(table, name): (SCHEMA, function, tgtype, when, columns)
+                for table, name, function, tgtype, columns, when in SHOP_TRIGGERS if table in tables}
+    for key, want in sorted(expected.items()):
+        actual = present.get(key)
+        if actual is None:
+            found.append(f"shop_trigger_missing:{key[0]}:{key[1]}")
+        elif (actual[0], actual[1], actual[2], actual[4], actual[5]) != want or actual[3] not in ("O", "A"):
+            found.append(f"shop_trigger:{key[0]}:{key[1]}")
     return found + [f"unexpected_trigger:{table}:{name}" for table, name in sorted(set(present) - set(expected))]
 
 
@@ -1441,7 +1565,7 @@ def _conversation_trigger_violations(connection: Connection) -> list[str]:
     return found
 
 
-def _brain_violations(connection: Connection, brain: set[str], erasure: bool = False) -> list[str]:
+def _brain_violations(connection: Connection, brain: set[str], erasure: bool = False, shops: bool = False) -> list[str]:
     """What M2 B7a-1 added outside the per-table rules: the set of tables, the constraints that keep real sources out
     and the partitions apart, and the triggers on two older tables."""
     shipped = "brain_scopes" in brain
@@ -1474,7 +1598,8 @@ def _brain_violations(connection: Connection, brain: set[str], erasure: bool = F
               if definitions.get((table, name)) != (definition if shipped and (table, name) not in lifted else None)]
     if shipped:
         functions = _function_digests(connection)
-        found += [f"brain_function:{signature}" for signature, body in BRAIN_FUNCTIONS.items()
+        expected = {**BRAIN_FUNCTIONS, **(SHOP_SYNTHETIC_GUARD if shops else {})}  # from 0022 the guard is 0022's
+        found += [f"brain_function:{signature}" for signature, body in expected.items()
                   if functions.get(signature) != body]
     return found
 

@@ -42,7 +42,7 @@ router = APIRouter(prefix=PREFIX, dependencies=[Depends(current_caller)],
 
 ME_QUERY = text("SELECT u.id, u.email, u.display_name, u.created_at FROM carvis.users AS u "
                 "WHERE u.id = :user_id").bindparams(bindparam("user_id", type_=Uuid))
-_WORKSPACES = ("SELECT w.id, w.kind, w.name, m.role, w.created_at, w.synthetic FROM carvis.memberships AS m "
+_WORKSPACES = ("SELECT w.id, w.kind, w.name, m.role, w.created_at, w.synthetic, w.demonstration FROM carvis.memberships AS m "
                "JOIN carvis.workspaces AS w ON w.id = m.workspace_id WHERE m.user_id = :user_id{after} "
                "ORDER BY w.id LIMIT :rows")
 # The policy admits only the caller's own active row; no row back means the account is no longer active.
@@ -116,6 +116,7 @@ class Workspace(BaseModel):
 
 class ListedWorkspace(Workspace):
     simulated: bool  # the workspace's immutable synthetic marker (D-20): Stage S, "Simulated data only" (M4-2, additive)
+    demonstration: bool  # a user's own simulated shop, for rehearsing onboarding (M4-8b, ADR-0012, additive)
 
 
 class WorkspacePage(BaseModel):
@@ -164,7 +165,8 @@ async def list_workspaces(request: Request, caller: Caller = Depends(current_cal
             rows = (await session.execute(WORKSPACES_AFTER_QUERY, {**params, "after": after})).all()
     page = rows[:limit]
     items = [ListedWorkspace(id=row.id, kind=row.kind, name=row.name, role=row.role,
-                             created_at=utc_timestamp(row.created_at), simulated=row.synthetic) for row in page]
+                             created_at=utc_timestamp(row.created_at), simulated=row.synthetic,
+                             demonstration=row.demonstration) for row in page]
     next_cursor = encode_cursor(page[-1].id) if len(rows) > limit else None
     return WorkspacePage(items=items, next_cursor=next_cursor)
 

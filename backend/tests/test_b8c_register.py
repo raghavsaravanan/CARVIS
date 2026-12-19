@@ -40,7 +40,7 @@ REGISTER: dict[str, dict[str, tuple[str, str]]] = {
         auth_subject=("empty", "overwritten with the row's own ID 24 hours after the purge")),
     "workspaces": table(
         "keep", "a personal workspace stays empty of content; a shop is not the user's", "id", "kind", "name",
-        "personal_owner_user_id", "created_at", "synthetic"),
+        "personal_owner_user_id", "created_at", "synthetic", "demonstration"),
     "memberships": table(
         "keep", "points to the emptied row; inactive members are hidden from member lists", "workspace_id", "user_id",
         "role", "created_at"),
@@ -92,6 +92,10 @@ REGISTER: dict[str, dict[str, tuple[str, str]]] = {
     "work_order_events": table(
         "keep", "the job's append-only history without free text; " + POINTER, "id", "workspace_id", "work_order_id",
         "kind", "actor_user_id", "at", "observation_id"),
+    "invitations": table(
+        "keep", "a shop's invitation, the shop's record; the token is never stored; " + POINTER + " or to nothing",
+        "id", "workspace_id", "role", "token_hash", "created_by", "created_at", "expires_at", "revoked_at",
+        "accepted_by", "accepted_at"),
     "vocabulary": table("keep", NO_PERSON, "kind", "key", "label", "created_at"),
     "brain_scopes": table("keep", NO_PERSON + "; a shop's scope is the shop's", "id", "kind", "workspace_id",
                           "synthetic", "created_at"),
