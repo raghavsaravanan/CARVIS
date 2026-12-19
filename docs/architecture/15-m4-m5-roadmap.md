@@ -19,6 +19,22 @@ mobile (M01–M12), 07 manager web (W01–W06), and 08 interaction, motion and s
 specification). The file's own handoff says the connected-shop flows were post-V1 under contract revision 1.7 and
 need the owner's scope reconciliation. The direction above is that reconciliation, and revision 1.8 records it.
 
+## Owner decisions (2026-12-19, second, verbatim)
+
+> Accept ADR-0012's architectural direction and proceed with M4-8 through M4-10. Ensure the implementation supports
+> our approved voice-first journey, including technician-initiated job drafts, voice-confirmed observations and job
+> completion summaries, and an isolated demonstration of shop onboarding and invitations. Approve observation-text
+> removal when its author's account is purged. Update the existing web UI restriction to permit the approved manager
+> dashboard in M4-13, using the same backend and authorization model as the mobile app. Preserve all evidence
+> verification, tenant isolation, privacy and synthetic-data boundaries. Do not claim external synchronization that
+> has not occurred. Continue autonomously, favoring the simplest correct implementation and the complete end-to-end
+> product experience.
+
+What follows from this:
+- **ADR-0012** is accepted, with these decisions written into its Decision section.
+- **`AGENTS.md`** now permits the M4-13 manager dashboard and nothing else on the web.
+- **M4-8 to M4-10** proceed in the serialized order below.
+
 ## What this changes, and what it keeps
 
 **Moves into V1 (Stage S first):**
@@ -69,7 +85,7 @@ Legend: **Exists** is on `main` and tested. **Extend** builds on something that 
 | Bay Mode and wake word (T02, T03, T12, V1, V2, V7) | `VoiceListener` (on-device Apple Speech, glasses mic only), `CarvisWakeListener` (Meta DAT), `WakePhraseMatcher` | Allow the phone or headset microphone, foreground only, on-device only | Bay Mode state machine with the hand-off to the call; feasibility harness | **Physical-device validation** (owner approval): noise, false wakes, battery, route changes |
 | Manager mobile (M01–M11) | Roles `owner`, `admin`, `member` | Role-aware navigation from `/v1/workspaces` roles | Manager screens over the jobs API | None |
 | Manager voice (M12) | None | None | Out of V1 (see above) | Live voice gate |
-| Manager web (W01–W06) | None | None | A web surface. **Conflicts with `AGENTS.md`** ("do not add a web product UI"); it needs the owner's change of that rule, so it is the last M4 package and conditional | Hosting (free tier only) |
+| Manager web (W01–W06) | None | None | A web surface. **Permitted by the owner on 2026-12-19** (`AGENTS.md` updated): the manager dashboard only, on the same `/v1` API, authentication and authorization as the app; the last M4 package | Hosting (free tier only) |
 | Legacy cutover (D-3, B9) | Legacy routes contained | None | Remove the app's legacy calls; close the legacy routes | None |
 
 ## Design deviations required by the contracts
@@ -131,12 +147,12 @@ Classes as in [development-workflow](../development-workflow.md#risk-classes). *
 | M4-5 | Backend: typed question into the answer transaction (Stage S and fallback) | A | Same gate, oracle and refusals as the voice path; snapshot-bound; rate-limited; no legacy fallback |
 | M4-6 | iOS Call and answer: dial, `/v1` conversation, typed question, call start, bind and end behind the B5e switch, evidence card, source details, refusal reasons | A (client display of evidence) | The spoken and displayed answer are the same turn; simulated is always labelled; End Call always reachable; no automatic retry of call start |
 | M4-7 | iOS History, feedback, account (export, deletion, restore, owner transfer) | C | Matches the frozen API; `text_available: false` shows neutral copy |
-| M4-8 | Backend: work orders (jobs), events, observations, invitations, shop creation, integrations status (ADR-0012) | B | RLS and authorization negatives for every role; a technician sees only assigned jobs; a manager sees observations, never transcripts; invitation single-use, expiring, revocable, authenticated; synthetic shops isolated; migration up and down |
-| M4-9 | iOS mechanic job journey T00–T13 | C | Start requires a confirmed snapshot; completion needs explicit confirmation; sync shown as simulated or none, never claimed |
-| M4-10 | iOS manager mobile M01–M11 with the role switch | C | Navigation follows the server role; no control a role cannot use |
+| M4-8 | Backend: work orders (jobs), events, observations, invitations, shop creation (real and demonstration), completion summaries, integrations status (ADR-0012, accepted) | B | RLS and authorization negatives for every role; a technician sees only assigned jobs; a manager sees observations, never transcripts; invitation single-use, expiring, revocable, authenticated; synthetic shops isolated; migration up and down |
+| M4-9 | iOS mechanic job journey T00–T13, voice-first: a job draft the technician starts, voice-confirmed observations and completion summary (on-device drafting, exact read-back) | C | Start requires a confirmed snapshot; nothing is stored without the technician's confirmation and no audio or transcript leaves the device; completion needs explicit confirmation; sync shown as simulated or none, never claimed |
+| M4-10 | iOS manager mobile M01–M11 with the role switch, and the isolated onboarding demonstration (create a simulated shop, invite, accept) | C | Navigation follows the server role; no control a role cannot use; a demonstration shop is labelled simulated throughout and its invitations admit only to it |
 | M4-11 | Bay Mode and foreground wake word, with the feasibility harness | B (audio ownership, privacy) | Pure-state tests for the off, standby, activating, in-call, waiting and paused states and the hand-off to Vapi; no capture outside standby; device run sheet ready |
 | M4-12 | Legacy cutover (D-3, B9): the app uses `/v1` only; legacy routes closed | B | No legacy route reachable outside local; voice preservation tests green |
-| M4-13 | Manager web W01–W06 (**only after the owner changes the `AGENTS.md` web rule**) | B | Same API and roles as iPhone; no secrets in links; job link opens the app after sign-in |
+| M4-13 | Manager web W01–W06 (permitted by the owner on 2026-12-19) | B | Same API and roles as iPhone; no secrets in links; job link opens the app after sign-in |
 
 ## M5: deployment and TestFlight validation
 

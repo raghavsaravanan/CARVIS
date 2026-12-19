@@ -1,7 +1,8 @@
 # Carvis engineering policy
 
 Carvis is an iOS-only automotive intelligence product. The native SwiftUI application lives in
-`ios/`; do not add a web product UI. `docs/PRD.md` is the product source of truth. FastAPI owns
+`ios/`; do not add a web product UI other than the owner-approved manager dashboard (roadmap 15, M4-13), which
+uses the same `/v1` API, authentication and authorization as the app. `docs/PRD.md` is the product source of truth. FastAPI owns
 trusted API/orchestration behavior, PostgreSQL is the designated single transactional store
 (`docs/decisions/0001-single-store-postgresql.md`), Qdrant holds reviewed knowledge evidence, and
 `backend/spacetimedb/` currently receives only best-effort telemetry (its retirement is proposed in

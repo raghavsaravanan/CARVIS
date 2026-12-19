@@ -1,6 +1,6 @@
 # 0012. Shop work orders (jobs), observations and invitations
 
-- **Status:** proposed
+- **Status:** accepted by the owner on 2026-12-19, with the owner's decisions below
 - **Date:** 2026-12-19
 - **Resolves:** V1 contract D-06 and D-07 as revised by the owner on 2026-12-19 (contract revision 1.8); roadmap
   [15](../architecture/15-m4-m5-roadmap.md) package M4-8
@@ -24,6 +24,20 @@ Constraints that stay:
 - no AI output becomes a job record without the technician's action;
 - no external write is claimed unless it happened.
 
+## Owner decisions (2026-12-19)
+
+The owner accepted this record's architectural direction and decided, verbatim:
+
+> Ensure the implementation supports our approved voice-first journey, including technician-initiated job drafts,
+> voice-confirmed observations and job completion summaries, and an isolated demonstration of shop onboarding and
+> invitations. Approve observation-text removal when its author's account is purged. […] Preserve all evidence
+> verification, tenant isolation, privacy and synthetic-data boundaries. Do not claim external synchronization that
+> has not occurred. Continue autonomously, favoring the simplest correct implementation and the complete end-to-end
+> product experience.
+
+The Decision below includes them: voice-first drafts, technician-initiated jobs, completion summaries, simulated
+shops for the onboarding demonstration, and the removal of observation and summary text at the author's purge.
+
 ## Options considered
 
 1. **Jobs inside conversations** (a conversation title or tag). This needs no new table, but a job outlives a call,
@@ -45,14 +59,16 @@ ADR-0009 purges 30 days after completion ([03](../architecture/03-data-model.md)
   - `title` (1–120 characters), `reference` (an optional repair-order number, at most 40 characters);
   - `assignee_user_id` (nullable; an active member);
   - `status` (`scheduled`, `in_progress`, `completed`, `cancelled`), `created_by`, `created_at`, `started_at`,
-    `completed_at`, `version`.
+    `completed_at`, `version`;
+  - `completion_summary` (NULL, or 1–1000 characters), `completed_by`: the summary of the work done, confirmed by
+    the person who completes the job.
 - **`work_order_events`**: an append-only activity log:
   - `workspace_id`, `work_order_id`, `kind` (`created`, `assigned`, `started`, `observation_sent`,
     `observation_acknowledged`, `completed`, `reopened`, `cancelled`), `actor_user_id`, `at`, `observation_id?`;
   - no free text.
 - **`observations`**:
-  - `workspace_id`, `work_order_id`, `author_user_id`, `text` (1–500 characters, typed or edited by the technician),
-    `created_at`;
+  - `workspace_id`, `work_order_id`, `author_user_id`, `text` (1–500 characters, dictated, typed or edited by the
+    technician and sent only on their confirmation), `created_at`;
   - `acknowledged_by`, `acknowledged_at`;
   - the technician sends each one explicitly. The path takes no conversation or turn ID.
   - An acknowledgment never authorizes work; the API has no field for that.
@@ -69,6 +85,29 @@ ADR-0009 purges 30 days after completion ([03](../architecture/03-data-model.md)
   otherwise block `purge_account` (RESTRICT keys);
 - an invitation to a personal workspace is refused when it is created.
 
+**Voice-first drafts.** CARVIS drafts three things from the technician's speech:
+- the title of a job the technician starts;
+- an observation;
+- a completion summary.
+
+The rules for a draft:
+- **Device only.** A draft exists only on the device. Nothing is stored or sent until the technician confirms it,
+  by voice ("Send it", "Confirm") or by tap.
+- **Exact read-back.** Before confirming, the app shows and reads back the exact text that will be stored. Any edit
+  needs a new confirmation.
+- **Before live voice (B5e).** Drafting uses on-device speech recognition only. No audio and no transcript is stored
+  or sent; only the confirmed text reaches the server, through the technician's own request.
+- **Server.** The server stores no draft and records no drafting provenance beyond the actor.
+- **Managers** never see a draft.
+- **After B5e.** Drafting inside a live CARVIS call follows the same confirmation rule.
+- **Nothing automatic.** No draft becomes a job, an observation or a summary without that confirmation, and none is
+  ever sent automatically.
+
+**Technician-initiated jobs.** A technician may create a job only for themselves:
+- on an active vehicle of the shop;
+- the server sets `assignee_user_id` to the caller and ignores any other assignee;
+- the job is `scheduled` and lists for managers like any other, who may reassign or cancel it.
+
 **Simulated, not stored.** A work order in a synthetic workspace is simulated. The read says so, from
 `workspaces.synthetic`. No column claims a sync, and V1 makes no external write.
 
@@ -77,30 +116,40 @@ ADR-0009 purges 30 days after completion ([03](../architecture/03-data-model.md)
 | Action | Technician (`member`) | Manager (`owner`, `admin`) |
 | --- | --- | --- |
 | Read work orders | Assigned to them | All in the shop |
-| Create, assign, cancel | No | Yes |
+| Create | Only for themselves (a confirmed draft) | Yes |
+| Assign, cancel | No | Yes |
 | Start | Their own, with a snapshot of that vehicle | Their own |
 | Send an observation | On their in-progress work order | Same |
 | Acknowledge an observation | No | Yes |
-| Complete or reopen | Their own, with explicit confirmation | Yes |
+| Complete (with an optional confirmed summary) or reopen | Their own, with explicit confirmation | Yes |
 | Read conversations of others | No | No |
 | Create, list or revoke an invitation | No | Yes |
 | Accept an invitation | Any authenticated active user, once | Same |
-| Create a shop | Any active user (rate-limited like conversation starts) | Same |
+| Create a shop, real or simulated | Any active user (rate-limited like conversation starts; at most 3 simulated shops owned) | Same |
 
-**Synthetic shops.** These come only from `carvis_loader`: the shop, its memberships, and its first fictional
-vehicles and work orders. Inside one, `carvis_app` may do every work-order action in the table above. Its vehicles
-are fictional by the existing D-20 constraints. Invitations never apply to a synthetic shop: creating one and
-`accept_invitation` both refuse it.
+**Synthetic shops.** There are two kinds. Both are `synthetic = true`, read as simulated, and never become real.
+Inside either kind, `carvis_app` may do every work-order action in the table above. Their vehicles are fictional
+under the existing D-20 constraints.
+- **Fixture shops** come only from `carvis_loader`: the shop, its memberships, and its first fictional vehicles and
+  work orders. Their membership is fixture-controlled. Creating an invitation and `accept_invitation` both refuse a
+  fixture shop.
+- **Demonstration shops** let a user rehearse shop onboarding in isolation:
+  - a user creates one with `create_shop(name, simulated => true)` and becomes its owner;
+  - inside it, invitations work end to end: create, share, accept, revoke;
+  - an invitation admits only to its own shop, so a demonstration invitation can never grant access to a real shop;
+  - nothing in a demonstration shop is copied into a real workspace.
+  - A `demonstration` marker on the workspace, set only by `create_shop`, tells the two kinds apart.
 
 **Privileged writes.** Two `SECURITY DEFINER` functions, under the existing function-privilege rules (pinned
 `search_path`, allow-listed ACL to `carvis_app`, catalog check). Neither takes a user argument; the caller comes from
 the request context.
-- `create_shop(name)` makes a real (`synthetic = false`) shop with the caller as owner. It adds the new ID to the
+- `create_shop(name, simulated)` makes a shop with the caller as owner. It is real (`synthetic = false`), or, when
+  `simulated`, a demonstration shop (`synthetic = true`, `demonstration = true`). It adds the new ID to the
   transaction's `app.workspace_ids`, as `request_account_deletion` does, so the deferred `shop_owner_presence`
   check can see the shop at commit on PostgreSQL 17.
 - `accept_invitation(token)` hashes the token itself and adds the caller as `member` in one transaction:
   - it locks the invitation, then the shop;
-  - it refuses an expired, revoked or used invitation, or a caller who is already a member;
+  - it refuses an expired, revoked or used invitation, a fixture shop, or a caller who is already a member;
   - the existing `memberships_active_owner` trigger still applies.
 - The definer's owner role gets only the SELECT policies those triggers need, listed in `db/catalog.py`.
 
@@ -112,7 +161,8 @@ the request context.
 - When an account is purged, its user references point to the emptied user row, as memberships do.
 - A work order assigned to a member whose account is deleting stays assigned; at the purge it becomes unassigned.
 - Observation text follows feedback: it is removed when its author's account is purged. The row and its events stay.
-  Keeping the text for the shop's lifetime instead is an open owner choice.
+  The owner approved this on 2026-12-19.
+- A completion summary follows the same rule: its text is removed when the account of `completed_by` is purged.
 
 **Explicitly not chosen:**
 - conversation-to-job links visible to managers;
@@ -126,9 +176,10 @@ the request context.
 ## Consequences
 
 - **API, additive under `/v1`:**
-  - `POST /v1/workspaces`;
+  - `POST /v1/workspaces` (`{name, simulated}`);
   - `GET/POST /v1/workspaces/{id}/jobs`;
-  - `GET/PATCH /v1/jobs/{id}` (assign, cancel), `POST /v1/jobs/{id}/start`, `/complete`, `/reopen`;
+  - `GET/PATCH /v1/jobs/{id}` (assign, cancel), `POST /v1/jobs/{id}/start`, `/complete` (`{confirmed: true, summary?}`),
+    `/reopen`;
   - `GET/POST /v1/jobs/{id}/observations`, `POST /v1/observations/{id}/acknowledge`;
   - `GET /v1/vehicles/{id}/jobs` (service history);
   - `GET/POST /v1/workspaces/{id}/invitations`, `DELETE /v1/invitations/{id}`, `POST /v1/invitations/accept`;
@@ -138,14 +189,21 @@ the request context.
   - 03: the field dictionary and "Ownership and deletion";
   - 04: Authorization rule 4 and "Retention purge", which say no runtime role creates a shop;
   - 05: the endpoints.
-- **Rollback:** the migration's downgrade drops the four tables and two functions. No existing table changes, so a
-  revert loses only work-order data.
+- **Rollback:**
+  - the migration's downgrade drops the four tables, the two functions and the `demonstration` column;
+  - the only change to an existing table is that one nullable column;
+  - a revert loses only work-order, invitation and demonstration-shop data.
 
 ## Verification
 
 All on real PostgreSQL, in the class B tests:
 - authorization negatives for each row of the table above, across two shops and a personal workspace;
 - a technician cannot read an unassigned job, and a manager cannot read a conversation;
+- a technician-created job is always assigned to its creator, whatever the request says;
+- completion without confirmation is refused; observation and summary text is removed at the author's purge, and the
+  rows stay;
+- a demonstration invitation admits only to its own shop; fixture shops refuse invitations; no simulated record
+  reaches a real workspace;
 - start refuses a stale or foreign snapshot;
 - a work order cannot reference a personal workspace or another vehicle's snapshot;
 - an invitation token is never stored or returned twice;
