@@ -96,36 +96,36 @@ struct CallView: View {
 
     @ViewBuilder
     private func controls(for state: DialState) -> some View {
-        switch state {
-        case .listening, .checking, .speaking, .waiting:
+        switch CallControls.for(state: state, callVisible: assistant.isPhoneCallVisible) {
+        case .inCall:
             HStack(spacing: 7) {
                 CallControl(title: "Mute", asset: "IconMic", kind: .plain, action: {})
                     .disabled(true)
                     .accessibilityHint("Muting during a call is not available in this build.")
                 AudioRouteControl()
-                CallControl(title: "End call", asset: "IconEndCall", kind: .end, action: assistant.endConversation)
-                    .accessibilityIdentifier("carvisEndPhoneCall")
+                endCall
             }
-        case .activating, .ending:
-            Button("Cancel", action: assistant.endConversation)
+        case .endOnly:
+            endCall
+        case .releasing:
+            Button("Ending call", action: {})
                 .buttonStyle(CarvisButtonStyle(kind: .secondary))
-                .disabled(state == .ending)
-        case .ready, .standby, .paused, .unavailable:
-            VStack(spacing: CarvisMetrics.tightGap) {
-                Button {
-                    assistant.startPhoneConversation()
-                } label: {
-                    Label(state.isRetry ? "Retry" : "Start call", systemImage: "phone")
-                }
-                .buttonStyle(.carvisPrimary)
-                .accessibilityIdentifier("carvisPhoneCallAction")
+                .disabled(true)
+        case .start(let retry):
+            Button {
+                assistant.startPhoneConversation()
+            } label: {
+                Label(retry ? "Retry" : "Start call", systemImage: "phone")
             }
+            .buttonStyle(.carvisPrimary)
+            .accessibilityIdentifier("carvisPhoneCallAction")
         }
     }
-}
 
-private extension DialState {
-    var isRetry: Bool { if case .unavailable = self { true } else { false } }
+    private var endCall: some View {
+        CallControl(title: "End call", asset: "IconEndCall", kind: .end, action: assistant.endConversation)
+            .accessibilityIdentifier("carvisEndPhoneCall")
+    }
 }
 
 /// One of the three round-rect call controls on the voice surface (Mute, Audio, End call).

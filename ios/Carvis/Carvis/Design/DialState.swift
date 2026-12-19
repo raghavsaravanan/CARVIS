@@ -165,3 +165,30 @@ struct AudioEnvelope: Equatable {
 
     mutating func reset() { level = 0 }
 }
+
+/// Which controls the Call screen shows. End Call must be reachable whenever a phone call is visible,
+/// whatever the dial says (a lost route or a failed agent keeps the call visible until it is ended).
+enum CallControls: Equatable {
+    /// Mute, Audio, End call.
+    case inCall
+    /// End call alone, while the call is being set up, is recovering, or has failed but is not released.
+    case endOnly
+    /// Nothing to press while the call audio is being released.
+    case releasing
+    /// Start a call (or retry after a failure that has already ended the call).
+    case start(retry: Bool)
+
+    static func `for`(state: DialState, callVisible: Bool) -> CallControls {
+        if state == .ending { return .releasing }
+        if callVisible {
+            switch state {
+            case .listening, .checking, .speaking, .waiting: return .inCall
+            default: return .endOnly
+            }
+        }
+        if case .unavailable = state { return .start(retry: true) }
+        return .start(retry: false)
+    }
+
+    var includesEndCall: Bool { self == .inCall || self == .endOnly }
+}

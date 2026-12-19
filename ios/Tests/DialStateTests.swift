@@ -94,6 +94,21 @@ struct DialStateTests {
         check(ShellTab.allCases.allSatisfy { ShellTab.tabs(role: .manager, view: .manageShop).contains($0)
               || ShellTab.tabs(role: .technician, view: .myWork).contains($0) }, "every tab reachable")
 
+        // End Call is reachable whenever a phone call is visible, in every dial state but release.
+        let all: [DialState] = [.ready, .standby, .activating, .listening, .checking, .speaking, .waiting, .paused(nil),
+                                .unavailable("Headset disconnected"), .ending]
+        for state in all where state != .ending {
+            check(CallControls.for(state: state, callVisible: true).includesEndCall, "end call reachable: \(state)")
+        }
+        check(CallControls.for(state: .ending, callVisible: true) == .releasing, "nothing to press while releasing")
+        check(CallControls.for(state: .unavailable("Route lost"), callVisible: true) == .endOnly,
+              "route lost in a call offers End call, not Retry")
+        check(CallControls.for(state: .listening, callVisible: true) == .inCall, "live call controls")
+        check(CallControls.for(state: .unavailable("Call failed"), callVisible: false) == .start(retry: true),
+              "retry only after the call is gone")
+        check(CallControls.for(state: .ready, callVisible: false) == .start(retry: false), "start")
+        check(!CallControls.for(state: .ready, callVisible: false).includesEndCall, "no end call without a call")
+
         print("\(checks) dial, cue and shell checks passed")
     }
 }
