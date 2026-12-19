@@ -1,20 +1,22 @@
 import Foundation
 
-// The technician's job journey (roadmap 15, M4-9a; Figma 05, T01 and T05–T11) without voice capture: the rules the
+// The technician's job journey (roadmap 15, M4-9a; Figma 05, T01 and T05–T11); voice drafting (M4-9b) is in Dictation.swift. The rules the
 // screens keep, as pure values (ios/Tests/JobTests.swift). Start needs the job's vehicle confirmed at its current
 // version; an observation and a completion are stored only after the technician has read back the exact text and
 // confirmed it; every failure is shown, and a write is sent again only when the technician taps "Try again".
 
-// MARK: Draft input (the seam for M4-9b)
+// MARK: Draft input
 
-/// Where a draft's text came from. M4-9a has typing only. M4-9b adds on-device dictation as another case; every source
-/// still ends in the same read-back and confirmation, and the text is what is stored, never audio or a transcript.
+/// Where a draft's text came from. Every source ends in the same read-back and confirmation, and the text is what is
+/// stored, never audio or a transcript. Editing a dictated draft by hand makes it typed again.
 nonisolated enum DraftSource: Equatable, Sendable {
     case typed
+    /// Filled by on-device dictation (M4-9b, `Dictation.swift`).
+    case dictated
 }
 
-/// Something that fills a draft's text. The typed field is the only one in M4-9a. A dictation input (M4-9b) conforms
-/// too; it owns its audio itself, so nothing in the job journey touches the audio session.
+/// Something that fills a draft's text: the keyboard, or on-device dictation (`DictationController`, M4-9b), which owns
+/// its audio itself, so nothing in the job journey touches the audio session.
 @MainActor
 protocol DraftInput: AnyObject {
     var source: DraftSource { get }
@@ -415,6 +417,16 @@ nonisolated struct JobDetailMachine: Equatable, Sendable {
     }
 
     var canRetry: Bool { if case .failed(_, let problem) = phase { problem.isRetryable } else { false } }
+
+    /// The read-back waiting for the technician's confirmation, exactly as it would be stored; nil otherwise (sending
+    /// included). Only this read-back's own voice confirmation window may confirm it (`Dictation.swift`).
+    var readBack: DictationReadBack? {
+        switch phase {
+        case .reviewingObservation(let text, _): DictationReadBack(kind: .observation, text: text)
+        case .reviewingCompletion(let summary, _): DictationReadBack(kind: .completion, text: summary)
+        case .idle, .sending, .failed: nil
+        }
+    }
 
     var canObserve: Bool { job.status == .inProgress }
     var canComplete: Bool { job.status == .inProgress }

@@ -13,6 +13,8 @@ struct ContentView: View {
     @State private var assistant: CarvisConversationCoordinator
     /// Bay Mode (foreground hands-free activation); hands off to `assistant`'s call start.
     @State private var bay: BayModeController
+    /// On-device job dictation (M4-9b); yields the microphone to calls and shares it with Bay Mode one at a time.
+    @State private var dictation: DictationController
     @State private var tab: ShellTab = Self.initialTab
     /// Present only when the build configures CARVIS accounts.
     @State private var account: SessionStore?
@@ -39,6 +41,7 @@ struct ContentView: View {
         _assistant = State(initialValue: assistant)
         let bay = BayModeController(assistant: assistant)
         _bay = State(initialValue: bay)
+        _dictation = State(initialValue: DictationController(assistant: assistant, bay: bay))
         let config = CarvisConfig.fromInfoPlist()
         if config.accountsEnabled, let api = config.apiBaseURL, let auth = config.auth {
             let store = SessionStore(apiBaseURL: api, auth: auth, signInWithApple: config.signInWithApple)
@@ -81,6 +84,7 @@ struct ContentView: View {
                 }
                 .environment(assistant)
                 .environment(bay)
+                .environment(dictation)
                 .safeAreaInset(edge: .bottom) {
                     if assistant.isPhoneCallVisible && tab != .call {
                         PhoneCallBar()
@@ -120,6 +124,7 @@ struct ContentView: View {
         .environment(shops)
         .environment(assistant)
         .environment(bay)
+        .environment(dictation)
         .safeAreaInset(edge: .bottom) {
             // The Call tab has its own End Call; elsewhere this keeps it reachable.
             if assistant.isPhoneCallVisible && tab != .call {

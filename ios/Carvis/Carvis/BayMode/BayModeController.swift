@@ -65,6 +65,8 @@ final class BayModeController {
     func send(_ event: BayModeEvent) {
         let effects = machine.handle(event)
         effects.forEach(run)
+        // Bay Mode keeps the shared microphone claim while it listens or hands off; any other state gives it back.
+        if machine.state != .standby && machine.state != .activating { LocalMicrophone.claims.release(.bayMode) }
         if !machine.isOn || event == .disable { wakeAt = nil }
         ScreenAwake.set(.bayMode, machine.keepsScreenAwake)
         if !machine.capturing { inputDescription = nil }
@@ -74,6 +76,11 @@ final class BayModeController {
         switch effect {
         case .startCapture:
             captureGeneration += 1
+            // One local capture at a time: while job dictation holds the microphone, Bay Mode pauses with the reason.
+            guard LocalMicrophone.claims.claim(.bayMode) else {
+                send(.captureFailed("Job dictation is using the microphone. Resume Bay Mode when it is done."))
+                return
+            }
             let generation = captureGeneration
             Task {
                 do {
@@ -168,13 +175,7 @@ final class BayModeController {
         }
     }
 
-    private var audioBusy: Bool {
-        if assistant.isPhoneCallVisible || assistant.isInConversation { return true }
-        switch assistant.conversationPhase {
-        case .arming, .listening, .releasingWake, .shuttingDown: return true
-        default: return false
-        }
-    }
+    private var audioBusy: Bool { assistant.holdsAudio }
 
     private static func seconds(_ duration: Duration) -> Double {
         let parts = duration.components

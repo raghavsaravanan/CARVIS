@@ -130,7 +130,7 @@ Only the public project URL and the publishable key are in the app; the backend 
   B5e) says voice is unavailable while typed questions stay; `conversation_ended`, `snapshot_stale`,
   `vehicle_archived`, `stale_generation`, `bind_conflict`, 403 `bind_unverified` and 429 each have their own copy.
   Without the setting, voice keeps the legacy `/conversation/sessions` path unchanged.
-- Jobs (`Jobs/`, `Backend/V1/V1Jobs.swift`, M4-9a; Figma 05, T01 and T05–T11), typed only: the Workspace home lists
+- Jobs (`Jobs/`, `Backend/V1/V1Jobs.swift`, M4-9a; Figma 05, T01 and T05–T11): the Workspace home lists
   the jobs `GET /v1/workspaces/{id}/jobs` returns for the caller (a personal workspace says jobs need a shop), and a
   technician creates a job for one of the shop's vehicles (`Idempotency-Key`; a retry of the same draft reuses it).
   Start sends the version on screen and the snapshot confirmed in Garage, and only when it is of the job's vehicle at
@@ -141,12 +141,27 @@ Only the public project URL and the publishable key are in the app; the backend 
   version or state conflict reloads the job, a snapshot conflict sends the technician to Garage. The shop-system
   status says "simulated" in a simulated shop and "No shop system connected" elsewhere, never that anything synced.
   Job activity is built from the job's times and its observations, because the events table has no read route yet.
-  Voice drafting is M4-9b: drafts carry a `DraftSource` (only `.typed` today) and fill through a `DraftInput`, which
-  never touches the audio session.
+- Job dictation (M4-9b; ADR-0012 "Voice-first drafts"): **Dictate** under an observation or completion summary fills
+  the field with Apple Speech **on the device only** (`requiresOnDeviceRecognition`, no server fallback); where that
+  is unsupported or permission is denied the field says why and stays typing only. Audio goes straight to the
+  recognizer and the recognized text only fills the field on screen: it is not stored, logged or sent, and the only
+  request is the technician's own confirmed write of the reviewed text. A draft carries `DraftSource.dictated`; any
+  hand edit makes it `.typed` again. Capture runs only on the job screen in the foreground, never while a call or
+  `VoiceSessionController` holds the audio, and never while Bay Mode is in standby, activating or in a call. It stops
+  and releases the microphone at once on the background, a lock, leaving the screen, a call starting (the
+  coordinator's `beforeCallTakesAudio` stops it before the call configures the audio session), Bay Mode taking the
+  audio, an interruption, or after 60 s; it never restarts by itself. Bay Mode and dictation share one claim on the
+  microphone (`Speech/MicrophoneClaims.swift`): while dictation listens, Bay Mode pauses with the reason. On a
+  read-back, **Confirm by voice** opens an 8-second, on-device window that confirms only when the settled utterance
+  is exactly "confirm", only for the read-back still on screen; anything else does nothing, and speech while drafting
+  confirms nothing. The tap buttons always work. Rules: `Jobs/Dictation.swift`, tested by
+  `ios/Tests/DictationTests.swift`; device checks: [the run sheet](job-dictation-run-sheet.md). Not yet validated on
+  a device.
 - Not yet on `/v1`: History (M4-7). The deletion status after a 401 comes with M4-7.
 
 Pure checks: `ios/Tests/V1ContractTests.swift`, `ios/Tests/GarageTests.swift`, `ios/Tests/AnswerTests.swift`,
-`ios/Tests/V1CallTests.swift` and `ios/Tests/JobTests.swift` (in `scripts/verify.sh` and CI).
+`ios/Tests/V1CallTests.swift`, `ios/Tests/JobTests.swift` and `ios/Tests/DictationTests.swift` (in `scripts/verify.sh`
+and CI).
 
 ## Bay Mode (M4-11)
 
@@ -156,7 +171,8 @@ Apple Speech **on the device only** (it stays off where on-device recognition is
 for "Hey CARVIS" and dropped, so no transcript or audio is kept, logged or uploaded. A wake (or Start call) releases
 the microphone first, then calls the existing call start; Bay Mode never starts the voice provider itself. The
 background, a locked screen, a route change, an interruption or a phone call pause it until the technician resumes;
-End shift and sign-out turn it off. The screen stays awake only while it is on. Rules: `BayMode/BayModeMachine.swift`,
+End shift and sign-out turn it off. While job dictation (M4-9b) holds the microphone, enabling or resuming Bay Mode
+pauses it with the reason, so only one local capture runs. The screen stays awake only while it is on. Rules: `BayMode/BayModeMachine.swift`,
 tested by `ios/Tests/BayModeTests.swift` (in `scripts/verify.sh` and CI). Device measurement: the Debug-only harness
 and [the run sheet](bay-mode-run-sheet.md). Not yet validated on a device or with a live call.
 

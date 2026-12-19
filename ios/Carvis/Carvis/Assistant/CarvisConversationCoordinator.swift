@@ -96,6 +96,17 @@ final class CarvisConversationCoordinator {
     var isWorking: Bool { phase == .capturing || phase == .asking || cameraWork != .idle }
     var wake: CarvisWakeListener { glasses.wakeListener }
     var isPhoneCallVisible: Bool { voiceMode == .phone }
+    /// A call (or the wake path that leads to one) holds the audio: local captures (Bay Mode, job dictation) must not run.
+    var holdsAudio: Bool {
+        if isPhoneCallVisible || isInConversation { return true }
+        switch conversationPhase {
+        case .arming, .listening, .releasingWake, .shuttingDown: return true
+        default: return false
+        }
+    }
+    /// Called first when a call is about to take the audio, so a local capture (job dictation) lets go of the microphone
+    /// before the call configures the audio session. Set once by the app root.
+    @ObservationIgnored var beforeCallTakesAudio: (() -> Void)?
     var phoneCallState: PhoneCallState {
         guard voiceMode == .phone else { return phoneOutcome }
         switch conversationPhase {
@@ -480,6 +491,7 @@ final class CarvisConversationCoordinator {
     private func releaseWake() {
         // From here until the call is fully over, nothing else may change the audio setup.
         AudioOwnership.conversationOwnsAudio = true
+        beforeCallTakesAudio?()
         speech.stop()
         Task {
             await glasses.releaseWakeListener()   // the camera keeps running
