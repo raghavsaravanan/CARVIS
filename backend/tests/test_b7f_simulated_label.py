@@ -113,6 +113,8 @@ def test_a_real_workspace_is_never_labelled_even_with_the_pin(stage, scratch, lo
     async def scenario(phone, provider):
         await on_a_call(phone, conversation)
         phone.runtime.brain_pin = pin  # the switch is on; the workspace is real
+        # The server refuses a real workspace (brain_unavailable); the transport stand-in of test_b5d_tool_webhook's
+        # ``server`` fixture answers here instead, so the labels of a real workspace's answered turns are still checked.
         replies = await ask(phone, tool("r1", query="lug nut torque for installation"), tool("r2", query="torque"))
         return replies, await views(phone, conversation, None)
 
