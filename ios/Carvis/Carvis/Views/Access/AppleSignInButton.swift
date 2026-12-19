@@ -15,9 +15,16 @@ struct AppleSignInButton: View {
             request.requestedScopes = [.email]
             request.nonce = Self.sha256(nonce)
         } onCompletion: { result in
+            if case .failure(let error) = result {
+                if (error as? ASAuthorizationError)?.code != .canceled { store.appleSignInFailed() }
+                return
+            }
             guard case .success(let authorization) = result,
                   let credential = authorization.credential as? ASAuthorizationAppleIDCredential,
-                  let data = credential.identityToken, let token = String(data: data, encoding: .utf8) else { return }
+                  let data = credential.identityToken, let token = String(data: data, encoding: .utf8) else {
+                store.appleSignInFailed()
+                return
+            }
             let raw = nonce
             Task { await store.signInWithApple(idToken: token, rawNonce: raw) }
         }

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Supplies a current access token, refreshing it when needed; `forceRefresh` after a 401.
 /// Throws `V1.Failure.unauthorized` when there is no session left.
@@ -9,7 +12,8 @@ protocol AccessTokenProvider: Sendable {
 /// The one HTTP client for `/v1` (05-api-v1.md "Conventions"): bearer token, `X-Client-Version`,
 /// `X-Workspace-Id` on workspace-scoped routes, timeouts, the error envelope. A 401 gets exactly one
 /// retry with a refreshed token, and only for requests that are safe to repeat (GET, or a request with an
-/// `Idempotency-Key`); a non-idempotent request such as a call start is never sent twice.
+/// `Idempotency-Key`); a non-idempotent request such as a call start is never sent twice. Pass a key only to
+/// routes that honour it (05-api-v1.md); `POST /v1/conversations/{id}/calls` ignores one, so never send it there.
 nonisolated struct V1Client: Sendable {
     enum Method: String, Sendable { case get = "GET", post = "POST", patch = "PATCH", put = "PUT", delete = "DELETE" }
 

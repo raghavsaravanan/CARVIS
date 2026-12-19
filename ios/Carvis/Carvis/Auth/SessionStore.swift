@@ -22,7 +22,17 @@ struct CarvisConfig: Equatable {
             auth = SupabaseAuth(projectURL: url, publishableKey: key)
         }
         let apple = (bundle.object(forInfoDictionaryKey: "CarvisSignInWithApple") as? Bool) ?? false
-        return CarvisConfig(apiBaseURL: api, auth: auth, signInWithApple: apple)
+        return CarvisConfig(apiBaseURL: api.flatMap(Self.acceptedAPI), auth: auth, signInWithApple: apple)
+    }
+
+    /// Bearer tokens go over https only; Debug builds may use the developer's Mac over the local network.
+    static func acceptedAPI(_ url: URL) -> URL? {
+        if url.scheme == "https" { return url }
+        #if DEBUG
+        return url.scheme == "http" ? url : nil
+        #else
+        return nil
+        #endif
     }
 }
 
@@ -46,10 +56,16 @@ final class SessionStore {
     @ObservationIgnored var onSessionEnded: (() -> Void)?
 
     private static let selectionKey = "carvis.selectedWorkspace"
+    private static let installedKey = "carvis.accountsInstalled"
     private static let coverageKey = "carvis.coverageAcknowledged"
 
     init(apiBaseURL: URL, auth supabase: SupabaseAuth, signInWithApple: Bool, defaults: UserDefaults = .standard,
          bundleVersion: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) {
+        // Keychain items outlive an uninstall: a fresh install must not restore the previous user's session.
+        if !defaults.bool(forKey: Self.installedKey) {
+            KeychainTokenStore().clear()
+            defaults.set(true, forKey: Self.installedKey)
+        }
         let service = AuthService(auth: supabase)
         auth = service
         client = V1Client(baseURL: apiBaseURL, tokens: service, clientVersion: V1.clientVersion(from: bundleVersion))
@@ -146,7 +162,7 @@ final class SessionStore {
 
     func signOut(message: String? = nil) async {
         onSessionEnded?()
-        await auth.signOut()
+        let access = await auth.endLocally()
         me = nil
         workspaces = []
         selectedWorkspaceID = nil
@@ -154,6 +170,14 @@ final class SessionStore {
         canRetryAccount = false
         defaults.removeObject(forKey: Self.selectionKey)
         phase = .signedOut(message: message)
+        // The screens are gone before the issuer is told (best effort, up to its timeout).
+        if let access { Task { [auth] in await auth.revoke(access) } }
+    }
+
+    /// Sign in with Apple failed (cancelling is not a failure and says nothing).
+    func appleSignInFailed() {
+        guard case .signedOut = phase else { return }
+        phase = .signedOut(message: SignInPhase.text(for: .unavailable, sending: false))
     }
 
     /// Any `/v1` call that answers 401 ends the session here.

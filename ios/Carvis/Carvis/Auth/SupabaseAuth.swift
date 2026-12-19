@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Supabase Auth (ADR-0002: the OIDC issuer only) over its REST API, so the app needs no SDK.
 /// Only the public project URL and publishable key are in the app; the backend validates the JWT.

@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// swiftc V1Contract.swift V1Client.swift SupabaseAuth.swift this file
 /// The `/v1` contract pieces, the sign-in flow and the client's retry rule, with no network.
