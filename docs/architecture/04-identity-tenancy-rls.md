@@ -166,7 +166,10 @@ Policies read `nullif(current_setting('app.…', true), '')`; missing context yi
 zero rows, and inserts fail `WITH CHECK`. Policy shapes: tenant tables
 `workspace_id = ANY(app.workspace_ids)`; `users` `id = app.user_id`; `memberships`
 `user_id = app.user_id`; `workspaces` `id = ANY(app.workspace_ids)`. `carvis_app` has `SELECT` only
-on the identity tables in B2 and no `EXECUTE` on `ensure_principal`. Independent fail-closed layers:
+on the identity tables in B2 and no `EXECUTE` on `ensure_principal`. From M4-2b (`0020_profile_name`, `PATCH /v1/me`) it
+may also `UPDATE (display_name, updated_at)` on `users`, through the policy `users_self_update` only: `id = app.user_id`
+and `status = 'active'` in both `USING` and `WITH CHECK`. That policy is the only bound on an `UPDATE` without `WHERE` or
+`RETURNING`, which applies no `SELECT` policy (`backend/tests/test_m4_2b_profile.py`). Independent fail-closed layers:
 the listener raises without context; without `SET LOCAL ROLE` the login is denied every object;
 with the role but no settings every policy matches nothing; settings end with the transaction.
 
