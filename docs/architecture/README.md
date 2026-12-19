@@ -56,8 +56,9 @@ architecture that scales without fundamental redesign, nothing more than necessa
 | [12-m2-roadmap.md](12-m2-roadmap.md) | Track A / Track B PR sequence, B7a–f, R3, M3 acquisition, owner decisions, B1 contract |
 | [13-evidence-protocol.md](13-evidence-protocol.md) | The accepted evidence protocol (D-13): which records matter, evaluation, answering, update windows, recovery |
 | [14-integration-baseline.md](14-integration-baseline.md) | Every external provider: access, rights, V1 plan (real, simulated, deferred, excluded), and how simulation is replaced |
+| [15-m4-m5-roadmap.md](15-m4-m5-roadmap.md) | The approved Figma design reconciled with the repository; M4 packages and acceptance criteria; wake-word feasibility; M5 external dependencies and release gates |
 
-Decision records: [`../decisions/`](../decisions/) 0001–0011. ADR-0001 was accepted by the owner on
+Decision records: [`../decisions/`](../decisions/) 0001–0012. ADR-0001 was accepted by the owner on
 2026-11-22 and ADR-0002 to ADR-0004 on 2026-11-23. On 2026-12-11 the owner accepted ADR-0006 as amended by ADR-0010
 at the architectural level (detailed evidence protocol: ADR-0011, accepted 2026-12-13) and ADR-0009 for the D-4 retention values;
 on 2026-12-13 the rest of ADR-0009. ADR-0005, ADR-0007 and ADR-0008 remain `proposed`. Each record's status line is authoritative.
