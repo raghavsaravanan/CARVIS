@@ -66,6 +66,7 @@ struct V1ContractTests {
         check(coverage.anySimulated, "simulated surfaces")
 
         // Supabase requests: never create users, publishable key only, refresh early.
+        let now0 = Date(timeIntervalSince1970: 2_000_000)
         let auth = SupabaseAuth(projectURL: URL(string: "https://example.supabase.co")!, publishableKey: "pk")
         let otp = auth.requestCode(email: "a@b.co")
         let otpBody = try! JSONSerialization.jsonObject(with: otp.httpBody!) as! [String: Any]
@@ -78,6 +79,48 @@ struct V1ContractTests {
         let apple = try! JSONSerialization.jsonObject(with: auth.appleSignIn(idToken: "t", rawNonce: "n").httpBody!) as! [String: Any]
         check(apple["provider"] as? String == "apple" && apple["nonce"] as? String == "n", "apple sends the raw nonce")
         check(auth.signOut(accessToken: "a").value(forHTTPHeaderField: "Authorization") == "Bearer a", "logout bearer")
+
+        // Sign-in link (PKCE): the challenge goes out, the verifier only in the exchange, back to the app only.
+        let linkOTP = auth.requestCode(email: "a@b.co", codeChallenge: "ch")
+        let linkBody = try! JSONSerialization.jsonObject(with: linkOTP.httpBody!) as! [String: Any]
+        check(linkOTP.url?.absoluteString == "https://example.supabase.co/auth/v1/otp?redirect_to=carvis%3A%2F%2Fauth-callback",
+              "link returns to the app")
+        check(linkBody["code_challenge"] as? String == "ch" && linkBody["code_challenge_method"] as? String == "s256"
+              && linkBody["create_user"] as? Bool == false && linkBody["code_verifier"] == nil, "challenge only, no sign-ups")
+        check(otpBody["code_challenge"] == nil, "plain code request has no challenge")
+        let exchange = auth.exchange(authCode: "c", codeVerifier: "v")
+        let exchangeBody = try! JSONSerialization.jsonObject(with: exchange.httpBody!) as! [String: Any]
+        check(exchange.url?.absoluteString == "https://example.supabase.co/auth/v1/token?grant_type=pkce"
+              && exchangeBody["auth_code"] as? String == "c" && exchangeBody["code_verifier"] as? String == "v"
+              && exchange.value(forHTTPHeaderField: "apikey") == "pk", "pkce exchange")
+        // SHA-256 of a sample verifier (computed independently with Python hashlib), base64url without padding.
+        let rfcDigest = Data([0x34, 0xfb, 0x18, 0xcd, 0xac, 0x12, 0xfb, 0xff, 0xf0, 0xaa, 0x4e, 0xbb, 0x5f, 0xd8, 0x32, 0x6f,
+                              0x87, 0x6b, 0xdc, 0x90, 0x68, 0xde, 0x19, 0xe5, 0x12, 0x2e, 0x4c, 0x37, 0x20, 0xf9, 0x8d, 0x7d])
+        check(SupabaseAuth.base64URL(rfcDigest) == "NPsYzawS-__wqk67X9gyb4dr3JBo3hnlEi5MNyD5jX0", "base64url, no padding")
+        check(SupabaseAuth.base64URL(Data([0xfb, 0xff])) == "-_8", "url-safe alphabet")
+        #if canImport(CryptoKit)
+        check(SupabaseAuth.codeChallenge(for: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r-wW1gFWFOEjXk")
+              == "NPsYzawS-__wqk67X9gyb4dr3JBo3hnlEi5MNyD5jX0", "S256 challenge")
+        #endif
+        func link(_ text: String) -> SupabaseAuth.LinkResult? { SupabaseAuth.linkResult(URL(string: text)!) }
+        check(link("carvis://auth-callback?code=1b2c-3D_4") == .code("1b2c-3D_4"), "link code")
+        check(link("CARVIS://Auth-Callback/?code=abc") == .code("abc"), "scheme and host are case-insensitive")
+        check(link("carvis://auth-callback?error=access_denied&error_code=otp_expired") == .failed, "issuer error")
+        check(link("carvis://auth-callback#error=access_denied&error_code=otp_expired&error_description=x") == .failed,
+              "issuer error in the fragment")
+        check(link("carvis://auth-callback?code=abc#error_code=otp_expired") == .failed, "an error wins over a code")
+        for bad in ["carvis://auth-callback", "carvis://auth-callback?code=", "carvis://auth-callback?code=a&code=b",
+                    "carvis://auth-callback?code=a%20b", "carvis://auth-callback?code=" + String(repeating: "a", count: 257)] {
+            check(link(bad) == .failed, "unusable link \(bad)")
+        }
+        for other in ["carvis://glasses?x=1", "carvis://auth-callback/extra?code=a", "https://auth-callback?code=a",
+                      "fb123://auth-callback?code=a", "carvis://evil.example?code=a"] {
+            check(link(other) == nil, "not a sign-in link \(other)")
+        }
+        let pending = SupabaseAuth.PendingLink(email: "a@b.co", codeVerifier: "v", sentAt: now0)
+        check(pending.isUsable(now: now0.addingTimeInterval(3599)), "link usable within the hour")
+        check(!pending.isUsable(now: now0.addingTimeInterval(3600)), "link expires after an hour")
+        check(!pending.isUsable(now: now0.addingTimeInterval(-1)), "a clock moved back does not extend it")
 
         let now = Date(timeIntervalSince1970: 1_000_000)
         let tokens = try! SupabaseAuth.tokens(status: 200, body: data(#"{"access_token":"a","refresh_token":"r","expires_in":3600,"user":{}}"#), now: now)
@@ -133,6 +176,23 @@ struct V1ContractTests {
         check(phase == .signedIn && !phase.isBusy, "signed in")
         check(phase.next(.signOut) == .signedOut(message: nil), "sign out from anywhere")
         check(phase.next(.sendCode(email: "x@y.co")) == .signedIn, "signed in ignores a stray send")
+        check(phase.next(.linkOpened(email: "x@y.co")) == .signedIn && phase.next(.linkFailed) == .signedIn,
+              "a link never replaces a session")
+
+        // The emailed link: from the code screen, or after the app was closed (signed out).
+        let failedLink = SignInPhase.linkFailedText
+        check(SignInPhase.signedOut(message: nil).next(.linkOpened(email: "a@b.co")) == .verifying(email: "a@b.co"),
+              "link after relaunch")
+        check(SignInPhase.awaitingCode(email: "a@b.co", message: "old").next(.linkOpened(email: "a@b.co"))
+              == .verifying(email: "a@b.co"), "link from the code screen")
+        check(SignInPhase.signedOut(message: nil).next(.linkFailed) == .signedOut(message: failedLink), "dead link, signed out")
+        check(SignInPhase.awaitingCode(email: "a@b.co", message: nil).next(.linkFailed)
+              == .awaitingCode(email: "a@b.co", message: failedLink), "dead link, code screen")
+        check(SignInPhase.verifying(email: "a@b.co").next(.linkFailed) == .awaitingCode(email: "a@b.co", message: failedLink),
+              "rejected exchange never leaves the screen busy")
+        for busy in [SignInPhase.restoring, .sendingCode(email: "a@b.co"), .loadingAccount] {
+            check(busy.next(.linkOpened(email: "x@y.co")) == busy && busy.next(.linkFailed) == busy, "busy ignores links \(busy)")
+        }
 
         // The client: headers, path rules, one 401 retry for repeatable requests only.
         let tokenSource = FakeTokens()
