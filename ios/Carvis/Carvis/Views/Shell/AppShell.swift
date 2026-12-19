@@ -11,6 +11,8 @@ struct AppShell<Workspace: View>: View {
     @Binding var selection: ShellTab
     /// The signed-in Garage (M4-4); nil keeps the pending state of the local mode.
     var garage: (() -> AnyView)?
+    /// Typed questions on the Call tab (M4-6a); nil in the local mode.
+    var answers: AnswerStore?
     @ViewBuilder var workspace: () -> Workspace
     @State private var requestedView: ShellView = .manageShop
     /// The system bar sits under the keyboard; this one would ride above it, so it steps aside instead.
@@ -54,7 +56,7 @@ struct AppShell<Workspace: View>: View {
         case .workspace:
             workspace()
         case .call:
-            CallView()
+            CallView(answers: answers) { selection = .garage }
         case .garage:
             if let garage {
                 garage()

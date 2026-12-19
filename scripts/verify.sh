@@ -82,6 +82,13 @@ swiftc -module-cache-path /tmp/carvis-garage-swift-cache \
   ios/Tests/GarageTests.swift \
   -o /tmp/carvis-garage-tests
 /tmp/carvis-garage-tests
+swiftc -module-cache-path /tmp/carvis-answer-swift-cache \
+  ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+  ios/Tests/AnswerTests.swift \
+  -o /tmp/carvis-answer-tests
+/tmp/carvis-answer-tests
 
 echo "== SpacetimeDB TypeScript =="
 if [[ ! -x backend/spacetimedb/module/node_modules/.bin/tsc ]]; then

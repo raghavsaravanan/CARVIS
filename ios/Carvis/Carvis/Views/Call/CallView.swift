@@ -5,11 +5,16 @@ import SwiftUI
 /// the call controls. It drives the existing conversation coordinator unchanged; the dial state comes
 /// only from the coordinator's real state (`DialState.from`), or, while Bay Mode is on and no call holds
 /// the audio, from Bay Mode's own state (V1 standby, V2 activating, V7 paused, on the voice surface).
+/// Signed in, "Type a question" opens typed questions over `/v1` (M4-6a); voice keeps its existing path.
 struct CallView: View {
+    /// Typed questions of the selected workspace; nil in the local mode.
+    var answers: AnswerStore?
+    var openGarage: () -> Void = {}
     @Environment(CarvisConversationCoordinator.self) private var assistant
     @Environment(BayModeController.self) private var bay
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showBaySetup = false
+    @State private var typing = false
 
     var body: some View {
         let bayState = bayDialState
@@ -34,6 +39,17 @@ struct CallView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(state.title). \(state.detail)")
             Spacer(minLength: 12)
+            if canType {
+                Button {
+                    typing = true
+                } label: {
+                    Label("Type a question", systemImage: "keyboard")
+                }
+                .buttonStyle(.carvisSecondary)
+                .padding(.bottom, 10)
+                .accessibilityHint("Ask CARVIS in writing about the confirmed vehicle.")
+                .accessibilityIdentifier("carvisTypeQuestion")
+            }
             if bayState != nil {
                 bayControls
                     .padding(.bottom, 12)
@@ -46,6 +62,11 @@ struct CallView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background((dark ? CarvisColor.petrol : CarvisColor.background).ignoresSafeArea())
         .animation(.easeInOut(duration: DialMotion.radialDuration), value: dark)
+        .sheet(isPresented: $typing) {
+            if let answers {
+                TypedQuestionsView(store: answers, openGarage: openGarage)
+            }
+        }
         .sensoryFeedback(trigger: state) { old, new in
             CarvisCue.forTransition(from: old, to: new).map { cue in
                 switch cue.haptic {
@@ -59,6 +80,12 @@ struct CallView: View {
     }
 
     // MARK: State
+
+    /// Typing needs no microphone, so Bay Mode's standby allows it; never while Bay Mode is handing off to a
+    /// call or a call holds the audio session.
+    private var canType: Bool {
+        answers != nil && !assistant.isPhoneCallVisible && !(bay.isOn && bay.state == .activating)
+    }
 
     /// Bay Mode's dial while it is on and no call holds the audio; nil otherwise.
     private var bayDialState: DialState? {
