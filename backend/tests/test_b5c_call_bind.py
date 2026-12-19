@@ -1,3 +1,4 @@
+# ci-shard: db-10
 """M2 B5c: migration 0014, start, bind and end of a call, the Vapi client, and what "current call" means.
 
 Each test names the B5 design's test ID (design section 10.1). Vapi is an in-memory transport everywhere (D-9): nothing

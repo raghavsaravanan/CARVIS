@@ -1,3 +1,4 @@
+# ci-shard: db-11
 """M2 B7c: the operators' commands and the register, on real PostgreSQL 16 at revision 0016.
 
 Each test names the acceptance case of the accepted protocol (``docs/architecture/13-evidence-protocol.md`` section 8). The

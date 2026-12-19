@@ -1,3 +1,4 @@
+# ci-shard: db-12
 """M2 B5d: version 2 of ``/vapi-tool``.
 
 Each test names the B5 design's test ID (design section 10.1). No server can run version 2 (T-SET-1 in

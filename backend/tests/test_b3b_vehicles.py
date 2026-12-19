@@ -1,3 +1,4 @@
+# ci-shard: db-1
 """M2 B3b: the garage API on real PostgreSQL 16, through the real app (B2c harness) and the 0006 schema.
 
 Covers workspace selection (``X-Workspace-Id``), cross-tenant and wrong-workspace IDs on every route, VIN conflicts
