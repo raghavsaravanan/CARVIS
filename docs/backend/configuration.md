@@ -185,8 +185,9 @@ phone-supplied reasons, caller-chosen IDs or exception messages. Uvicorn's own a
 ## Deciding about evidence (M2 B7a-2, B7c)
 
 - `CARVIS_OPERATOR_DATABASE_URL`: a reviewer's or publisher's own login (doc 04, "Deciding about evidence"), for
-  `brain.updates` only. No server reads it. It must be a direct connection or a session-mode pooler: the lock that lets
-  one command write at a time belongs to the session.
+  `brain.updates` and the read-only coverage report `brain.coverage` (`python -m brain.coverage [--json]`, doc 07
+  "Coverage manifest and audit report") only. No server reads it. It must be a direct connection or a session-mode
+  pooler: the lock that lets one command write at a time belongs to the session.
 - `CARVIS_BRAIN_REGISTER`: the absolute path of the register folder, which holds every entry file and update file that
   was ever sent, in order. Keep it on storage that is backed up apart from the database: after a restore it is what
   `replay` adds back. Never edit it by hand. A command that loads also needs `CARVIS_LOADER_DATABASE_URL`.
@@ -208,6 +209,18 @@ From `backend/` (the accepted protocol, doc 13, sections 6 and 7):
 All operators use the register through one system account, because its files are readable by that account only.
 `publish` needs a different login from the one that verified. One `recover` names every record, so it is limited to
 about 30,000 records by the 4 MB size of an update.
+
+## The Brain's switch (M2 B7f)
+
+- `CARVIS_BRAIN_PIN`: the head that the app's answers expect (doc 13, section 1). **Unset or blank is off, the default:**
+  every question of a synthetic workspace is then answered `brain_unavailable`. Otherwise it must be the 64 lowercase
+  hexadecimal digits that `brain.updates pin` or `apply` shows; any other value refuses boot in every environment, so a
+  mistyped pin never looks like a switch that is off. Removing it is the rollback: no technical answers, never an answer
+  without the gate.
+- The pin activates nothing live by itself: the Brain answers only on version 2 of `/vapi-tool`, which no setting enables
+  before B5e. Setting it on any deployed environment is the B7f activation and needs the owner's explicit approval.
+- The release gate's local runs (regression, protocol cases, adversarial questions, the safety oracle at scale, latency
+  under synthetic load) are `scripts/b7f-acceptance.sh LOG_DIR`, on a disposable PostgreSQL container of their own.
 
 ## VIN decoding (M2 B3b)
 

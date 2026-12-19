@@ -333,6 +333,10 @@
             "title": "Last Activity At",
             "type": "string"
           },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
           "status": {
             "enum": [
               "open",
@@ -356,7 +360,8 @@
           "last_activity_at",
           "ended_at",
           "vehicle",
-          "turns"
+          "turns",
+          "simulated"
         ],
         "title": "ConversationDetail",
         "type": "object"
@@ -442,6 +447,10 @@
             ],
             "title": "Preview"
           },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
           "status": {
             "enum": [
               "open",
@@ -467,7 +476,8 @@
           "ended_at",
           "vehicle",
           "turn_count",
-          "preview"
+          "preview",
+          "simulated"
         ],
         "title": "ConversationSummary",
         "type": "object"
@@ -701,9 +711,9 @@
             "type": "integer"
           },
           "status": {
-            "const": "unresolved",
             "enum": [
-              "unresolved"
+              "unresolved",
+              "simulated"
             ],
             "title": "Status",
             "type": "string"
@@ -954,6 +964,10 @@
             ],
             "title": "Pending Question"
           },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
           "vehicle_snapshot_id": {
             "format": "uuid",
             "title": "Vehicle Snapshot Id",
@@ -1023,7 +1037,8 @@
           "work_spec_type",
           "pending_question",
           "grounded_turn_id",
-          "visual_hypothesis"
+          "visual_hypothesis",
+          "simulated"
         ],
         "title": "ExportConversation",
         "type": "object"
@@ -1233,6 +1248,10 @@
             "title": "Seq",
             "type": "integer"
           },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
           "text_available": {
             "title": "Text Available",
             "type": "boolean"
@@ -1253,6 +1272,7 @@
           "text_available",
           "evidence",
           "feedback",
+          "simulated",
           "call_id",
           "seq",
           "tool_call_id",
@@ -1730,6 +1750,10 @@
             ],
             "title": "Refusal Reason"
           },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
           "text_available": {
             "title": "Text Available",
             "type": "boolean"
@@ -1745,7 +1769,8 @@
           "answer_text",
           "text_available",
           "evidence",
-          "feedback"
+          "feedback",
+          "simulated"
         ],
         "title": "Turn",
         "type": "object"
@@ -1826,6 +1851,10 @@
             ],
             "title": "Refusal Reason"
           },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
           "text_available": {
             "title": "Text Available",
             "type": "boolean"
@@ -1845,6 +1874,7 @@
           "text_available",
           "evidence",
           "feedback",
+          "simulated",
           "vehicle"
         ],
         "title": "TurnDetail",
@@ -3302,7 +3332,7 @@
     },
     "/v1/turns/{turn_id}": {
       "get": {
-        "description": "`evidence[].status` is `unresolved` in this server version: the source record, revision and review state are not resolved, and no evidence is presented as verified.",
+        "description": "`evidence[].status` is `simulated` in a synthetic workspace (Stage S) and `unresolved` in any other: the source record, revision and review state are not resolved, and no evidence is presented as verified. `simulated` is true exactly in a synthetic workspace.",
         "operationId": "get_turn",
         "parameters": [
           {

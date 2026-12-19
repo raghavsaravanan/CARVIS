@@ -33,7 +33,7 @@ from sqlalchemy import text
 
 from api_v1.auth import Caller, current_caller, tenant
 from api_v1.errors import RATE_LIMITED, SERVICE_UNAVAILABLE, ApiError, ErrorEnvelope
-from api_v1.history import EvidenceItem, FeedbackView, Turn, _snapshot, _turn_fields
+from api_v1.history import _SIMULATED, EvidenceItem, FeedbackView, Turn, _snapshot, _turn_fields, evidence_status
 from api_v1.routes import Workspace, router, utc_timestamp
 from api_v1.vehicles import VEHICLE_COLUMNS, Snapshot, Vehicle, _vehicle
 from log_config import log_event
@@ -62,17 +62,18 @@ SNAPSHOTS = ("SELECT s.id, s.id AS snapshot_id, s.workspace_id, s.vehicle_id, s.
              "AND c.workspace_id = s.workspace_id AND c.user_id = :u)) AND s.id > :after ORDER BY s.id LIMIT :rows")
 CONVERSATIONS = ("SELECT c.id, c.workspace_id, c.vehicle_snapshot_id, c.created_at, c.last_activity_at, c.ended_at, "
                  "c.end_reason, c.work_component, c.work_operation, c.work_spec_type, c.pending_question, "
-                 "c.grounded_turn_id, c.visual_hypothesis FROM carvis.conversations AS c "
+                 f"c.grounded_turn_id, c.visual_hypothesis, {_SIMULATED.format(alias='c')} FROM carvis.conversations AS c "
                  "WHERE c.user_id = :u AND c.id > :after ORDER BY c.id LIMIT :rows")
 CALLS = ("SELECT k.id, k.conversation_id, k.generation, k.status, k.vapi_call_id, k.created_at, k.bind_expires_at, "
          "k.bound_at, k.live_until, k.ended_at, k.end_reason FROM carvis.calls AS k "
          "JOIN carvis.conversations AS c ON c.id = k.conversation_id AND c.workspace_id = k.workspace_id "
          "WHERE c.user_id = :u AND k.id > :after ORDER BY k.id LIMIT :rows")
 TURNS = ("SELECT t.id, t.conversation_id, t.call_id, t.seq, t.tool_call_id, t.created_at, t.outcome, t.refusal_reason, "
-         "t.question_text, t.answer_text, t.latency_ms FROM carvis.turns AS t "
+         f"t.question_text, t.answer_text, t.latency_ms, {_SIMULATED.format(alias='t')} FROM carvis.turns AS t "
          "JOIN carvis.conversations AS c ON c.id = t.conversation_id AND c.workspace_id = t.workspace_id "
          "WHERE c.user_id = :u AND t.id > :after ORDER BY t.id LIMIT :rows")
-EVIDENCE = ("SELECT e.turn_id, e.ordinal, e.evidence_id, e.state_version FROM carvis.evidence_references AS e "
+EVIDENCE = ("SELECT e.turn_id, e.ordinal, e.evidence_id, e.state_version, "
+            f"{_SIMULATED.format(alias='e')} FROM carvis.evidence_references AS e "
             "JOIN carvis.conversations AS c ON c.id = e.conversation_id AND c.workspace_id = e.workspace_id "
             "WHERE e.turn_id = ANY(:ids) AND c.user_id = :u ORDER BY e.turn_id, e.ordinal")
 FEEDBACK = ("SELECT f.turn_id, f.id, f.kind, f.comment, f.created_at FROM carvis.feedback AS f "
@@ -111,6 +112,7 @@ class ExportConversation(BaseModel):
     pending_question: str | None
     grounded_turn_id: uuid.UUID | None
     visual_hypothesis: dict | None
+    simulated: bool  # a conversation of a synthetic workspace (Stage S, B7f)
 
 
 class ExportCall(BaseModel):
@@ -172,7 +174,7 @@ async def _turns_with_details(session, user: uuid.UUID, rows):
     evidence: dict[uuid.UUID, list[EvidenceItem]] = {}
     for row in (await session.execute(text(EVIDENCE), params)).all():
         evidence.setdefault(row.turn_id, []).append(EvidenceItem(
-            ordinal=row.ordinal, evidence_id=row.evidence_id, version=row.state_version, status="unresolved"))
+            ordinal=row.ordinal, evidence_id=row.evidence_id, version=row.state_version, status=evidence_status(row.simulated)))
     feedback = {row.turn_id: FeedbackView(id=row.id, kind=row.kind, comment=row.comment,
                                           created_at=utc_timestamp(row.created_at))
                 for row in (await session.execute(text(FEEDBACK), params)).all()}

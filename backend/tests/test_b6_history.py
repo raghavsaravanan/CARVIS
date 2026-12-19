@@ -232,13 +232,16 @@ def test_response_keys_are_exactly_the_published_ones(scratch, login, people):
                                                     (f"/v1/conversations/{c['conversation']}", headers("a")),
                                                     (f"/v1/turns/{turns[0]}", headers("a")))]
     summary = {"id", "status", "end_reason", "created_at", "last_activity_at", "ended_at", "vehicle", "turn_count",
-               "preview"}
+               "preview", "simulated"}
     turn_keys = {"id", "conversation_id", "created_at", "outcome", "refusal_reason", "question_text", "answer_text",
-                 "text_available", "evidence", "feedback"}
+                 "text_available", "evidence", "feedback", "simulated"}
     assert set(listed) == {"items", "next_cursor"} and set(listed["items"][0]) == summary
     assert set(listed["items"][0]["vehicle"]) == {"vehicle_id", "snapshot_id", "year", "make", "model"}
     assert set(detail) == {"id", "status", "end_reason", "created_at", "last_activity_at", "ended_at", "vehicle",
-                           "turns"}
+                           "turns", "simulated"}
+    # A real workspace (B7f): never labelled simulated.
+    assert listed["items"][0]["simulated"] is False and detail["simulated"] is False and turn["simulated"] is False
+    assert all(item["simulated"] is False for item in detail["turns"]["items"])
     assert set(detail["turns"]) == {"items", "next_cursor"} and set(detail["turns"]["items"][0]) == turn_keys
     assert set(turn) == turn_keys | {"vehicle"}
     assert set(turn["evidence"][0]) == {"ordinal", "evidence_id", "version", "status"}
@@ -344,14 +347,15 @@ def test_history_survives_a_new_engine_and_app(scratch, login, people):
 
 def test_nothing_is_ever_presented_as_verified(scratch, login, people):
     """T-EV-6 (I-25, I-28): with references present, no response contains ``verified``; the published status enum is
-    exactly ``["unresolved"]``."""
+    exactly ``["unresolved", "simulated"]`` (B7f), and a real workspace's evidence is only ever ``unresolved``."""
     from tests.test_b2c_v1_api import v1_openapi
 
     c, turns = conversation_with_turns(scratch, login, people)
     rendered = json.dumps(_views(login, c["conversation"], turns))
     assert "verified" not in rendered and rendered.count('"status": "unresolved"') == 2 * 2
+    assert '"status": "simulated"' not in rendered and '"simulated": true' not in rendered
     status = v1_openapi()["components"]["schemas"]["EvidenceItem"]["properties"]["status"]
-    assert status["enum"] == ["unresolved"] and status["const"] == "unresolved"
+    assert status["enum"] == ["unresolved", "simulated"] and "verified" not in json.dumps(status)
 
 
 def test_history_shows_the_recorded_versions_in_citation_order(scratch, login, people):
