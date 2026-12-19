@@ -48,7 +48,8 @@ JWKS path, claims), which B2 tests only against a fake JWKS.
 | `carvis_provisioner` | Owner of `ensure_principal` (B2a) | `NOLOGIN`; owns no tables; no permanent member with `SET` or `INHERIT`, and no runtime login is a member in any form; the only permanent membership is the migration login's automatic ADMIN-only grant (see "Function ownership and migration membership"); `USAGE` on `carvis` plus only the column grants and policies in "Provisioning" (`CREATE` on `carvis` only inside the migration that creates its function, revoked in the same migration) |
 | `carvis_cascade` | Owner of `vehicles_end_conversations` (B5a) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Sees only what the current transaction archived, and may only end it ("Policy scope") |
 | deployment login | Runtime connection | `LOGIN`, created at provisioning with a credential outside the repository; member of `carvis_app` and `carvis_bootstrap` **`WITH INHERIT FALSE, SET TRUE`** and of nothing else; not superuser, `CREATEROLE`, `CREATEDB`, `REPLICATION` or `BYPASSRLS`; owns nothing, no role settings or ACL entries. Granted by an owner-run command at provisioning, never on deploy |
-| `carvis_maintenance` | Owner of `purge_expired` (B8a); later cross-tenant jobs get their own named policies | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`; **not** `BYPASSRLS`. Sees only the ID and the age of turns older than 2112 hours, may only set their two texts to NULL, and may add one `retention_purge` audit event ("Retention purge") |
+| `carvis_maintenance` | Owner of `purge_expired` (B8a); later cross-tenant jobs get their own named policies | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`; **not** `BYPASSRLS`. Sees only the ID and the age of turns older than 2112 hours, may only set their two texts to NULL, and may add one `retention_purge` audit event ("Retention purge"). B8c adds the account purge: only rows of a due account ("Account lifecycle") |
+| `carvis_account` | Owner of the four account functions (B8c, `0019_account_deletion`) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Reads its own user row and those of its shops' members, its own memberships and its shops'; may change its own status and date, and a membership role only **to** `owner`. No INSERT, no DELETE, no text ("Account lifecycle") |
 | `carvis_resolver` | Owner of `resolve_call` (B5b) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Reads five columns of `calls` and three of `conversations`, only open calls bound within the last hour, and open conversations ("Webhook path and `resolve_call`") |
 | `carvis_loader` | An operator's `python -m brain.entries` (B7b-1) | `NOLOGIN`; owns nothing. Its member is an operator's login, `WITH INHERIT FALSE, SET TRUE`; never a server's, which the runtime-login check refuses. Reads every knowledge row and inserts into synthetic sources and workspaces only ("Loading evidence") |
 
@@ -73,7 +74,7 @@ bypass RLS [?]; custom roles are created by Alembic and the app never connects a
 PostgreSQL grants `EXECUTE` on every new function to `PUBLIC` by default, and that default is global:
 `ALTER DEFAULT PRIVILEGES … IN SCHEMA` cannot remove it. Migrations therefore run
 `ALTER DEFAULT PRIVILEGES FOR ROLE carvis_owner REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC` (and the same
-for `carvis_provisioner`, `carvis_cascade`, `carvis_resolver` and `carvis_maintenance`, in the migration that creates that role)
+for `carvis_provisioner`, `carvis_cascade`, `carvis_resolver`, `carvis_maintenance` and `carvis_account`, in the migration that creates that role)
 **without** `IN SCHEMA`, and every sensitive function
 additionally gets an explicit `REVOKE ALL ON FUNCTION … FROM PUBLIC`, a revoke from `anon`,
 `authenticated` and `service_role` where those roles exist, and then only its intended grant
@@ -95,6 +96,8 @@ creation (a later owner change keeps the ACL). Ownership and creating role per f
 | `carvis.vehicles_end_conversations` (trigger function; B5a) | `carvis_cascade` | `carvis_cascade` (`SET LOCAL ROLE`) | `carvis_cascade`'s |
 | `carvis.resolve_call` (B5b) | `carvis_resolver` | `carvis_resolver` | `carvis_resolver`'s |
 | `carvis.purge_expired` (B8a) | `carvis_maintenance` | `carvis_maintenance` | `carvis_maintenance`'s |
+| `carvis.account_due`, `carvis.purge_account`, `carvis.forget_identities` (B8c) | `carvis_maintenance` | `carvis_maintenance` | `carvis_maintenance`'s |
+| `carvis.request_account_deletion`, `carvis.restore_account`, `carvis.name_shop_owner`, `carvis.shop_members` (B8c) | `carvis_account` | `carvis_account` | `carvis_account`'s |
 | Invoker helpers and trigger functions (for example the UUID v7 helper and the membership trigger) | `carvis_owner` | `carvis_owner` (B1's `as_owner`) | `carvis_owner`'s |
 
 Definer owners have **no permanent member with `SET` or `INHERIT`**. A non-superuser migration login (Supabase's
@@ -124,7 +127,7 @@ gives a non-superuser `CREATEROLE` login on a role it creates (`ADMIN OPTION`, `
 - Any temporary `SET` or `INHERIT` membership a migration needs is granted and revoked inside that
   migration's transaction, as in steps 2 and 5.
 - No application runtime login receives `ADMIN`, `INHERIT` or `SET` membership in
-  `carvis_provisioner`, `carvis_cascade`, `carvis_resolver` or `carvis_maintenance`. The runtime login's only memberships are
+  `carvis_provisioner`, `carvis_cascade`, `carvis_resolver`, `carvis_maintenance` or `carvis_account`. The runtime login's only memberships are
   `carvis_app` and `carvis_bootstrap` (see "Roles").
 - The migration login (`CARVIS_MIGRATION_DATABASE_URL`, read only by the Alembic environment and the owner-run
   `db.runtime_login`) is never used by request-path application code.
@@ -135,8 +138,8 @@ ACL drift. Downgrade uses the same temporary grant to drop the function. A catal
 upgrade and downgrade asserts that a definer owner has no member other than the migration login's
 ADMIN-only grant (no `SET`, no `INHERIT`), that no runtime login is a member of it, and that it holds
 no `CREATE` on `carvis`.
-`carvis_resolver` (B5b, `0012_conversation_start`) and `carvis_maintenance` (B8a, `0013_retention`) follow the same
-procedure.
+`carvis_resolver` (B5b, `0012_conversation_start`), `carvis_maintenance` (B8a, `0013_retention`) and `carvis_account`
+(B8c, `0019_account_deletion`) follow the same procedure.
 
 This procedure is specified, not yet executed. B2a and B2b must validate it on real PostgreSQL 16
 with a non-superuser `CREATEROLE` migration login, including forced failure at each step.
@@ -308,7 +311,9 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
 - No `UPDATE`, no `DELETE`, no other table. It may execute `brain_text_allowed`, which the admit triggers call.
 - The command runs one `READ COMMITTED` transaction under `SET LOCAL ROLE`, and takes an advisory lock on the document or
   workspace, because the role cannot lock a row. The owner of a new shop is checked at the commit
-  ([03](03-data-model.md), `memberships`).
+  ([03](03-data-model.md), `memberships`). From B8c each new shop membership is also checked at once by
+  `memberships_active_owner` ("Account lifecycle"), for which the role reads `(id, status)` of users who are members of a
+  workspace it can see; the entry point inserts owners first.
 - The catalog check pins the role's grants and policies, and from 0015 on every policy of `workspaces` and `memberships`.
 
 ### Deciding about evidence
@@ -414,9 +419,64 @@ part of 7 with B8. B3a repeats 1, 2, 6, 7 (worker part), 10, 12 and 13 for `vehi
 
 ## Account lifecycle
 
-Deletion sets `users.status=deleting`, revokes tokens at the issuer, then a retention job deletes the
-personal workspace data after the grace period; shop workspaces are transferred or the request is
-refused; audit events are anonymized.
+B8c (`0019_account_deletion`; what is deleted and kept: [03](03-data-model.md) "Ownership and deletion"; routes:
+[05](05-api-v1.md)). `users.status` goes `active` → `deleting` (with `delete_after`, 720 hours ahead) → `deleted`.
+A user who is not `active` gets 401 on every `/v1` route except `DELETE /v1/me`, `GET /v1/me/deletion` and
+`POST /v1/me/restore`, which admit `deleting` too (`api_v1.auth.account_caller`; their tenant context admits it,
+`db.context.account_session`). The webhook's `resolved_user` refuses a user who is not active. Tokens are not revoked at
+the issuer: the status refuses them.
+
+**`carvis_account`'s functions,** `SECURITY DEFINER`, executable by `carvis_app` only. None takes the acting user as an
+argument: each reads `app.user_id`, refuses without one (42501) and refuses anything but `READ COMMITTED`.
+
+| Function | Effect |
+| --- | --- |
+| `request_account_deletion()` → date | The account lock `carvis.account:<user>`; the caller's memberships read again and written to `app.workspace_ids` (a shop the loader committed after the context was set is seen); the shop locks `carvis.shop_owner:<id>` in ID order; rule 1: the only active owner of a shop with another active member is refused with SQLSTATE `CV001`, the shop's ID as DETAIL; otherwise `deleting` and the date. Repeated: the first date |
+| `restore_account()` → boolean | The same locks and second reading. Only while `delete_after > clock_timestamp()`, else `CV002`. `active` again; then rule 3 (owner, 2026-12-18, condition 7): the returning user becomes owner only in a shop whose membership was just read again under that shop's lock, and only where no other active owner exists |
+| `name_shop_owner(workspace, user)` → `named`, `forbidden` or `not_found` | The shop lock; the caller's role and status read again under it (a caller whose own deletion committed meanwhile is `forbidden`); the target must be an active member. Nobody's role falls |
+| `shop_members(workspace, after, rows)` | The active members of a shop, by user ID, at most 101 rows, for an active owner of it; nothing for anybody else |
+
+Its rights hold even if a body is wrong: `users` SELECT `(id, status, delete_after, email, display_name)` of its own row
+and its shops' members, UPDATE `(status, delete_after, updated_at)` of its own row; `memberships` SELECT of its own rows
+and its shops', UPDATE `(role)` with check `role = 'owner'`; `workspaces` SELECT `(id, kind, personal_owner_user_id)` of
+its workspaces.
+
+**Loader trigger.** `memberships_active_owner` (immediate `AFTER INSERT` on `memberships`, invoker, shops only) takes the
+new member's account lock, then the shop's lock, and refuses (23514) unless the new member is active and the shop then has
+an active owner. A role that cannot see the workspace is refused. It is immediate, not deferred as the design proposed,
+because at commit the bootstrap path's role cannot read `workspaces`. 0015's deferred `memberships_owner_presence` stays
+as the backstop: no path removes an owner row.
+
+**Lock order.** Request and restore: account, then shops by ID, then the user row. Loader trigger: account, then shop.
+Naming: shop. Purge: the user row (`FOR UPDATE`), then its children. A request first ends the caller's open conversation
+in the same transaction, so a refusal ends nothing.
+
+**`carvis_maintenance`'s purge functions,** executable by `carvis_app`, which may call them at any time: they can only
+touch what is due. *Due* is `status = 'deleting' AND delete_after < now() - interval '1 hour'`, and it is in every policy
+the purge uses, not only in the bodies.
+
+- `account_due(after)` → the next due `(user_id, auth_issuer, auth_subject, vapi_call_ids[])` by ID.
+- `purge_account(user)` → boolean. `FOR UPDATE` on the due user, else false (a second server waits, then returns false).
+  One statement deletes feedback, evidence references, webhook events, turns, calls and conversations (they reference
+  one another with `RESTRICT`); then Idempotency-Key rows, the personal workspace's snapshots and vehicles; then the user
+  row is emptied (`deleted`; `email`, `display_name`, `delete_after` NULL).
+- `forget_identities()` → count. For each `deleted` user whose `updated_at` is more than 24 hours old: `auth_issuer =
+  'deleted'`, `auth_subject` = the row's ID. Until then an old token (it lives an hour) finds the emptied row and gets
+  401, instead of creating a new account from its e-mail.
+- Grants: SELECT on key and filter columns only, `calls.vapi_call_id` and the user's issuer and subject; DELETE on the
+  tables above; UPDATE of the user row with check "deleted and emptied". Policies show only rows of due users (`users`:
+  due or `deleted`, because PostgreSQL applies the SELECT policy to the new row of an UPDATE that reads it), and
+  `vehicles`/`vehicle_snapshots` only of a due user's **personal** workspace. It reads no text column.
+- `vehicle_snapshots_immutable` lets one thing through: a DELETE while `current_user` is `carvis_maintenance`. UPDATE and
+  TRUNCATE stay refused for every role.
+
+The catalog check (`db/catalog.py`) pins the role, its grants and policies, the seven functions' bodies and ACLs, the
+trigger and the snapshot guard; before 0019 it refuses each of them. The migration refuses while any user is not
+`active`, in both directions.
+
+The identity provider's record is deleted by the API process with an admin key, not by the database: see
+[09](09-deployment-operations.md) "Account purge" for the credential and why it is the narrowest available (owner,
+2026-12-18, condition 8).
 
 Export (`GET /v1/me/export`, B8d) returns what the server holds about the user, in one snapshot: profile, workspaces with the
 user's role, the vehicles of the personal workspace, snapshots, conversations, calls, and turns with evidence and feedback.
