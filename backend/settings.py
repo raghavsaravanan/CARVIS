@@ -337,11 +337,7 @@ def load_settings() -> Settings:
     decoder = load_decoder_settings(environment)
     feedback_comments = load_feedback_comments(environment)
     brain_pin = load_brain_pin()
-    return Settings(environment=environment, database_status=status, database_url=url,
-                    local_defaults=local_defaults, auth=auth, decoder=decoder, feedback_comments=feedback_comments,
-                    brain_pin=brain_pin)
-
     identity_eraser = load_identity_eraser(environment, auth)
     return Settings(environment=environment, database_status=status, database_url=url,
                     local_defaults=local_defaults, auth=auth, decoder=decoder, feedback_comments=feedback_comments,
-                    identity_eraser=identity_eraser)
+                    brain_pin=brain_pin, identity_eraser=identity_eraser)
