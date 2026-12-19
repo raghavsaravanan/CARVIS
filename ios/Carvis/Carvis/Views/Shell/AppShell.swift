@@ -8,6 +8,8 @@ import SwiftUI
 struct AppShell<Workspace: View>: View {
     var role: ShellRole = .technician
     @Binding var selection: ShellTab
+    /// The signed-in Garage (M4-4); nil keeps the pending state of the local mode.
+    var garage: (() -> AnyView)?
     @ViewBuilder var workspace: () -> Workspace
     @State private var requestedView: ShellView = .manageShop
 
@@ -23,6 +25,14 @@ struct AppShell<Workspace: View>: View {
         .tint(CarvisColor.text)
     }
 
+    private var localGarage: some View {
+        PendingDestination(
+            title: "Garage",
+            message: "Your signed-in Garage, with VIN decoding and vehicle confirmation, comes with CARVIS "
+                + "accounts. Until then, set your car from Workspace."
+        )
+    }
+
     @ViewBuilder
     private func content(for tab: ShellTab) -> some View {
         switch tab {
@@ -31,11 +41,11 @@ struct AppShell<Workspace: View>: View {
         case .call:
             CallView()
         case .garage:
-            PendingDestination(
-                title: "Garage",
-                message: "Your signed-in Garage, with VIN decoding and vehicle confirmation, comes with CARVIS "
-                    + "accounts. Until then, set your car from Workspace."
-            )
+            if let garage {
+                garage()
+            } else {
+                localGarage
+            }
         case .history:
             PendingDestination(
                 title: "History",

@@ -14,6 +14,8 @@ struct ContentView: View {
     @State private var tab: ShellTab = Self.initialTab
     /// Present only when the build configures CARVIS accounts.
     @State private var account: SessionStore?
+    /// The signed-in Garage of the selected workspace; replaced when the workspace changes.
+    @State private var garage: GarageStore?
     @Namespace private var zoom
 
     init() {
@@ -63,8 +65,10 @@ struct ContentView: View {
     private func accountRoot(_ store: SessionStore) -> some View {
         Group {
             if store.isReady {
-                AppShell(role: store.role, selection: $tab) {
-                    AccountWorkspaceHome(store: store)
+                AppShell(role: store.role, selection: $tab, garage: garage.map { garage in
+                    { AnyView(GarageView(store: garage, simulated: store.selectedWorkspace?.simulated == true)) }
+                }) {
+                    AccountWorkspaceHome(store: store, garage: garage) { tab = .garage }
                 }
                 .environment(assistant)
                 .safeAreaInset(edge: .bottom) {
@@ -78,6 +82,9 @@ struct ContentView: View {
             }
         }
         .task { await store.start() }
+        .onChange(of: store.isReady ? store.selectedWorkspaceID : nil, initial: true) { _, workspace in
+            garage = workspace == nil ? nil : GarageStore(session: store)
+        }
         .onChange(of: store.role) { _, _ in tab = .workspace }
         .preferredColorScheme(.light)
     }

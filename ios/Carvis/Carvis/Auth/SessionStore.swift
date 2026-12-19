@@ -169,6 +169,10 @@ final class SessionStore {
         coverageAcknowledged = false
         canRetryAccount = false
         defaults.removeObject(forKey: Self.selectionKey)
+        // The active vehicle (IDs only) belongs to this user's session on this device.
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("carvis.activeVehicle.") {
+            defaults.removeObject(forKey: key)
+        }
         phase = .signedOut(message: message)
         // The screens are gone before the issuer is told (best effort, up to its timeout).
         if let access { Task { [auth] in await auth.revoke(access) } }

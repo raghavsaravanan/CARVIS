@@ -372,6 +372,8 @@ private struct CoverageGroup: View {
 /// Jobs and vehicles arrive with M4-4 and M4-9.
 struct AccountWorkspaceHome: View {
     let store: SessionStore
+    var garage: GarageStore?
+    var openGarage: () -> Void = {}
     @State private var showProfile = false
 
     var body: some View {
@@ -381,11 +383,23 @@ struct AccountWorkspaceHome: View {
                     CarvisScreenHeader(title: "Ready for work", subtitle: workspaceLine)
                     ProfileButton(name: store.me?.displayName ?? store.me?.email) { showProfile = true }
                 }
+                if let vehicle = garage?.activeVehicle {
+                    CarvisCard(title: vehicle.title, detail: vehicle.summary, status: "Active vehicle · Confirmed")
+                    Button("Change vehicle", action: openGarage)
+                        .buttonStyle(.carvisSecondary)
+                } else {
+                    CarvisCard(title: "No vehicle selected",
+                               detail: "Choose and confirm the vehicle in your bay before you ask about it.")
+                    Button("Choose vehicle", action: openGarage)
+                        .buttonStyle(.carvisPrimary)
+                }
                 CarvisCard(title: "Jobs",
                            detail: "Jobs for this workspace arrive in a coming update. Use Call to ask about a vehicle.")
             }
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showProfile) { ProfileSheet(store: store) }
+            .task(id: garage.map(ObjectIdentifier.init)) { await garage?.reload() }
+            .refreshable { await garage?.reload() }
         }
     }
 

@@ -106,9 +106,14 @@ Only the public project URL and the publishable key are in the app; the backend 
 - After sign-in: choose a workspace (Figma P02; "Simulated data only" when the server says so), then read what CARVIS
   covers there (P02b, from `GET /v1/coverage`). The shell's tabs follow the membership role: owner and admin manage,
   member works. Signing out or switching workspace ends any call first.
-- Not yet on `/v1`: Garage (M4-4), Call (M4-6), History (M4-7). The deletion status after a 401 comes with M4-7.
+- Garage (`Garage/`, M4-4; Figma P03–P06): the workspace's vehicles, adding by VIN or manually, editing,
+  confirming, archiving and restoring. A VIN decode only fills the form; the technician reviews and saves it, and
+  empty values stay unknown. Confirming sends the version on screen and makes that snapshot the active vehicle on
+  this device. Any edit or restore needs a new confirmation. Each 409 says what happened, and a version conflict
+  reloads the vehicle, so the technician confirms what they now see. An existing VIN offers to open that vehicle.
+- Not yet on `/v1`: Call (M4-6), History (M4-7). The deletion status after a 401 comes with M4-7.
 
-Pure checks: `ios/Tests/V1ContractTests.swift` (in `scripts/verify.sh` and CI).
+Pure checks: `ios/Tests/V1ContractTests.swift` and `ios/Tests/GarageTests.swift` (in `scripts/verify.sh` and CI).
 
 ## Dashboard
 
