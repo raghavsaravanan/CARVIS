@@ -174,7 +174,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: ci-scratch-only
         ports:
@@ -198,6 +198,24 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install backend dependencies
         run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Install the PostgreSQL 17 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The runner's PostgreSQL 16 pg_dump refuses the 17 server, so install the 17 client from the PGDG apt
+          # repository. Its signing key is pinned by sha256 and fingerprint before apt trusts it.
+          curl -fsSL --retry 3 -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc" | sha256sum -c -
+          fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+          sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "${GITHUB_PATH}"
+          [[ "$(/usr/lib/postgresql/17/bin/pg_dump --version)" == *" 17."* ]]
       - name: Run database tests
         run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-1)
       - name: No test skipped, errored or missing
@@ -212,7 +230,7 @@ jobs:
           psql "${admin}" -v ON_ERROR_STOP=1 -qc "CREATE DATABASE carvis_ci OWNER ci_migrator"
           export CARVIS_MIGRATION_DATABASE_URL="postgresql://ci_migrator:ci-scratch-only@127.0.0.1:5432/carvis_ci"
           db="postgresql://postgres:ci-scratch-only@127.0.0.1:5432/carvis_ci"
-          # pg_dump 16.10+ writes a random \restrict key per dump; drop those lines before comparing.
+          # pg_dump 17.6+ (and 16.10+) writes a random \restrict key per dump; drop those lines before comparing.
           dump() { pg_dump --schema-only "${db}" | grep -v -E '^\\(un)?restrict '; }
           python -m alembic -c migrations/alembic.ini upgrade head
           dump > /tmp/schema-first.sql
@@ -234,7 +252,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: ci-scratch-only
         ports:
@@ -258,6 +276,24 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install backend dependencies
         run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Install the PostgreSQL 17 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The runner's PostgreSQL 16 pg_dump refuses the 17 server, so install the 17 client from the PGDG apt
+          # repository. Its signing key is pinned by sha256 and fingerprint before apt trusts it.
+          curl -fsSL --retry 3 -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc" | sha256sum -c -
+          fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+          sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "${GITHUB_PATH}"
+          [[ "$(/usr/lib/postgresql/17/bin/pg_dump --version)" == *" 17."* ]]
       - name: Run database tests
         run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-2)
       - name: No test skipped, errored or missing
@@ -271,7 +307,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: ci-scratch-only
         ports:
@@ -295,6 +331,24 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install backend dependencies
         run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Install the PostgreSQL 17 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The runner's PostgreSQL 16 pg_dump refuses the 17 server, so install the 17 client from the PGDG apt
+          # repository. Its signing key is pinned by sha256 and fingerprint before apt trusts it.
+          curl -fsSL --retry 3 -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc" | sha256sum -c -
+          fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+          sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "${GITHUB_PATH}"
+          [[ "$(/usr/lib/postgresql/17/bin/pg_dump --version)" == *" 17."* ]]
       - name: Run database tests
         run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-3)
       - name: No test skipped, errored or missing
@@ -308,7 +362,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: ci-scratch-only
         ports:
@@ -332,6 +386,24 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install backend dependencies
         run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Install the PostgreSQL 17 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The runner's PostgreSQL 16 pg_dump refuses the 17 server, so install the 17 client from the PGDG apt
+          # repository. Its signing key is pinned by sha256 and fingerprint before apt trusts it.
+          curl -fsSL --retry 3 -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc" | sha256sum -c -
+          fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+          sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "${GITHUB_PATH}"
+          [[ "$(/usr/lib/postgresql/17/bin/pg_dump --version)" == *" 17."* ]]
       - name: Run database tests
         run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-4)
       - name: No test skipped, errored or missing
@@ -345,7 +417,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: ci-scratch-only
         ports:
@@ -369,6 +441,24 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install backend dependencies
         run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Install the PostgreSQL 17 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The runner's PostgreSQL 16 pg_dump refuses the 17 server, so install the 17 client from the PGDG apt
+          # repository. Its signing key is pinned by sha256 and fingerprint before apt trusts it.
+          curl -fsSL --retry 3 -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc" | sha256sum -c -
+          fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+          sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "${GITHUB_PATH}"
+          [[ "$(/usr/lib/postgresql/17/bin/pg_dump --version)" == *" 17."* ]]
       - name: Run database tests
         run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-5)
       - name: No test skipped, errored or missing
@@ -382,7 +472,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: ci-scratch-only
         ports:
@@ -406,6 +496,24 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install backend dependencies
         run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Install the PostgreSQL 17 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The runner's PostgreSQL 16 pg_dump refuses the 17 server, so install the 17 client from the PGDG apt
+          # repository. Its signing key is pinned by sha256 and fingerprint before apt trusts it.
+          curl -fsSL --retry 3 -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc" | sha256sum -c -
+          fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+          sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "${GITHUB_PATH}"
+          [[ "$(/usr/lib/postgresql/17/bin/pg_dump --version)" == *" 17."* ]]
       - name: Run database tests
         run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-6)
       - name: No test skipped, errored or missing
@@ -419,7 +527,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: ci-scratch-only
         ports:
@@ -443,6 +551,24 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install backend dependencies
         run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Install the PostgreSQL 17 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The runner's PostgreSQL 16 pg_dump refuses the 17 server, so install the 17 client from the PGDG apt
+          # repository. Its signing key is pinned by sha256 and fingerprint before apt trusts it.
+          curl -fsSL --retry 3 -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc" | sha256sum -c -
+          fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+          sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "${GITHUB_PATH}"
+          [[ "$(/usr/lib/postgresql/17/bin/pg_dump --version)" == *" 17."* ]]
       - name: Run database tests
         run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-7)
       - name: No test skipped, errored or missing
@@ -456,7 +582,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: ci-scratch-only
         ports:
@@ -480,6 +606,24 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install backend dependencies
         run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Install the PostgreSQL 17 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The runner's PostgreSQL 16 pg_dump refuses the 17 server, so install the 17 client from the PGDG apt
+          # repository. Its signing key is pinned by sha256 and fingerprint before apt trusts it.
+          curl -fsSL --retry 3 -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc" | sha256sum -c -
+          fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+          sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "${GITHUB_PATH}"
+          [[ "$(/usr/lib/postgresql/17/bin/pg_dump --version)" == *" 17."* ]]
       - name: Run database tests
         run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-8)
       - name: No test skipped, errored or missing
@@ -493,7 +637,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: ci-scratch-only
         ports:
@@ -517,6 +661,24 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install backend dependencies
         run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Install the PostgreSQL 17 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The runner's PostgreSQL 16 pg_dump refuses the 17 server, so install the 17 client from the PGDG apt
+          # repository. Its signing key is pinned by sha256 and fingerprint before apt trusts it.
+          curl -fsSL --retry 3 -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc" | sha256sum -c -
+          fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+          sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "${GITHUB_PATH}"
+          [[ "$(/usr/lib/postgresql/17/bin/pg_dump --version)" == *" 17."* ]]
       - name: Run database tests
         run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-9)
       - name: No test skipped, errored or missing
@@ -530,7 +692,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: ci-scratch-only
         ports:
@@ -554,6 +716,24 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install backend dependencies
         run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Install the PostgreSQL 17 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The runner's PostgreSQL 16 pg_dump refuses the 17 server, so install the 17 client from the PGDG apt
+          # repository. Its signing key is pinned by sha256 and fingerprint before apt trusts it.
+          curl -fsSL --retry 3 -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc" | sha256sum -c -
+          fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+          sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "${GITHUB_PATH}"
+          [[ "$(/usr/lib/postgresql/17/bin/pg_dump --version)" == *" 17."* ]]
       - name: Run database tests
         run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-10)
       - name: No test skipped, errored or missing
@@ -567,7 +747,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: ci-scratch-only
         ports:
@@ -591,6 +771,24 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install backend dependencies
         run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Install the PostgreSQL 17 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The runner's PostgreSQL 16 pg_dump refuses the 17 server, so install the 17 client from the PGDG apt
+          # repository. Its signing key is pinned by sha256 and fingerprint before apt trusts it.
+          curl -fsSL --retry 3 -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc" | sha256sum -c -
+          fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+          sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "${GITHUB_PATH}"
+          [[ "$(/usr/lib/postgresql/17/bin/pg_dump --version)" == *" 17."* ]]
       - name: Run database tests
         run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-11)
       - name: No test skipped, errored or missing
@@ -604,7 +802,7 @@ jobs:
     timeout-minutes: 15
     services:
       postgres:
-        image: postgres:16@sha256:3950ad7c3148ca2175ef1b6c36c9efbf78957ae8fbe8b3a5d7c35af50500382f
+        image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         env:
           POSTGRES_PASSWORD: ci-scratch-only
         ports:
@@ -628,6 +826,24 @@ jobs:
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install backend dependencies
         run: python -m pip install --disable-pip-version-check --require-hashes -r backend/requirements-dev.txt
+      - name: Install the PostgreSQL 17 client
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The runner's PostgreSQL 16 pg_dump refuses the 17 server, so install the 17 client from the PGDG apt
+          # repository. Its signing key is pinned by sha256 and fingerprint before apt trusts it.
+          curl -fsSL --retry 3 -o /tmp/pgdg.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc" | sha256sum -c -
+          fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
+          test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
+          sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          . /etc/os-release
+          echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends postgresql-client-17
+          echo /usr/lib/postgresql/17/bin >> "${GITHUB_PATH}"
+          [[ "$(/usr/lib/postgresql/17/bin/pg_dump --version)" == *" 17."* ]]
       - name: Run database tests
         run: python -m pytest -q --junitxml=/tmp/junit.xml $(python scripts/ci-plan.py shard db-12)
       - name: No test skipped, errored or missing
