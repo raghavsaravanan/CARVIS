@@ -244,12 +244,13 @@ def test_response_keys_are_exactly_the_published_ones(scratch, login, people):
     assert all(item["simulated"] is False for item in detail["turns"]["items"])
     assert set(detail["turns"]) == {"items", "next_cursor"} and set(detail["turns"]["items"][0]) == turn_keys
     assert set(turn) == turn_keys | {"vehicle"}
-    assert set(turn["evidence"][0]) == {"ordinal", "evidence_id", "version", "status"}
+    provenance = {"title", "publisher", "revision", "page", "section", "table", "conditions"}  # M4-2, additive
+    assert set(turn["evidence"][0]) == {"ordinal", "evidence_id", "version", "status"} | provenance
     schemas = v1_openapi()["components"]["schemas"]
     assert set(schemas["ConversationSummary"]["properties"]) == summary
     assert set(schemas["Turn"]["properties"]) == turn_keys
     assert set(schemas["TurnDetail"]["properties"]) == turn_keys | {"vehicle"}
-    assert set(schemas["EvidenceItem"]["properties"]) == {"ordinal", "evidence_id", "version", "status"}
+    assert set(schemas["CitedEvidence"]["properties"]) == {"ordinal", "evidence_id", "version", "status"} | provenance
     rendered = json.dumps([listed, detail, turn])
     for absent in ("work_component", "brakes", "pending_question", "Pending?", "tool_call_id", "call_id",
                    "latency_ms", "state_version", "digest", DIGEST, "created_xact", "response"):

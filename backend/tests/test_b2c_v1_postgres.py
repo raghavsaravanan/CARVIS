@@ -25,11 +25,18 @@ from auth.tokens import TokenVerifier
 from db.context import SET_APP_ROLE, create_request_session_factory
 from tests.test_b1_migrations import _sql, _url, admin_url, scratch  # noqa: F401
 from tests.test_b2a_jwt import AUDIENCE, ISSUER, JWKS_URL, FakeIssuer, claims, default_keys, sign
-from tests.test_b2a_migrations import migrator  # noqa: F401
-from tests.test_b2b1_identity import head, login  # noqa: F401
+from tests.test_b2a_migrations import migrator, ok, run_alembic  # noqa: F401
+from tests.test_b2b1_identity import login  # noqa: F401
 from tests.test_b2b2_context import captured, clean, raw_state
 
 RUNTIME = "b1_runtime"
+HEAD = "0011_knowledge"  # GET /v1/workspaces reads the synthetic marker of 0011 (M4-2)
+
+
+@pytest.fixture
+def head(scratch, migrator):  # noqa: F811
+    ok(run_alembic(migrator, "upgrade", HEAD))
+    return migrator
 STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
 

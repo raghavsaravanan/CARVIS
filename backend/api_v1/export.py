@@ -130,6 +130,7 @@ class ExportCall(BaseModel):
 
 
 class ExportTurn(Turn):
+    evidence: list[EvidenceItem]  # as recorded; the provenance of turn reads (M4-2) is not the caller's data
     call_id: uuid.UUID
     seq: int
     tool_call_id: str
