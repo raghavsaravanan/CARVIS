@@ -219,8 +219,16 @@ publish the coverage manifest; monitor gaps and supersede or withdraw.
   maps words with B7d's reviewed list and tokenizer (`brain.terms`: a text resolves whole or not at all) and extracts
   typed records into the same draft file (`brain.extract`), never across a page break and never with a guessed value,
   variant or step link. The content contract reads limits (`max.`, `min.`, `≤`, `≥`) and torque-then-torque-or-angle
-  sequences (`20 N·m + 90°`); every neighbouring form stays refused. One fragment still serves one table row. Query
-  normalization is unchanged: what both sides share is the term list and its tokenizer.
+  sequences (`20 N·m + 90°`); every neighbouring form stays refused. Every text of the source (section, table, excerpt,
+  header and value column) and the value may hold only ASCII and a few unit and sign characters, so no lookalike such
+  as Cyrillic `mах`, a fullwidth `Ｆｉｎａｌ` header or `90º` hides a limit word, a stage word or an angle; it also
+  refuses a negation beside the value (`not max. 12 mm`), `nm` with a lowercase `n` (only `N` names newton metres) and
+  a torque or sequence beside a further stage (an angle or a stage word in its row, or a stage word in its excerpt). The
+  stage words are built from the prose check's vocabulary: every number word (`first`, `a quarter`, `twice`) and every
+  turn word (`turn`, `rotation`, `revolution`, `click`, `twist`). These lists are a net, not proof: headers are not read
+  for limit words or negations, and plain-ASCII stage markers without a stage word (`+ 90`, `90 grad`) pass them. One
+  fragment still serves one table row. Query normalization is unchanged: what both sides share is the term list and its
+  tokenizer.
 - The original source is the evidence, not the generated extraction. Synthetic fixtures are never
   published to a real pilot scope.
 - **Stage S synthetic evidence (PRD P-09, §14.0; owner direction 2026-11-24).** Synthetic evidence may be
