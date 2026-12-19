@@ -275,6 +275,127 @@
         "title": "CallStarted",
         "type": "object"
       },
+      "CitedEvidence": {
+        "description": "An item of a turn read, with the provenance of the cited record version (M4-2, additive). Every field is null when\nit is not known for exactly that version: the version or digest does not match, the record is not in a scope of the\nturn's workspace, or the source was removed (0018). ``section``, ``table`` and ``conditions`` are the source's words,\nso they are null unless the source's rights allow excerpts. ``status`` is unchanged: never ``verified``.",
+        "properties": {
+          "conditions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conditions"
+          },
+          "evidence_id": {
+            "format": "uuid",
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "ordinal": {
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "page": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page"
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "status": {
+            "enum": [
+              "unresolved",
+              "simulated"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "table": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ordinal",
+          "evidence_id",
+          "version",
+          "status",
+          "title",
+          "publisher",
+          "revision",
+          "page",
+          "section",
+          "table",
+          "conditions"
+        ],
+        "title": "CitedEvidence",
+        "type": "object"
+      },
       "ConversationCreate": {
         "additionalProperties": false,
         "properties": {
@@ -480,6 +601,259 @@
           "simulated"
         ],
         "title": "ConversationSummary",
+        "type": "object"
+      },
+      "Coverage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CoverageItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "Coverage",
+        "type": "object"
+      },
+      "CoverageItem": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "specification",
+              "procedure"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/CoveredSubject"
+          },
+          "vehicle": {
+            "$ref": "#/components/schemas/CoveredVehicle"
+          }
+        },
+        "required": [
+          "vehicle",
+          "kind",
+          "subject",
+          "simulated"
+        ],
+        "title": "CoverageItem",
+        "type": "object"
+      },
+      "CoveredSubject": {
+        "properties": {
+          "axle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Axle"
+          },
+          "component": {
+            "title": "Component",
+            "type": "string"
+          },
+          "depth": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depth"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "property": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Property"
+          },
+          "side": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side"
+          }
+        },
+        "required": [
+          "component"
+        ],
+        "title": "CoveredSubject",
+        "type": "object"
+      },
+      "CoveredVehicle": {
+        "description": "Vocabulary keys. A variant that is null is not restricted by the source.",
+        "properties": {
+          "drivetrain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Drivetrain"
+          },
+          "engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine"
+          },
+          "make": {
+            "title": "Make",
+            "type": "string"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "production_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Production From"
+          },
+          "production_plant": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Production Plant"
+          },
+          "production_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Production To"
+          },
+          "transmission": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transmission"
+          },
+          "trim": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trim"
+          },
+          "wheel_size": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wheel Size"
+          },
+          "year_from": {
+            "title": "Year From",
+            "type": "integer"
+          },
+          "year_to": {
+            "title": "Year To",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "make",
+          "model",
+          "year_from",
+          "year_to"
+        ],
+        "title": "CoveredVehicle",
         "type": "object"
       },
       "DecodeProposalBody": {
@@ -1496,6 +1870,54 @@
         "title": "KnownProductionDate",
         "type": "object"
       },
+      "ListedWorkspace": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "personal",
+              "shop"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "owner",
+              "admin",
+              "member"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "simulated": {
+            "title": "Simulated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "role",
+          "created_at",
+          "simulated"
+        ],
+        "title": "ListedWorkspace",
+        "type": "object"
+      },
       "Me": {
         "properties": {
           "created_at": {
@@ -1698,7 +2120,7 @@
           },
           "evidence": {
             "items": {
-              "$ref": "#/components/schemas/EvidenceItem"
+              "$ref": "#/components/schemas/CitedEvidence"
             },
             "title": "Evidence",
             "type": "array"
@@ -1799,7 +2221,7 @@
           },
           "evidence": {
             "items": {
-              "$ref": "#/components/schemas/EvidenceItem"
+              "$ref": "#/components/schemas/CitedEvidence"
             },
             "title": "Evidence",
             "type": "array"
@@ -2222,54 +2644,11 @@
         "title": "VersionBody",
         "type": "object"
       },
-      "Workspace": {
-        "properties": {
-          "created_at": {
-            "title": "Created At",
-            "type": "string"
-          },
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "personal",
-              "shop"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "role": {
-            "enum": [
-              "owner",
-              "admin",
-              "member"
-            ],
-            "title": "Role",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "kind",
-          "name",
-          "role",
-          "created_at"
-        ],
-        "title": "Workspace",
-        "type": "object"
-      },
       "WorkspacePage": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/Workspace"
+              "$ref": "#/components/schemas/ListedWorkspace"
             },
             "title": "Items",
             "type": "array"
@@ -3009,6 +3388,101 @@
           }
         ],
         "summary": "Start a call in your open conversation"
+      }
+    },
+    "/v1/coverage": {
+      "get": {
+        "description": "The vehicles and question subjects for which the selected workspace's own Brain holds servable evidence. `simulated` items are synthetic (Stage S). An empty list is a valid answer. Being listed is not a promise that every question is answered.",
+        "operationId": "get_coverage",
+        "parameters": [
+          {
+            "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+            "in": "header",
+            "name": "X-Workspace-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Workspace to act in (a UUID of one of your workspaces); absent means your personal workspace. Send at most once.",
+              "title": "X-Workspace-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Coverage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or unacceptable credentials"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "X-Workspace-Id is not one of your workspaces"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid X-Workspace-Id"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Temporarily unavailable (retryable)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "What CARVIS can answer in the selected workspace"
       }
     },
     "/v1/me": {
