@@ -173,8 +173,9 @@ class V1Runtime:
     # The version 2 ingress: a vapi.client.VapiClient. No setting builds one before live validation (M2 B5e); until then
     # only tests set it. Without it a call can be neither started nor bound, and /vapi-tool is the legacy handler.
     vapi: object | None = None
-    # The head that the Brain's answers expect (CARVIS_BRAIN_PIN; protocol 13, section 1). No setting fills it before B7f;
-    # until then only tests set it. Without it every question of a synthetic workspace is brain_unavailable (S0).
+    # The head that the Brain's answers expect: CARVIS_BRAIN_PIN (settings.load_brain_pin; protocol 13, section 1), the switch
+    # of B7f, off by default. Without it every question of a synthetic workspace is brain_unavailable (S0). It is used only by
+    # version 2 of /vapi-tool, which needs ``vapi`` above (B5e).
     brain_pin: str | None = None
 
     async def close(self) -> None:
@@ -195,6 +196,7 @@ def build_v1_runtime(settings) -> V1Runtime:
 
     runtime = V1Runtime(settings.environment, None, None, None,
                         feedback_comments=getattr(settings, "feedback_comments", False))
+    runtime.brain_pin = getattr(settings, "brain_pin", None)
     if settings.auth.configured:
         client = httpx.AsyncClient(trust_env=False, follow_redirects=False)
         runtime.closers.append(client.aclose)

@@ -29,11 +29,17 @@ value is ``legacy``, the default; anything else, ``v2`` included, refuses boot i
 
 M2 B8b adds ``CARVIS_FEEDBACK_COMMENTS``, ``on`` or ``off`` (the default): whether a feedback report may hold a comment.
 Any other value refuses boot outside local and means ``off`` in local.
+
+M2 B7f adds ``CARVIS_BRAIN_PIN``, the switch of the Brain's answers (protocol 13, section 1: "No pin: no technical answers").
+Unset or blank is off, the default. Otherwise it must be the 64 lowercase hexadecimal digits that ``brain.updates pin``
+shows; any other value refuses boot in every environment, so a mistyped pin never looks like a switch that is off. The pin
+alone activates nothing that is live: the Brain answers only on version 2 of ``/vapi-tool``, which needs B5e.
 """
 
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Literal, Mapping
 from urllib.parse import urlsplit
@@ -179,6 +185,8 @@ VIN_DECODER_ENV = "CARVIS_VIN_DECODER"
 VPIC_BASE_URL_ENV = "CARVIS_VPIC_BASE_URL"
 VAPI_INGRESS_ENV = "CARVIS_VAPI_INGRESS"
 FEEDBACK_COMMENTS_ENV = "CARVIS_FEEDBACK_COMMENTS"
+BRAIN_PIN_ENV = "CARVIS_BRAIN_PIN"
+BRAIN_PIN = re.compile(r"[0-9a-f]{64}")
 
 
 class DecoderConfigurationError(RuntimeError):
@@ -243,6 +251,20 @@ def load_feedback_comments(environment: str, environ: Mapping[str, str] | None =
     return value == "on"
 
 
+class BrainConfigurationError(RuntimeError):
+    """The Brain's pin is not one. Names the setting only."""
+
+
+def load_brain_pin(environ: Mapping[str, str] | None = None) -> str | None:
+    """The pin, or ``None``: off. A value that is not a pin refuses boot in every environment."""
+    environ = os.environ if environ is None else environ
+    value = (environ.get(BRAIN_PIN_ENV) or "").strip()
+    if not value:
+        return None
+    if BRAIN_PIN.fullmatch(value) is None:
+        raise BrainConfigurationError(f"{BRAIN_PIN_ENV} must be unset or the 64 lowercase hexadecimal digits of a head.")
+    return value
+
 IDENTITY_ADMIN_KEY_ENV = "CARVIS_IDENTITY_ADMIN_KEY"
 _KEY_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~+/=")
 
@@ -294,6 +316,8 @@ class Settings:
     auth: AuthSettings = AuthSettings("unconfigured")
     decoder: DecoderSettings = DecoderSettings("none")
     feedback_comments: bool = False
+    brain_pin: str | None = None  # off
+
     identity_eraser: IdentityEraserSettings | None = field(default=None, repr=False)  # M2 B8c
 
     @property
@@ -312,6 +336,11 @@ def load_settings() -> Settings:
     auth = load_auth_settings(environment)
     decoder = load_decoder_settings(environment)
     feedback_comments = load_feedback_comments(environment)
+    brain_pin = load_brain_pin()
+    return Settings(environment=environment, database_status=status, database_url=url,
+                    local_defaults=local_defaults, auth=auth, decoder=decoder, feedback_comments=feedback_comments,
+                    brain_pin=brain_pin)
+
     identity_eraser = load_identity_eraser(environment, auth)
     return Settings(environment=environment, database_status=status, database_url=url,
                     local_defaults=local_defaults, auth=auth, decoder=decoder, feedback_comments=feedback_comments,

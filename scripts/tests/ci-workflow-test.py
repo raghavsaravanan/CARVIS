@@ -31,6 +31,16 @@ CONDITIONS = {"lockfile": "needs.plan.outputs.lockfile == 'true'", "unit": "need
               **{shard: "needs.plan.outputs.backend == 'true'" for shard in DB_SHARDS},
               "swift": "needs.plan.outputs.ios == 'true'",
               "spacetimedb": "needs.plan.outputs.spacetimedb == 'true'"}
+# CI's database matches Supabase staging and production (PostgreSQL 17), with a pg_dump that can read it.
+POSTGRES_IMAGE = "postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49"
+CLIENT_STEP = "Install the PostgreSQL 17 client"
+CLIENT_NEEDLES = ("0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc\" | sha256sum -c",
+                  "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8", "postgresql-client-17",
+                  "/usr/lib/postgresql/17/bin >> \"${GITHUB_PATH}\"", "set -euo pipefail",
+                  "test \"${fingerprints}\" = \"B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8\"",
+                  "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main",
+                  "sudo rm -f /etc/apt/sources.list.d/*pgdg*",
+                  "[[ \"$(/usr/lib/postgresql/17/bin/pg_dump --version)\" == *\" 17.\"* ]]")
 
 
 def problems(workflow: dict) -> list[str]:
@@ -104,13 +114,23 @@ def problems(workflow: dict) -> list[str]:
         env = job.get("env") or {}
         if "postgres" not in (job.get("services") or {}):
             found.append(f"{shard} needs its own postgres service")
+        elif (job["services"]["postgres"] or {}).get("image") != POSTGRES_IMAGE:
+            found.append(f"{shard} postgres service must be {POSTGRES_IMAGE}")
+        names = [step.get("name") for step in job.get("steps") or []]
+        client = [step for step in job.get("steps") or [] if step.get("name") == CLIENT_STEP]
+        tests_at = next((i for i, step in enumerate(job.get("steps") or []) if f"ci-plan.py shard {shard}" in
+                         (step.get("run") or "")), None)
+        if len(client) != 1 or tests_at is None or names.index(CLIENT_STEP) > tests_at:
+            found.append(f"{shard} must install the PostgreSQL 17 client once, before its tests")
+        elif not all(needle in (client[0].get("run") or "") for needle in CLIENT_NEEDLES):
+            found.append(f"{shard}: the client step must check the PGDG key and put the 17 client first on PATH")
         if env.get("CARVIS_REQUIRE_POSTGRES") != "1" or not env.get("CARVIS_TEST_POSTGRES_URL"):
             found.append(f"{shard} must set CARVIS_REQUIRE_POSTGRES=1 and CARVIS_TEST_POSTGRES_URL")
         steps = [step.get("run") or "" for step in job.get("steps") or []]
         if not any(f"ci-plan.py shard {shard}" in run for run in steps) or not any("ci-plan.py junit" in r for r in steps):
             found.append(f"{shard} must run its shard and the junit check")
-        common = [s for s in steps if "Migrations up" not in s and "alembic -c migrations" not in s]
-        normalized = [s.replace(shard, "db-N") for s in common]
+        common = [step for step in job.get("steps") or [] if "alembic -c migrations" not in (step.get("run") or "")]
+        normalized = [str(step).replace(shard, "db-N") for step in common]
         if reference is None:
             reference = normalized
         elif normalized != reference:

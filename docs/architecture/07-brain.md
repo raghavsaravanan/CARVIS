@@ -261,7 +261,8 @@ remains optional (V1 contract D-09).
   and displayed output and durably in turns, history, evidence cards and feedback; never shown as verified;
   never counted as coverage or as Stage R or C evidence. The owner approved this direction on 2026-12-11 (roadmap
   D-20). B7a-1 encodes the partition in the schema: an immutable marker on the workspace, scope, source and record, a reserved
-  fictional make, and `brain_scope_ids`, which never returns real and synthetic scopes together. Serving and labels come with B7e and B7f.
+  fictional make, and `brain_scope_ids`, which never returns real and synthetic scopes together. Serving and labels come with B7e and B7f: the spoken "Simulated data.", `"simulated": true` in the tool result, and in `/v1`
+  `simulated: true` on conversations and turns with evidence `status: simulated` ([05](05-api-v1.md)).
 
 ## Retrieval layers
 

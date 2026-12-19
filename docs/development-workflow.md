@@ -282,6 +282,8 @@ dependencies change. GitHub CI runs these checks without provider credentials or
   - `Hygiene` always runs.
   - The backend tests run as a unit job without PostgreSQL, plus twelve database shards, each on its own PostgreSQL
     service: `Backend tests (unit)` and `Backend tests (db-1)` to `(db-12)`.
+  - The database shards run PostgreSQL 17, matching Supabase staging and production, with the PostgreSQL 17 client
+    installed from the PGDG apt repository (signing key pinned by sha256 and fingerprint).
   - The rest are `Runtime lockfile`, `Swift tests` and `SpacetimeDB module typecheck`.
 - **Required checks:** `Backend and hygiene`, `Swift pure checks` and `SpacetimeDB typecheck` are gate jobs that
   always run (`scripts/ci-gate.py`). A gate passes only when every job it needs succeeded, or was skipped while the
