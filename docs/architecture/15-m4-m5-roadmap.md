@@ -119,14 +119,36 @@ the experiment measures this.
 (openWakeWord-class, Core ML) is the fallback if battery or false wakes fail the targets. It is a new dependency and
 would need an ADR. Commercial engines need a paid licence, which is excluded for now.
 
-**Background and locked-screen wake** is an M5 experiment, not a V1 promise.
+**Background and locked-screen wake** is the target experience (owner, 2026-12-19). Foreground Bay Mode is the first
+implementation, not the final design.
 
-**Targets, measured on a device in shop noise.** These are proposals for the owner:
+The voice architecture is not finalized until a physical-device investigation answers:
+- whether a capture started in the foreground survives backgrounding and screen lock with the `audio` background
+  mode;
+- how interruptions and route changes end the capture, and how the app recovers when reopened;
+- the battery and thermal cost;
+- the App Review position.
+
+The investigation is part of the M4-11 run sheet. Its runs need the owner's device and approval. Adding the `audio`
+background mode is a separate, reviewed change. V1 makes no background or lock-screen promise until the
+investigation passes.
+
+**Targets, measured on a device in shop noise.** The owner adopted these on 2026-12-19 as initial acceptance
+thresholds, to be revised from measurements, not as permanent limits:
 - false wakes: at most 1 per hour;
 - missed wakes: at most 10 %;
 - wake to listening: at most 1.5 s;
 - battery: at most 8 % per hour in standby;
 - no capture after "Off duty", sign-out, permission loss or an interruption.
+
+**Measured with particular attention** (owner, 2026-12-19):
+- workshop noise: air tools, compressors, radios, other voices;
+- Bluetooth headset behaviour: HFP connect and disconnect, switching routes mid-standby, headset buttons;
+- response latency;
+- battery consumption;
+- audio interruptions: phone calls, Siri, other apps, alarms.
+
+Live Vapi testing keeps its separate authorization (B5e).
 
 ## M4 packages (serialized pull requests)
 
