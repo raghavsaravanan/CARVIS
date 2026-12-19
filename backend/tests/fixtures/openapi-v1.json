@@ -2065,6 +2065,60 @@
         "title": "MemberPage",
         "type": "object"
       },
+      "QuestionAsk": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "QuestionAsk",
+        "type": "object"
+      },
+      "QuestionReply": {
+        "properties": {
+          "simulated": {
+            "description": "Always true: only a synthetic workspace is answered (Stage S).",
+            "title": "Simulated",
+            "type": "boolean"
+          },
+          "status": {
+            "description": "`answered`, or the refusal: `clarification`, `unsupported`, `incomplete`, `conflict`, `unverified` or `brain_unavailable`. Clients handle unknown values as a refusal.",
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "description": "What to show, exactly as it would be spoken; it begins with \"Simulated data.\"",
+            "title": "Text",
+            "type": "string"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Turn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The recorded turn whose text this is, with its evidence and provenance; null when the text is not a recorded turn's (a retry whose evaluation changed)."
+          }
+        },
+        "required": [
+          "status",
+          "text",
+          "simulated",
+          "turn"
+        ],
+        "title": "QuestionReply",
+        "type": "object"
+      },
       "Snapshot": {
         "properties": {
           "config": {
@@ -3412,6 +3466,140 @@
           }
         ],
         "summary": "Start a call in your open conversation"
+      }
+    },
+    "/v1/conversations/{conversation_id}/questions": {
+      "post": {
+        "description": "Answered by the same answer transaction as a spoken question, for the conversation's confirmed vehicle; only a synthetic workspace is answered (Stage S). `Idempotency-Key` is required: a retry is evaluated again and returns the recorded text only while it is still the same answer.",
+        "operationId": "ask_question",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional retry key: 1-128 of A-Z a-z 0-9 . _ : -, bare or as a quoted string. Send at most once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^([A-Za-z0-9._:-]{1,128}|\"[A-Za-z0-9._:-]{1,128}\")$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional retry key: 1-128 of A-Z a-z 0-9 . _ : -, bare or as a quoted string. Send at most once.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or unacceptable credentials"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown conversation, or not yours (one response)"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The conversation has ended, its vehicle was archived or has changed (`snapshot_stale`), a voice call is being connected or has lapsed (`call_in_progress`), or answers are not available in this workspace (`answers_unavailable`)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid body or Idempotency-Key, or the key was used for another question"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many questions"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Temporarily unavailable, or the answer was not sent in time; retry with the same Idempotency-Key"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Ask a typed question in your open conversation"
       }
     },
     "/v1/coverage": {
