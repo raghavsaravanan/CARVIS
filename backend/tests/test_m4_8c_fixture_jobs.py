@@ -175,13 +175,13 @@ def test_round_trip_and_catalog(scratch, migrator):  # noqa: F811
 def test_the_catalog_refuses_a_widened_loader_policy(prepared):
     """A loader policy that is not exactly 0023's is a violation (the catalog stays exact)."""
     assert violations(prepared.db_admin) == []
-    _sql(prepared.db_admin, "BEGIN", "ALTER POLICY vehicles_loader_lock ON carvis.vehicles WITH CHECK (true)",
-         "GRANT DELETE ON carvis.work_orders TO carvis_loader", "COMMIT")
+    _sql(prepared.db_admin, "BEGIN", "CREATE POLICY vehicles_loader_more ON carvis.vehicles FOR DELETE TO carvis_loader "
+                                     "USING (true)", "GRANT DELETE ON carvis.work_orders TO carvis_loader", "COMMIT")
     try:
-        assert {"policy:vehicles:vehicles_loader_lock", "table_privileges:carvis_loader:work_orders"} <= set(
+        assert {"unexpected_policy:vehicles:vehicles_loader_more", "table_privileges:carvis_loader:work_orders"} <= set(
             violations(prepared.db_admin))
     finally:
-        _sql(prepared.db_admin, "BEGIN", "ALTER POLICY vehicles_loader_lock ON carvis.vehicles WITH CHECK (false)",
+        _sql(prepared.db_admin, "BEGIN", "DROP POLICY vehicles_loader_more ON carvis.vehicles",
              "REVOKE DELETE ON carvis.work_orders FROM carvis_loader", "COMMIT")
     assert violations(prepared.db_admin) == []
 
@@ -406,6 +406,12 @@ def test_integrations_of_real_and_synthetic_workspaces(loader, world, shop):
     _sql(loader.db_admin, "BEGIN", f"INSERT INTO carvis.workspaces (id, kind, name, synthetic) VALUES ('{bare}', 'shop', "
                                    "'Bare', true)", f"INSERT INTO carvis.memberships VALUES ('{bare}', '{p['m']}', 'owner')",
          "COMMIT")
+    # A real shop's own (real) Brain scope makes no Brain available: only Stage S is.
+    real = str(uuid.uuid4())
+    _sql(loader.db_admin, "BEGIN", f"INSERT INTO carvis.workspaces (id, kind, name) VALUES ('{real}', 'shop', 'Scoped')",
+         f"INSERT INTO carvis.memberships VALUES ('{real}', '{p['o']}', 'owner')",
+         f"INSERT INTO carvis.brain_scopes (kind, workspace_id, synthetic) VALUES ('workspace', '{real}', false)", "COMMIT")
+    assert statuses(call(loader, "o", "GET", f"/v1/workspaces/{real}/integrations")) == REAL
     answers = calls(loader, *[(who, "GET", f"/v1/workspaces/{workspace}/integrations", {}, None) for who, workspace in (
         ("o", p["s1"]), ("t", p["s1"]), ("o", p["po"]), ("m", shop), ("t", shop), ("n", p["demo"]), ("m", bare))])
     real_owner, real_member, personal, fixture_manager, fixture_technician, demonstration, without_scope = answers
