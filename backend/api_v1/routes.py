@@ -1,9 +1,12 @@
-"""``GET /v1/me`` and ``GET /v1/workspaces`` (M2 B2c; contract: ``docs/architecture/05-api-v1.md``).
+"""``GET /v1/me``, ``PATCH /v1/me`` and ``GET /v1/workspaces`` (M2 B2c, M4-2b; contract: ``docs/architecture/05-api-v1.md``).
 
-Both routes are user-scoped: they read only the caller's own user row and memberships, inside the tenant unit of
+The routes are user-scoped: they reach only the caller's own user row and memberships, inside the tenant unit of
 work (RLS second layer) and with an explicit application filter on the caller's user ID. Caller-supplied
 identifiers (``user_id``, ``workspace_id``, ``shop_id``, ``X-Workspace-Id``) are ignored. Timestamps are UTC,
 ``YYYY-MM-DDTHH:MM:SSZ``. The workspace cursor is opaque to clients (base64url of the last item's 16 ID bytes).
+
+``PATCH /v1/me`` changes only the caller's display name. The database lets ``carvis_app`` update ``display_name`` and
+``updated_at`` of its own active row and nothing else (migration 0020, policy ``users_self_update``).
 """
 
 from __future__ import annotations
@@ -12,15 +15,16 @@ import base64
 import binascii
 import uuid
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy import bindparam, text
 from sqlalchemy.types import Integer, Uuid
 
-from api_v1.auth import Caller, current_caller, tenant
-from api_v1.errors import PREFIX, SERVER_ERROR, VALIDATION_FAILED, ApiError, ErrorEnvelope, v1_route_class
+from api_v1.auth import INVALID_TOKEN_CHALLENGE, Caller, current_caller, tenant
+from api_v1.errors import (PREFIX, SERVER_ERROR, UNAUTHORIZED, VALIDATION_FAILED, ApiError, ErrorEnvelope,
+                           v1_route_class)
 from request_limits import DEFAULT_BODY_LIMIT_BYTES, BodyLimit
 
 DEFAULT_LIMIT = 25
@@ -30,6 +34,7 @@ _ERRORS = {401: {"model": ErrorEnvelope, "description": "Missing or unacceptable
            500: {"model": ErrorEnvelope, "description": "Unexpected error"},
            503: {"model": ErrorEnvelope, "description": "Temporarily unavailable (retryable)"}}
 _ERRORS_WITH_QUERY = {**_ERRORS, 422: {"model": ErrorEnvelope, "description": "Invalid parameters"}}
+_ERRORS_WITH_BODY = {**_ERRORS, 422: {"model": ErrorEnvelope, "description": "Invalid body"}}
 
 # Router-level: every /v1 route requires the caller; FastAPI runs the dependency once per request.
 router = APIRouter(prefix=PREFIX, dependencies=[Depends(current_caller)],
@@ -40,6 +45,9 @@ ME_QUERY = text("SELECT u.id, u.email, u.display_name, u.created_at FROM carvis.
 _WORKSPACES = ("SELECT w.id, w.kind, w.name, m.role, w.created_at FROM carvis.memberships AS m "
                "JOIN carvis.workspaces AS w ON w.id = m.workspace_id WHERE m.user_id = :user_id{after} "
                "ORDER BY w.id LIMIT :rows")
+# The policy admits only the caller's own active row; no row back means the account is no longer active.
+SET_DISPLAY_NAME = text("UPDATE carvis.users AS u SET display_name = :display_name, updated_at = now() "
+                        "WHERE u.id = :user_id RETURNING u.id").bindparams(bindparam("user_id", type_=Uuid))
 WORKSPACES_QUERY = text(_WORKSPACES.format(after="")).bindparams(
     bindparam("user_id", type_=Uuid), bindparam("rows", type_=Integer))
 WORKSPACES_AFTER_QUERY = text(_WORKSPACES.format(after=" AND w.id > :after")).bindparams(
@@ -82,6 +90,22 @@ class Me(BaseModel):
     features: Features
 
 
+def _storable(value: str) -> str:
+    from api_v1.vehicles import storable_text  # imported late: the vehicles module imports this one
+
+    return storable_text(value)
+
+
+# Trimmed first (str_strip_whitespace), then 1 to 80 characters; 0004's CHECK allows 200.
+DisplayName = Annotated[str, Field(min_length=1, max_length=80, json_schema_extra={"pattern": "^[^\\u0000]*$"}),
+                        AfterValidator(_storable)]
+
+
+class MePatch(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    display_name: DisplayName | None  # required; null clears the name
+
+
 class Workspace(BaseModel):
     id: uuid.UUID
     kind: Literal["personal", "shop"]
@@ -101,6 +125,22 @@ async def get_me(request: Request, caller: Caller = Depends(current_caller)) -> 
         rows = (await session.execute(ME_QUERY, {"user_id": caller.user.user_id})).all()
     if len(rows) != 1:
         raise ApiError(SERVER_ERROR, "unhandled_error")  # the context invariant is broken; never guess a row
+    row = rows[0]
+    return Me(id=row.id, email=row.email, display_name=row.display_name, created_at=utc_timestamp(row.created_at),
+              features=Features(feedback_comment=caller.runtime.feedback_comments))
+
+
+@router.patch("/me", response_model=Me, responses=_ERRORS_WITH_BODY, operation_id="update_me",
+              summary="Change the caller's display name",
+              description="Only `display_name`: trimmed, 1 to 80 characters, or null to clear it. Answers as GET /v1/me.")
+async def update_me(body: MePatch, request: Request, caller: Caller = Depends(current_caller)) -> Me:
+    async with tenant(request, caller) as session:
+        changed = (await session.execute(SET_DISPLAY_NAME, {"display_name": body.display_name,
+                                                            "user_id": caller.user.user_id})).all()
+        if len(changed) != 1:
+            # The account stopped being active after the caller was admitted (for example a deletion just began).
+            raise ApiError(UNAUTHORIZED, "inactive_user", INVALID_TOKEN_CHALLENGE)
+        rows = (await session.execute(ME_QUERY, {"user_id": caller.user.user_id})).all()
     row = rows[0]
     return Me(id=row.id, email=row.email, display_name=row.display_name, created_at=utc_timestamp(row.created_at),
               features=Features(feedback_comment=caller.runtime.feedback_comments))

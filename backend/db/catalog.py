@@ -88,6 +88,9 @@ it the only violation is a role that a later revision creates:
   for due accounts, the loader's read of members, the constraint on ``delete_after`` and the trigger
   ``memberships_active_owner``. From then on the policies on ``users`` are exact too. Without them the trigger and the
   snapshot guard's purge exception are unexpected;
+- at revision 0020 and later (M4-2b; without a recorded revision, while ``users_self_update`` or an UPDATE of ``carvis_app``
+  on ``users`` exists, and only together with 0019), ``carvis_app`` may also update ``users.display_name`` and
+  ``updated_at``, through :data:`PROFILE_POLICIES` only: its own row while it is active. Before 0020 both are unexpected;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, and with the resolver also ``create_conversation``, so a later migration that rewrites the
   list fails instead of breaking keyed requests.
@@ -403,6 +406,11 @@ ACCOUNT_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
     (MAINTENANCE_ROLE, "vehicles"): {("SELECT", "id"), ("SELECT", "workspace_id"), ("DELETE", "")},
     (MAINTENANCE_ROLE, "vehicle_snapshots"): {("SELECT", "id"), ("SELECT", "workspace_id"), ("DELETE", "")},
 }
+# From 0020 (M4-2b, PATCH /v1/me): the caller's own display name, on top of the above.
+PROFILE_REVISION = "0020_profile_name"
+PROFILE_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    (APP_ROLE, "users"): {("SELECT", ""), ("UPDATE", "display_name"), ("UPDATE", "updated_at")},
+}
 ACCOUNT_CONSTRAINTS = {
     "users_delete_after_shape": "CHECK (((status = 'deleting'::text) = (delete_after IS NOT NULL)))",
 }
@@ -700,6 +708,10 @@ ACCOUNT_POLICIES = {
     **{(table, f"{table}_account_purge_delete"): ("DELETE", True, (MAINTENANCE_ROLE,), rows, None)
        for table, rows in _ACCOUNT_ROWS.items()},
 }
+_OWN_ACTIVE_ROW = f"({_USER_EXPR.replace('user_id', 'id', 1)} AND (status = 'active'::text))"
+PROFILE_POLICIES = {
+    ("users", "users_self_update"): ("UPDATE", True, (APP_ROLE,), _OWN_ACTIVE_ROW, _OWN_ACTIVE_ROW),
+}
 # As BRAIN_FUNCTIONS: the seven functions of 0019, the new trigger function and 0019's snapshot guard.
 ACCOUNT_FUNCTIONS = {
     f"{SCHEMA}.request_account_deletion()": "6f09210d9c6c1157b20ccb11dde1ff3a72aae39a6bd54bada3fea03b501e300f",
@@ -892,6 +904,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                               or bool(_tables(connection, DECISION_TABLES)))
     account = isolated and (_any_of(connection, ACCOUNT_ROLE, "request_account_deletion")
                             or bool(_columns(connection, "users", ("delete_after",))))
+    profile = account and _profile(connection, revisions)
     erasure = decisions and bool(_rows(
         connection, "SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
                     "WHERE n.nspname = :schema AND p.proname = ANY(:f)", schema=SCHEMA,
@@ -1149,7 +1162,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                                                           **(LOADER_POLICIES if loader else {}),
                                                           **(DECISION_POLICIES if decisions else {}),
                                                           **(ERASURE_POLICIES if erasure else {}),
-                                                          **(ACCOUNT_POLICIES if account else {})}))
+                                                          **(ACCOUNT_POLICIES if account else {}),
+                                                          **(PROFILE_POLICIES if profile else {})}))
     if retention and "audit_events" not in present:
         found.append("audit_events_missing")
     privileges = {**EXACT_TABLE_PRIVILEGES, **({} if isolated else BEFORE_N8_TABLE_PRIVILEGES),
@@ -1159,7 +1173,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                   **(LOADER_TABLE_PRIVILEGES if loader else {}),
                   **(DECISION_TABLE_PRIVILEGES if decisions else {}),
                   **(ERASURE_TABLE_PRIVILEGES if erasure else {}),
-                  **(ACCOUNT_TABLE_PRIVILEGES if account else {})}
+                  **(ACCOUNT_TABLE_PRIVILEGES if account else {}),
+                  **(PROFILE_TABLE_PRIVILEGES if profile else {})}
     for role in limited_roles:
         found.extend(_definer_role_violations(connection, role, {table for r, table in privileges if r == role}))
     required = ({"create_feedback"} if "feedback" in present else set()) | (
@@ -1193,6 +1208,20 @@ def violations(connection: Connection, migration_login: str | None = None, revis
             if held.get(role, set()) != expected:
                 found.append(f"table_privileges:{role}:{table}")
     return sorted(set(found))
+
+
+def _profile(connection: Connection, revisions: set[str]) -> bool:
+    """Whether 0020's display-name grant and policy are required: by the revision when one is known (revision IDs begin with
+    their four-digit number, so they sort), else while either is there."""
+    if revisions:
+        return all(revision >= PROFILE_REVISION for revision in revisions)
+    return bool(_rows(connection, "SELECT 1 FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c ON c.oid = p.polrelid "
+                                  "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                                  "WHERE n.nspname = :schema AND c.relname = 'users' AND p.polname = 'users_self_update'",
+                      schema=SCHEMA)
+                or _rows(connection, "SELECT 1 WHERE pg_catalog.has_table_privilege(:r, :t, 'UPDATE') "
+                                     "OR pg_catalog.has_any_column_privilege(:r, :t, 'UPDATE')",
+                         r=APP_ROLE, t=f"{SCHEMA}.users"))
 
 
 def _any_of(connection: Connection, role: str, function: str, table: str | None = None) -> bool:
