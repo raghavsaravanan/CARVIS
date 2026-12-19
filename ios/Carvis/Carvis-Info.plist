@@ -17,6 +17,12 @@
 	</array>
 	<key>CarvisBaseURL</key>
 	<string>http://Gabriels-MacBook-Pro-2.local:8000</string>
+	<key>CarvisSignInWithApple</key>
+	<false/>
+	<key>CarvisSupabasePublishableKey</key>
+	<string>$(CARVIS_SUPABASE_PUBLISHABLE_KEY)</string>
+	<key>CarvisSupabaseURL</key>
+	<string>$(CARVIS_SUPABASE_URL)</string>
 	<key>MWDAT</key>
 	<dict>
 		<key>AppLinkURLScheme</key>

@@ -63,10 +63,14 @@ paused in this build.
 1. Open `ios/Carvis/Carvis.xcodeproj` in Xcode. Swift Package Manager fetches the pinned
    dependencies.
 2. Select the Carvis target, choose your team, and keep or change the bundle ID.
-3. In `Carvis-Info.plist`, set `CarvisBaseURL` to the backend. It defaults to a Mac on the same
-   Wi-Fi (`http://<mac-name>.local:8000`); for that, run Carvis with
-   `CARVIS_ENV=local uvicorn main:app --host 0.0.0.0 --port 8000` from `backend/`.
-   A deployed server refuses this app until the app uses `/v1`.
+3. Start the backend from `backend/` with
+   `CARVIS_ENV=local ../.venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000 --reload`.
+   `--reload` restarts it whenever backend code changes, so the installed app keeps working
+   without a rebuild. Debug builds point `CarvisBaseURL` at the Mac that built them
+   (`http://<LocalHostName>.local:8000`, set by the "Use this Mac's backend (Debug)" build
+   phase), so there is nothing to edit; the phone must be on the same Wi-Fi as that Mac.
+   Release builds use the value in `Carvis-Info.plist`; set it to the HTTPS Render URL once
+   deployed. Legacy routes answer only a local server until the app uses `/v1`.
 4. For a phone call, add a car and follow [Voice setup](#setup), then tap **Talk to Carvis**.
    For camera questions, connect Meta glasses in the app and use **Snap and ask**.
 
@@ -83,6 +87,28 @@ The app opens on a four-tab shell (Workspace, Garage, Call, History; `Views/Shel
 dashboard below. Garage and History say they arrive with sign-in. Call drives the existing conversation coordinator
 unchanged. In-call mute is shown as unavailable until the machine supports it (M4-6). Debug builds accept
 `-carvisInitialTab call` (or `garage`, `history`) to open on a tab for simulator screenshots.
+
+## CARVIS accounts (M4-3)
+
+When a build sets `CARVIS_SUPABASE_URL` (an `https` project URL) and `CARVIS_SUPABASE_PUBLISHABLE_KEY`, the app uses
+CARVIS accounts. For example: `xcodebuild … CARVIS_SUPABASE_URL=https://<project>.supabase.co
+CARVIS_SUPABASE_PUBLISHABLE_KEY=<publishable key>`. Without them the local mode above stays, unchanged.
+Only the public project URL and the publishable key are in the app; the backend validates every token.
+
+- Sign-in (`Auth/`): an emailed one-time code through Supabase Auth's REST API, with no SDK. Sign-ups stay off
+  (`create_user: false`), so an unknown address is told to check it. The session's tokens are kept in the Keychain
+  (this device only, after first unlock) and refreshed a minute before they expire, one refresh at a time.
+- Sign in with Apple (`Views/Access/AppleSignInButton.swift`) shows only when `CarvisSignInWithApple` is true. It
+  needs the paid Apple Developer Program and the issuer's Apple provider, both external dependencies.
+- `/v1` (`Backend/V1/`): one client sends the bearer token, `X-Client-Version` and `X-Workspace-Id`, which is never
+  authority. A 401 is retried once with a refreshed token, and only for a GET or a request with an
+  `Idempotency-Key`. A second 401 signs the user out.
+- After sign-in: choose a workspace (Figma P02; "Simulated data only" when the server says so), then read what CARVIS
+  covers there (P02b, from `GET /v1/coverage`). The shell's tabs follow the membership role: owner and admin manage,
+  member works. Signing out or switching workspace ends any call first.
+- Not yet on `/v1`: Garage (M4-4), Call (M4-6), History (M4-7). The deletion status after a 401 comes with M4-7.
+
+Pure checks: `ios/Tests/V1ContractTests.swift` (in `scripts/verify.sh` and CI).
 
 ## Dashboard
 
@@ -154,7 +180,7 @@ been verified with a live Vapi provider or physical iPhone audio in this reposit
 Follow [the hands-free test](handsfree.md). `VapiConfig.plist` is git-ignored and holds
 only the **public** key and assistant ID. The system prompt is in
 `backend/vapi/assistant_prompt.md`, and `backend/vapi_assistant.py` configures the assistant.
-For a phone-only test, install the app on an iPhone, set a reachable `CarvisBaseURL` and the
+For a phone-only test, install a Debug build on an iPhone with the backend running, set the
 Vapi public key/assistant ID, add a vehicle, leave Meta glasses disconnected, then tap
 **Talk to Carvis** on the dashboard. Grant microphone permission, verify two-way audio and
 the status transitions, tap **End call**, and repeat. Test wired/Bluetooth headsets and an

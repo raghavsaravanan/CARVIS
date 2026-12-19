@@ -914,6 +914,15 @@ jobs:
             -o /tmp/carvis-dial-tests
           /tmp/carvis-dial-tests
 
+      - name: V1 contract, sign-in and client
+        run: |
+          swiftc ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+            ios/Carvis/Carvis/Auth/SupabaseAuth.swift \
+            ios/Tests/V1ContractTests.swift \
+            -o /tmp/carvis-v1-tests
+          /tmp/carvis-v1-tests
+
   spacetimedb:
     name: SpacetimeDB module typecheck
     needs: plan

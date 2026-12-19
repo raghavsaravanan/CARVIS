@@ -86,7 +86,7 @@ One path serves both synthetic and real evidence. Only the source and the worksp
 | Legacy route authentication, SpacetimeDB retirement | B9 | After B5e and the export |
 | Staging, backups, restore drill | B10 | Owner decisions 1–3 and accounts |
 | Source removal | roadmap row | **Not started.** Required before the first real source (M3), not for Stage S |
-| iOS `/v1` client, Supabase sign-in, Sign in with Apple | M4 (D-3 cutover) | Planned with the owner's UI work |
+| iOS `/v1` client, Supabase sign-in, Sign in with Apple | M4-3, M4-12 (D-3 cutover) | M4-3: client, email-code sign-in, Keychain, workspace choice and coverage, off unless configured. Sign in with Apple is built but off: it needs the paid Apple Developer Program. Cutover in M4-12 |
 | Error tracker, uptime check, crash reports | M5 | Vendor decision |
 
 No generalized connector framework is built. Apart from the single MOTOR proof-of-concept adapter (decision 15), no connector is built

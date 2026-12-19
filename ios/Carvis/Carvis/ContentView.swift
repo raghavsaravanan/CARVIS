@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// The root view: the four-tab shell. Workspace hosts the existing dashboard, whose progress and
-/// done screens open on top of it (on iOS 18+ the progress screen zooms out of the card you tapped).
+/// The root view: the four-tab shell. With CARVIS accounts configured (`CarvisConfig`), sign-in, workspace
+/// choice and the coverage disclosure come first and the shell follows the membership role; otherwise
+/// Workspace hosts the existing local dashboard, whose progress and done screens open on top of it
+/// (on iOS 18+ the progress screen zooms out of the card you tapped).
 struct ContentView: View {
     @State private var session: RepairSession
     @State private var glasses: GlassesController
@@ -10,6 +12,8 @@ struct ContentView: View {
     @State private var shops = ShopStore()
     @State private var assistant: CarvisConversationCoordinator
     @State private var tab: ShellTab = Self.initialTab
+    /// Present only when the build configures CARVIS accounts.
+    @State private var account: SessionStore?
     @Namespace private var zoom
 
     init() {
@@ -23,7 +27,18 @@ struct ContentView: View {
         _glasses = State(initialValue: glasses)
         _accounts = State(initialValue: accounts)
         _chats = State(initialValue: chats)
-        _assistant = State(initialValue: CarvisConversationCoordinator(glasses: glasses, accounts: accounts, chats: chats, garage: garage, speech: speech))
+        let assistant = CarvisConversationCoordinator(glasses: glasses, accounts: accounts, chats: chats, garage: garage, speech: speech)
+        _assistant = State(initialValue: assistant)
+        let config = CarvisConfig.fromInfoPlist()
+        if config.accountsEnabled, let api = config.apiBaseURL, let auth = config.auth {
+            let store = SessionStore(apiBaseURL: api, auth: auth, signInWithApple: config.signInWithApple)
+            // Signing out or switching workspace ends any call first.
+            store.onSessionEnded = { [weak assistant] in
+                guard let assistant, assistant.isPhoneCallVisible else { return }
+                assistant.endConversation()
+            }
+            _account = State(initialValue: store)
+        }
     }
 
     /// Debug builds may open on a given tab (`-carvisInitialTab call`), for simulator screenshots.
@@ -36,6 +51,38 @@ struct ContentView: View {
     }
 
     var body: some View {
+        if let account {
+            accountRoot(account)
+        } else {
+            localRoot
+        }
+    }
+
+    /// Accounts on: nothing but the access flow until the user is signed in with a workspace chosen.
+    @ViewBuilder
+    private func accountRoot(_ store: SessionStore) -> some View {
+        Group {
+            if store.isReady {
+                AppShell(role: store.role, selection: $tab) {
+                    AccountWorkspaceHome(store: store)
+                }
+                .environment(assistant)
+                .safeAreaInset(edge: .bottom) {
+                    if assistant.isPhoneCallVisible && tab != .call {
+                        PhoneCallBar()
+                            .environment(assistant)
+                    }
+                }
+            } else {
+                AccessFlowView(store: store)
+            }
+        }
+        .task { await store.start() }
+        .onChange(of: store.role) { _, _ in tab = .workspace }
+        .preferredColorScheme(.light)
+    }
+
+    private var localRoot: some View {
         AppShell(selection: $tab) {
             NavigationStack(path: $session.path) {
                 DashboardView(session: session, zoom: zoom)

@@ -64,6 +64,7 @@
 				000000000000000120000000 /* Sources */,
 				000000000000000130000000 /* Frameworks */,
 				000000000000000140000000 /* Resources */,
+				000000000000000150000000 /* Use this Mac's backend (Debug) */,
 			);
 			buildRules = (
 			);
@@ -126,6 +127,23 @@
 			);
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		000000000000000150000000 /* Use this Mac's backend (Debug) */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			inputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+			);
+			name = "Use this Mac's backend (Debug)";
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)",
+				"$(DERIVED_FILE_DIR)/carvis-dev-backend.stamp",
+			);
+			shellPath = /bin/sh;
+			shellScript = "# Debug builds talk to the backend on the Mac that built them, so nobody commits\n# their own machine name. Release builds keep the value from Carvis-Info.plist.\ntouch \"${DERIVED_FILE_DIR}/carvis-dev-backend.stamp\"\nif [ \"${CONFIGURATION}\" != \"Debug\" ]; then exit 0; fi\nhost=\"$(/usr/sbin/scutil --get LocalHostName 2>/dev/null || /bin/hostname -s)\"\nurl=\"http://${host}.local:8000\"\n/usr/libexec/PlistBuddy -c \"Set :CarvisBaseURL ${url}\" \"${TARGET_BUILD_DIR}/${INFOPLIST_PATH}\"\necho \"Carvis Debug backend: ${url}\"\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		000000000000000120000000 /* Sources */ = {
