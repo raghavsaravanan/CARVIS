@@ -17,8 +17,14 @@ but unspecified relative order. Turns are in asking order, the authoritative ``(
 opaque 11-character position cursor.
 
 **Evidence.** ``evidence[]`` is read only from ``evidence_references``, in citation order, as recorded with the answer
-(the version is never resolved to a later one). Its ``status`` is always ``unresolved`` in this server version: it
-does not resolve the source record, revision or review state, and nothing is ever presented as verified (D-13, D-20).
+(the version is never resolved to a later one). Its ``status`` is ``simulated`` in a synthetic workspace and
+``unresolved`` in any other: this server version does not resolve the source record, revision or review state, and
+nothing is ever presented as verified (D-13, D-20).
+
+**Simulated** (M2 B7f). ``simulated`` on a conversation and on a turn is the immutable ``synthetic`` marker of its
+workspace (D-20): true exactly where Stage S answers, under ``CARVIS_BRAIN_PIN``, and its refusals too; false in every
+other workspace. It is read in the same statement as the row, with no default: a marker that could not be read fails
+the request rather than look real.
 
 **Feedback** (M2 B6b). Each turn shows the caller's own report on it, or null, with its comment while one is held (B8b).
 
@@ -64,6 +70,11 @@ _ERRORS = {401: {"model": ErrorEnvelope, "description": "Missing or unacceptable
 
 # --- statements (module constants; the statement-level isolation tests run exactly these) --------------------------
 
+# The workspace's immutable synthetic marker (D-20), for a row of conversations ``c`` or turns ``t``. No COALESCE: a
+# marker that cannot be read is NULL and fails the response model, never reads as "not simulated".
+_SIMULATED = "(SELECT w.synthetic FROM carvis.workspaces AS w WHERE w.id = {alias}.workspace_id) AS simulated"
+SIMULATED_EVIDENCE, UNRESOLVED_EVIDENCE = "simulated", "unresolved"
+
 _PREVIEW = (f"(SELECT left(p.question_text, {PREVIEW_CHARACTERS}) FROM carvis.turns AS p "
             "JOIN carvis.calls AS pk ON pk.id = p.call_id AND pk.workspace_id = p.workspace_id "
             "WHERE p.conversation_id = c.id AND p.workspace_id = c.workspace_id AND p.question_text IS NOT NULL "
@@ -72,7 +83,8 @@ _TURN_COUNT = ("(SELECT count(*) FROM carvis.turns AS n "
                "WHERE n.conversation_id = c.id AND n.workspace_id = c.workspace_id)")
 _LIST = ("SELECT c.id, c.created_at, c.last_activity_at, c.ended_at, c.end_reason, s.id AS snapshot_id, "
          "s.vehicle_id, CAST(s.config ->> 'year' AS integer) AS year, s.config ->> 'make' AS make, "
-         f"s.config ->> 'model' AS model, {_TURN_COUNT} AS turn_count, {_PREVIEW} AS preview "
+         f"s.config ->> 'model' AS model, {_TURN_COUNT} AS turn_count, {_PREVIEW} AS preview, "
+         f"{_SIMULATED.format(alias='c')} "
          "FROM carvis.conversations AS c "
          "JOIN carvis.vehicle_snapshots AS s ON s.id = c.vehicle_snapshot_id AND s.workspace_id = c.workspace_id "
          "WHERE c.workspace_id = :ws AND c.user_id = :u{after} ORDER BY c.id DESC LIMIT :rows")
@@ -83,13 +95,14 @@ GET_SUMMARY = _LIST.format(after=" AND c.id = :id")  # one list item, for the re
 _SNAPSHOT_COLUMNS = ("s.id AS snapshot_id, s.vehicle_id, s.vehicle_version, s.schema_version, s.config, "
                      "s.config_hash, s.source, s.confirmed_at")
 GET_CONVERSATION = ("SELECT c.id, c.created_at, c.last_activity_at, c.ended_at, c.end_reason, "
+                    f"{_SIMULATED.format(alias='c')}, "
                     f"{_SNAPSHOT_COLUMNS} FROM carvis.conversations AS c "
                     "JOIN carvis.vehicle_snapshots AS s ON s.id = c.vehicle_snapshot_id "
                     "AND s.workspace_id = c.workspace_id "
                     "WHERE c.id = :id AND c.workspace_id = :ws AND c.user_id = :u")
 
 _TURN_COLUMNS = ("t.id, t.conversation_id, t.created_at, t.outcome, t.refusal_reason, t.question_text, "
-                 "t.answer_text")
+                 f"t.answer_text, {_SIMULATED.format(alias='t')}")
 _PAGE = (f"SELECT {_TURN_COLUMNS}, k.generation, t.seq FROM carvis.turns AS t "
          "JOIN carvis.calls AS k ON k.id = t.call_id AND k.workspace_id = t.workspace_id "
          "JOIN carvis.conversations AS c ON c.id = t.conversation_id AND c.workspace_id = t.workspace_id "
@@ -98,7 +111,8 @@ _PAGE = (f"SELECT {_TURN_COLUMNS}, k.generation, t.seq FROM carvis.turns AS t "
 TURN_PAGE = _PAGE.format(after="")
 TURN_PAGE_AFTER = _PAGE.format(after=" AND (k.generation, t.seq) > (:generation, :seq)")
 
-REFERENCES = ("SELECT e.turn_id, e.ordinal, e.evidence_id, e.state_version FROM carvis.evidence_references AS e "
+REFERENCES = ("SELECT e.turn_id, e.ordinal, e.evidence_id, e.state_version, "
+              f"{_SIMULATED.format(alias='e')} FROM carvis.evidence_references AS e "
               "JOIN carvis.turns AS t ON t.id = e.turn_id AND t.workspace_id = e.workspace_id "
               "AND t.conversation_id = e.conversation_id "
               "JOIN carvis.conversations AS c ON c.id = t.conversation_id AND c.workspace_id = t.workspace_id "
@@ -129,9 +143,9 @@ class EvidenceItem(BaseModel):
     ordinal: int
     evidence_id: uuid.UUID
     version: int
-    # This server version never resolves the source record, revision or review state; B7f extends the enum
-    # additively, so it is published as an enum (clients handle unknown values generically).
-    status: Literal["unresolved"] = Field(json_schema_extra={"enum": ["unresolved"]})
+    # This server version never resolves the source record, revision or review state. ``simulated`` (B7f, additive):
+    # the record is synthetic evidence of Stage S; never shown as verified. Clients handle unknown values generically.
+    status: Literal["unresolved", "simulated"] = Field(json_schema_extra={"enum": ["unresolved", "simulated"]})
 
 
 class FeedbackView(BaseModel):
@@ -152,6 +166,7 @@ class Turn(BaseModel):
     text_available: bool
     evidence: list[EvidenceItem]
     feedback: FeedbackView | None  # the caller's own report on this turn (B6b)
+    simulated: bool  # Stage S: synthetic evidence, labelled "Simulated data." (B7f; false outside a synthetic workspace)
 
 
 class TurnPage(BaseModel):
@@ -169,6 +184,7 @@ class ConversationSummary(BaseModel):
     vehicle: VehicleRef
     turn_count: int
     preview: str | None
+    simulated: bool  # a conversation of a synthetic workspace (Stage S, B7f)
 
 
 class ConversationPage(BaseModel):
@@ -185,6 +201,7 @@ class ConversationDetail(BaseModel):
     ended_at: str | None
     vehicle: Snapshot  # the snapshot of every turn in ``turns`` (bound by constraint)
     turns: TurnPage
+    simulated: bool  # a conversation of a synthetic workspace (Stage S, B7f)
 
 
 class TurnDetail(Turn):
@@ -240,7 +257,7 @@ def conversation_summary(row) -> ConversationSummary:
         ended_at=_stamp(row.ended_at),
         vehicle=VehicleRef(vehicle_id=row.vehicle_id, snapshot_id=row.snapshot_id, year=row.year, make=row.make,
                            model=row.model),
-        turn_count=row.turn_count, preview=row.preview)
+        turn_count=row.turn_count, preview=row.preview, simulated=row.simulated)
 
 
 def _snapshot(row) -> Snapshot:
@@ -255,7 +272,14 @@ def _turn_fields(row, references: dict[uuid.UUID, list[EvidenceItem]],
             "outcome": row.outcome, "refusal_reason": row.refusal_reason, "question_text": row.question_text,
             "answer_text": row.answer_text,
             "text_available": row.question_text is not None or row.answer_text is not None,
-            "evidence": references.get(row.id, []), "feedback": feedback.get(row.id)}
+            "evidence": references.get(row.id, []), "feedback": feedback.get(row.id), "simulated": row.simulated}
+
+
+def evidence_status(simulated: bool | None) -> str:
+    """``simulated`` for evidence of a synthetic workspace, ``unresolved`` otherwise; an unread marker fails closed."""
+    if simulated is None:
+        raise RuntimeError("the workspace's synthetic marker was not readable")
+    return SIMULATED_EVIDENCE if simulated else UNRESOLVED_EVIDENCE
 
 
 async def _references(session, turn_ids: list[uuid.UUID], workspace: uuid.UUID,
@@ -265,7 +289,8 @@ async def _references(session, turn_ids: list[uuid.UUID], workspace: uuid.UUID,
     found: dict[uuid.UUID, list[EvidenceItem]] = {}
     for row in (await session.execute(text(REFERENCES), {"ids": turn_ids, "u": user, "ws": workspace})).all():
         found.setdefault(row.turn_id, []).append(EvidenceItem(ordinal=row.ordinal, evidence_id=row.evidence_id,
-                                                              version=row.state_version, status="unresolved"))
+                                                              version=row.state_version,
+                                                              status=evidence_status(row.simulated)))
     return found
 
 
@@ -346,13 +371,14 @@ async def get_conversation(conversation_id: str, request: Request, caller: Calle
         id=conversation.id, status="ended" if conversation.ended_at is not None else "open",
         end_reason=conversation.end_reason, created_at=utc_timestamp(conversation.created_at),
         last_activity_at=utc_timestamp(conversation.last_activity_at), ended_at=_stamp(conversation.ended_at),
-        vehicle=_snapshot(conversation), turns=turns)
+        vehicle=_snapshot(conversation), turns=turns, simulated=conversation.simulated)
 
 
 @router.get("/turns/{turn_id}", response_model=TurnDetail, responses=_ERRORS, operation_id="get_turn",
             dependencies=[Depends(workspace_header)], summary="One of your turns, with its own vehicle snapshot",
-            description="`evidence[].status` is `unresolved` in this server version: the source record, revision and "
-                        "review state are not resolved, and no evidence is presented as verified.")
+            description="`evidence[].status` is `simulated` in a synthetic workspace (Stage S) and `unresolved` in "
+                        "any other: the source record, revision and review state are not resolved, and no evidence is "
+                        "presented as verified. `simulated` is true exactly in a synthetic workspace.")
 async def get_turn(turn_id: str, request: Request, caller: Caller = Depends(current_caller)) -> TurnDetail:
     started = time.monotonic()
     tid = _id_or_404(turn_id, "turn_not_found")

@@ -61,7 +61,8 @@ register_values("tool", [UNKNOWN_TOOL])
 # Results without technical content and without an event.
 CALL_NOT_READY, STALE_CALL, BUSY, INVALID_REQUEST = "call_not_ready", "stale_call", "busy", "invalid_request"
 UNAVAILABLE = "unavailable"
-RESULT_KEYS = ("status", "source_grounded", "answer", "source", "reason", "retryable")
+# ``simulated`` (M2 B7f): true on every reply of the Brain (Stage S, synthetic evidence); absent from every other result.
+RESULT_KEYS = ("status", "source_grounded", "answer", "source", "reason", "retryable", "simulated")
 REASONS = {question.VEHICLE_CONFLICT: "The request names a different vehicle than the confirmed one.",
            question.CLARIFICATION: "Please ask again with only the part, the job and the specification you need."}
 
@@ -374,10 +375,11 @@ def _spoken(c: _ToolCall, stored: tuple[dict, str | None] | None) -> dict[str, A
     reply = c.reply
     if not reply.clock.fresh():
         return _entry(c.tool, c.id, {"status": BRAIN_UNAVAILABLE, "source_grounded": False,
-                                     "answer": brain_refusal(BRAIN_UNAVAILABLE, True)})
-    if reply.kept:
+                                     "answer": brain_refusal(BRAIN_UNAVAILABLE, True), "simulated": True})
+    if reply.kept:  # the stored response carries "simulated" (brain.answer)
         return render(c.tool, c.id, *stored)
-    return _entry(c.tool, c.id, {"status": reply.status, "source_grounded": False, "answer": reply.text})
+    return _entry(c.tool, c.id, {"status": reply.status, "source_grounded": False, "answer": reply.text,
+                                 "simulated": True})
 
 
 def _without_lookup(c: _ToolCall) -> tuple[dict[str, Any], dict[str, Any]]:

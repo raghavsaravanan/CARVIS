@@ -209,6 +209,18 @@ All operators use the register through one system account, because its files are
 `publish` needs a different login from the one that verified. One `recover` names every record, so it is limited to
 about 30,000 records by the 4 MB size of an update.
 
+## The Brain's switch (M2 B7f)
+
+- `CARVIS_BRAIN_PIN`: the head that the app's answers expect (doc 13, section 1). **Unset or blank is off, the default:**
+  every question of a synthetic workspace is then answered `brain_unavailable`. Otherwise it must be the 64 lowercase
+  hexadecimal digits that `brain.updates pin` or `apply` shows; any other value refuses boot in every environment, so a
+  mistyped pin never looks like a switch that is off. Removing it is the rollback: no technical answers, never an answer
+  without the gate.
+- The pin activates nothing live by itself: the Brain answers only on version 2 of `/vapi-tool`, which no setting enables
+  before B5e. Setting it on any deployed environment is the B7f activation and needs the owner's explicit approval.
+- The release gate's local runs (regression, protocol cases, adversarial questions, the safety oracle at scale, latency
+  under synthetic load) are `scripts/b7f-acceptance.sh LOG_DIR`, on a disposable PostgreSQL container of their own.
+
 ## VIN decoding (M2 B3b)
 
 - `CARVIS_VIN_DECODER`: `vpic` (default; NHTSA vPIC, owner-approved 2026-11-25) or `none` (decode answers 503
