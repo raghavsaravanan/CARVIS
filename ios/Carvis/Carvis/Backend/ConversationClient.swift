@@ -10,6 +10,8 @@ struct ConversationHandle: Equatable, Sendable {
 struct ConversationCall: Sendable {
     let generation: Int
     let variableValues: [String: String]
+    /// Only a `/v1` call has one (M4-6b); the legacy path leaves it nil.
+    var binding: CallBinding? = nil
 }
 
 struct CameraCommand: Equatable, Sendable {
@@ -169,4 +171,12 @@ struct ConversationClient: Sendable {
     }
 }
 
-extension ConversationClient: VoiceSessionBackend {}
+extension ConversationClient: VoiceSessionBackend {
+    func bindCall(_ handle: ConversationHandle, call: ConversationCall, vapiCallID: String) async throws {
+        try await bindCall(handle, generation: call.generation, vapiCallID: vapiCallID)
+    }
+
+    func endCall(_ handle: ConversationHandle, call: ConversationCall, reason: String) async throws {
+        try await endCall(handle, generation: call.generation, reason: reason)
+    }
+}

@@ -30,10 +30,23 @@ protocol VoiceAudioRoute: AnyObject {
 protocol VoiceSessionBackend: Sendable {
     func createSession(ownerName: String, vehicle: Vehicle) async throws -> ConversationHandle
     func updateVehicle(_ handle: ConversationHandle, vehicle: Vehicle) async throws
+    /// Never retried here: a `/v1` start is not idempotent.
     func startCall(_ handle: ConversationHandle, openingQuestion: String?) async throws -> ConversationCall
-    func bindCall(_ handle: ConversationHandle, generation: Int, vapiCallID: String) async throws
-    func endCall(_ handle: ConversationHandle, generation: Int, reason: String) async throws
+    func bindCall(_ handle: ConversationHandle, call: ConversationCall, vapiCallID: String) async throws
+    func endCall(_ handle: ConversationHandle, call: ConversationCall, reason: String) async throws
     func state(_ handle: ConversationHandle) async throws -> ConversationState
+}
+
+/// A `/v1` call (M4-6b): its ID and the one-time bind nonce. Held in memory for one bind; never stored or logged,
+/// so every textual form redacts the nonce. A call with a binding is started on Vapi with its `variableValues`
+/// alone and bound only after Vapi reports it connected.
+struct CallBinding: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    let callID: String
+    let nonce: String
+
+    var description: String { "CallBinding(callID: \(callID), nonce: <redacted>)" }
+    var debugDescription: String { description }
+    var customMirror: Mirror { Mirror(self, children: ["callID": callID]) }
 }
 
 enum VoiceSessionEvent: Equatable {
@@ -57,7 +70,7 @@ final class VoiceSessionController {
     private var route: any VoiceAudioRoute
     private var handle: ConversationHandle?
     private var handleVehicle: Vehicle?
-    private var activeCall: (handle: ConversationHandle, generation: Int)?
+    private var activeCall: (handle: ConversationHandle, call: ConversationCall)?
     private var backend: (any VoiceSessionBackend)?
     private var warmupTask: Task<Void, Never>?
     private var startTask: Task<Void, Never>?
@@ -66,6 +79,9 @@ final class VoiceSessionController {
     private var routeReady = false
     private var shuttingDown = false
     private var pendingActivation: (backend: (any VoiceSessionBackend)?, ownerName: String, vehicle: Vehicle?)?
+    /// A `/v1` call binds only after Vapi connects: the attempt that connected, and the start waiting for it.
+    private var connectedAttempt: Int?
+    private var awaitingConnection: (attempt: Int, continuation: CheckedContinuation<Void, Error>)?
 
     init(provider: any VoiceCallProvider, route: any VoiceAudioRoute) {
         self.provider = provider
@@ -117,23 +133,33 @@ final class VoiceSessionController {
                 do {
                     try await route.acquire()
                 } catch {
-                    if let call = try? await serverCall.value { activeCall = (handle, call.generation) }
+                    if let call = try? await serverCall.value { activeCall = (handle, call) }
                     throw error
                 }
                 let call = try await serverCall.value
-                activeCall = (handle, call.generation)
+                activeCall = (handle, call)
                 try current(token)
+                // A /v1 call is started with exactly the server's variables: no metadata, no other override.
+                let bindsAfterConnect = call.binding != nil
+                var metadata: [String: Any] = [:]
                 var overrides: [String: Any] = ["variableValues": call.variableValues]
-                if openingQuestion != nil { overrides["firstMessageMode"] = "assistant-waits-for-user" }
-                provider.onConnected = { [weak self] in self?.providerConnected(token) }
+                if !bindsAfterConnect {
+                    metadata["carvis_session_id"] = handle.sessionID
+                    if openingQuestion != nil { overrides["firstMessageMode"] = "assistant-waits-for-user" }
+                }
+                connectedAttempt = nil
+                provider.onConnected = { [weak self] in self?.providerConnected(token, holdForBind: bindsAfterConnect) }
                 provider.onEnded = { [weak self] error in self?.providerEnded(token, error: error) }
-                let callID = try await provider.start(metadata: ["carvis_session_id": handle.sessionID], overrides: overrides)
+                let callID = try await provider.start(metadata: metadata, overrides: overrides)
                 guard token == attempt, !Task.isCancelled else {
                     provider.end()
                     return
                 }
-                try await backend.bindCall(handle, generation: call.generation, vapiCallID: callID)
+                if bindsAfterConnect { try await waitForConnection(token) }
+                try await backend.bindCall(handle, call: call, vapiCallID: callID)
                 guard token == attempt, !Task.isCancelled else { return }
+                // Bound: only now does the conversation see the call connected and the route checked.
+                if bindsAfterConnect { onEvent?(.connected) }
                 route.observeChanges { [weak self] in self?.routeChanged(token) }
                 onCallStarted?(handle, call.generation)
                 startTask = nil
@@ -194,6 +220,7 @@ final class VoiceSessionController {
     func end() {
         let wasStarting = startTask != nil
         startTask?.cancel()
+        resumeConnectionWaiter(throwing: VoiceSessionCancelled())
         provider.end()
         // If no provider was started, there will be no provider end callback.
         if wasStarting { onEvent?(.ended(nil)) }
@@ -209,6 +236,8 @@ final class VoiceSessionController {
         starting?.cancel()
         routeTask?.cancel()
         routeReady = false
+        connectedAttempt = nil
+        resumeConnectionWaiter(throwing: VoiceSessionCancelled())
         provider.onConnected = nil
         provider.onEnded = nil
         provider.end()
@@ -220,7 +249,7 @@ final class VoiceSessionController {
             let finished = activeCall
             activeCall = nil
             if let finished, let backend {
-                try? await backend.endCall(finished.handle, generation: finished.generation, reason: "app")
+                try? await backend.endCall(finished.handle, call: finished.call, reason: "app")
                 if let state = try? await backend.state(finished.handle) { onState?(state) }
             }
             await route.release()
@@ -253,9 +282,40 @@ final class VoiceSessionController {
         guard token == attempt, !Task.isCancelled else { throw VoiceSessionCancelled() }
     }
 
-    private func providerConnected(_ token: Int) {
+    private func providerConnected(_ token: Int, holdForBind: Bool) {
         guard token == attempt else { return }
-        onEvent?(.connected)
+        guard holdForBind else {
+            onEvent?(.connected)
+            return
+        }
+        // The start reports connected once the bind succeeds.
+        connectedAttempt = token
+        if awaitingConnection?.attempt == token { resumeConnectionWaiter(throwing: nil) }
+    }
+
+    /// Suspends the start until Vapi connects this attempt. End, shutdown and cancellation resume it with an error.
+    private func waitForConnection(_ token: Int) async throws {
+        if connectedAttempt == token { return }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                if connectedAttempt == token {
+                    continuation.resume()
+                } else if token != attempt || Task.isCancelled {
+                    continuation.resume(throwing: VoiceSessionCancelled())
+                } else {
+                    resumeConnectionWaiter(throwing: VoiceSessionCancelled())
+                    awaitingConnection = (token, continuation)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.resumeConnectionWaiter(throwing: VoiceSessionCancelled(), only: token) }
+        }
+    }
+
+    private func resumeConnectionWaiter(throwing error: Error?, only token: Int? = nil) {
+        guard let waiting = awaitingConnection, token == nil || waiting.attempt == token else { return }
+        awaitingConnection = nil
+        if let error { waiting.continuation.resume(throwing: error) } else { waiting.continuation.resume() }
     }
 
     private func providerEnded(_ token: Int, error: String?) {

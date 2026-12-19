@@ -5,7 +5,8 @@ import SwiftUI
 /// the call controls. It drives the existing conversation coordinator unchanged; the dial state comes
 /// only from the coordinator's real state (`DialState.from`), or, while Bay Mode is on and no call holds
 /// the audio, from Bay Mode's own state (V1 standby, V2 activating, V7 paused, on the voice surface).
-/// Signed in, "Type a question" opens typed questions over `/v1` (M4-6a); voice keeps its existing path.
+/// Signed in, "Type a question" opens typed questions over `/v1` (M4-6a). Voice uses `/v1` only with the M4-6b switch on
+/// (unvalidated until B5e); the dial shows a muted call, and End call stays reachable in every in-call state.
 struct CallView: View {
     /// Typed questions of the selected workspace; nil in the local mode.
     var answers: AnswerStore?
@@ -116,7 +117,7 @@ struct CallView: View {
         case .failed(let reason): .failed(reason)
         default: .connecting
         }
-        return DialState.from(phase: assistant.conversationPhase, activity: activity)
+        return DialState.from(phase: assistant.conversationPhase, activity: activity, callMuted: assistant.isCallMuted)
     }
 
     private var dialSize: CGFloat {
@@ -158,9 +159,11 @@ struct CallView: View {
         switch CallControls.for(state: state, callVisible: assistant.isPhoneCallVisible) {
         case .inCall:
             HStack(spacing: 7) {
-                CallControl(title: "Mute", asset: "IconMic", kind: .plain, action: {})
-                    .disabled(true)
-                    .accessibilityHint("Muting during a call is not available in this build.")
+                CallControl(title: assistant.isCallMuted ? "Unmute" : "Mute", asset: "IconMic",
+                            kind: assistant.isCallMuted ? .active : .plain, action: assistant.toggleCallMute)
+                    .accessibilityValue(assistant.isCallMuted ? "Microphone muted" : "Microphone on")
+                    .accessibilityHint(assistant.isCallMuted ? "Turns your microphone back on." : "Turns your microphone off. End call stays available.")
+                    .accessibilityIdentifier("carvisCallMute")
                 AudioRouteControl()
                 endCall
             }
@@ -219,7 +222,7 @@ struct CallView: View {
 
 /// One of the three round-rect call controls on the voice surface (Mute, Audio, End call).
 private struct CallControl: View {
-    enum Kind { case plain, end }
+    enum Kind { case plain, active, end }
     let title: String
     let asset: String
     let kind: Kind
@@ -249,11 +252,19 @@ private struct CallControlLabel: View {
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
         }
-        .foregroundStyle(kind == .end ? CarvisColor.white : CarvisColor.text)
+        .foregroundStyle(kind == .plain ? CarvisColor.text : CarvisColor.white)
         .frame(maxWidth: .infinity, minHeight: CarvisMetrics.callControl)
-        .background(kind == .end ? CarvisColor.red : CarvisColor.surface2, in: Capsule())
+        .background(background, in: Capsule())
         .opacity(isEnabled ? 1 : 0.5)
         .contentShape(Capsule())
+    }
+
+    private var background: Color {
+        switch kind {
+        case .plain: CarvisColor.surface2
+        case .active: CarvisColor.text
+        case .end: CarvisColor.red
+        }
     }
 }
 

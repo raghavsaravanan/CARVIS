@@ -885,6 +885,10 @@ jobs:
       - name: Voice session controller
         run: |
           swiftc ios/Carvis/Carvis/Assistant/VoiceSessionController.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Calls.swift \
             ios/Tests/VoiceSessionControllerTests.swift \
             -o /tmp/carvis-voice-session-tests
           /tmp/carvis-voice-session-tests
@@ -950,6 +954,16 @@ jobs:
             ios/Tests/AnswerTests.swift \
             -o /tmp/carvis-answer-tests
           /tmp/carvis-answer-tests
+
+      - name: Voice calls over /v1
+        run: |
+          swiftc ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Calls.swift \
+            ios/Tests/V1CallTests.swift \
+            -o /tmp/carvis-call-tests
+          /tmp/carvis-call-tests
 
   spacetimedb:
     name: SpacetimeDB module typecheck
