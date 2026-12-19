@@ -49,6 +49,13 @@
 	<string>Carvis listens for Hey Carvis and your question through your Meta glasses or phone microphone.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Carvis turns your spoken question into text so it can look it up in the service manual.</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>Archivo.ttf</string>
+		<string>Inter.ttf</string>
+		<string>IBMPlexMono-Regular.ttf</string>
+		<string>IBMPlexMono-Medium.ttf</string>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>bluetooth-central</string>

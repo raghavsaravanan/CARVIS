@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// The root view. The dashboard is home; the progress and done screens open
-/// on top of it. On iOS 18+ the progress screen zooms out of the card you tapped.
+/// The root view: the four-tab shell. Workspace hosts the existing dashboard, whose progress and
+/// done screens open on top of it (on iOS 18+ the progress screen zooms out of the card you tapped).
 struct ContentView: View {
     @State private var session: RepairSession
     @State private var glasses: GlassesController
@@ -9,6 +9,7 @@ struct ContentView: View {
     @State private var chats: ChatHistory
     @State private var shops = ShopStore()
     @State private var assistant: CarvisConversationCoordinator
+    @State private var tab: ShellTab = Self.initialTab
     @Namespace private var zoom
 
     init() {
@@ -25,12 +26,23 @@ struct ContentView: View {
         _assistant = State(initialValue: CarvisConversationCoordinator(glasses: glasses, accounts: accounts, chats: chats, garage: garage, speech: speech))
     }
 
+    /// Debug builds may open on a given tab (`-carvisInitialTab call`), for simulator screenshots.
+    private static var initialTab: ShellTab {
+        #if DEBUG
+        ShellTab(rawValue: UserDefaults.standard.string(forKey: "carvisInitialTab") ?? "") ?? .workspace
+        #else
+        .workspace
+        #endif
+    }
+
     var body: some View {
-        NavigationStack(path: $session.path) {
-            DashboardView(session: session, zoom: zoom)
-                .navigationDestination(for: RepairSession.Route.self) { route in
-                    destination(for: route)
-                }
+        AppShell(selection: $tab) {
+            NavigationStack(path: $session.path) {
+                DashboardView(session: session, zoom: zoom)
+                    .navigationDestination(for: RepairSession.Route.self) { route in
+                        destination(for: route)
+                    }
+            }
         }
         .environment(glasses)
         .environment(accounts)
@@ -38,7 +50,8 @@ struct ContentView: View {
         .environment(shops)
         .environment(assistant)
         .safeAreaInset(edge: .bottom) {
-            if assistant.isPhoneCallVisible {
+            // The Call tab has its own End Call; elsewhere this keeps it reachable.
+            if assistant.isPhoneCallVisible && tab != .call {
                 PhoneCallBar()
                     .environment(assistant)
             }

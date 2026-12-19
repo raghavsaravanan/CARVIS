@@ -903,6 +903,17 @@ jobs:
             -o /tmp/carvis-wake-tests
           /tmp/carvis-wake-tests
 
+      - name: Dial, cues and shell tabs
+        run: |
+          swiftc ios/Carvis/Carvis/Assistant/ConversationMachine.swift \
+            ios/Carvis/Carvis/Design/DialState.swift \
+            ios/Carvis/Carvis/Design/CarvisCue.swift \
+            ios/Carvis/Carvis/Design/DialGeometry.swift \
+            ios/Carvis/Carvis/Views/Shell/ShellTabs.swift \
+            ios/Tests/DialStateTests.swift \
+            -o /tmp/carvis-dial-tests
+          /tmp/carvis-dial-tests
+
   spacetimedb:
     name: SpacetimeDB module typecheck
     needs: plan

@@ -48,6 +48,17 @@ swiftc -module-cache-path /tmp/carvis-wake-swift-cache \
   -o /tmp/carvis-wake-tests
 /tmp/carvis-wake-tests
 
+echo "== Dial, cues and shell tabs =="
+swiftc -module-cache-path /tmp/carvis-dial-swift-cache \
+  ios/Carvis/Carvis/Assistant/ConversationMachine.swift \
+  ios/Carvis/Carvis/Design/DialState.swift \
+  ios/Carvis/Carvis/Design/CarvisCue.swift \
+  ios/Carvis/Carvis/Design/DialGeometry.swift \
+  ios/Carvis/Carvis/Views/Shell/ShellTabs.swift \
+  ios/Tests/DialStateTests.swift \
+  -o /tmp/carvis-dial-tests
+/tmp/carvis-dial-tests
+
 echo "== SpacetimeDB TypeScript =="
 if [[ ! -x backend/spacetimedb/module/node_modules/.bin/tsc ]]; then
   echo "Missing module dependencies. Run: npm ci --prefix backend/spacetimedb/module" >&2

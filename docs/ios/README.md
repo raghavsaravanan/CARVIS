@@ -70,6 +70,20 @@ paused in this build.
 4. For a phone call, add a car and follow [Voice setup](#setup), then tap **Talk to Carvis**.
    For camera questions, connect Meta glasses in the app and use **Snap and ask**.
 
+## Design system and shell (M4-1)
+
+The approved CARVIS design ([roadmap 15](../architecture/15-m4-m5-roadmap.md)) lives in `Design/`:
+- `CarvisTokens.swift`: the "CARVIS / Website light" colors, Archivo, Inter and IBM Plex Mono (SIL OFL, in
+  `Fonts/` with their licences), and the spacing and control sizes;
+- `CarvisDial.swift`: the signature dial, drawn from the Figma artwork's ray geometry (`DialGeometry.swift`);
+- `DialState.swift`: the one mapping from the conversation machine to the dial's states, with its motion timings;
+- `CarvisCue.swift`: which sound and haptic each change deserves. Only haptics play until Bay Mode (M4-11).
+
+The app opens on a four-tab shell (Workspace, Garage, Call, History; `Views/Shell/`). Workspace still hosts the
+dashboard below. Garage and History say they arrive with sign-in. Call drives the existing conversation coordinator
+unchanged. In-call mute is shown as unavailable until the machine supports it (M4-6). Debug builds accept
+`-carvisInitialTab call` (or `garage`, `history`) to open on a tab for simulator screenshots.
+
 ## Dashboard
 
 The car hero, an oil change countdown, odometer, next-due item, maintenance list, and your own
