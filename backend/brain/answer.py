@@ -19,7 +19,8 @@ transaction for the stored question, takes the same row locks as a new turn, add
 the new evaluation cites the same records, versions and digests and compiles the same text. Otherwise the reply is the new
 refusal, or ``unverified`` if it would be another answer.
 
-Only a synthetic workspace is answered here (:func:`respond` returns ``None`` for any other, which keeps today's lookup). Every
+Only a synthetic workspace is answered here (:func:`respond` returns ``None`` for any other, and version 2 then refuses it
+with ``brain_unavailable`` in ``main._snapshot_lookup``; nothing else answers). Every
 text is labelled "Simulated data." No follow-up topic and no offer is kept between turns yet: each question stands alone, and
 a question back offers nothing that a "yes" would have to confirm.
 """

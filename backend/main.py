@@ -47,6 +47,8 @@ from api_v1.auth import build_v1_runtime
 from api_v1.errors import install as install_v1_errors
 from api_v1.routes import router as v1_router
 from api_v1.account import account_router  # noqa: E402 - after the router: it adds the shop owners' routes to it (M2 B8c)
+from brain.compile import UNAVAILABLE as BRAIN_UNAVAILABLE
+from brain.compile import refusal as brain_refusal
 from vapi import ingress as vapi_ingress
 from db.readiness import READY, STARTING, ReadinessProbe, expected_head
 from request_limits import DEFAULT_BODY_LIMIT_BYTES, MULTIPART_ENVELOPE_BYTES, BodyLimit, MiB, body_limited_route
@@ -1995,9 +1997,12 @@ app.include_router(legacy_router)
 
 
 async def _snapshot_lookup(query: str, vehicle: dict[str, str], context: dict[str, str]) -> LookupResult:
-    """Version 2 (M2 B5d): the vehicle of a confirmed snapshot, in the server's own shop."""
-    return await search_top_chunk(app.state.qdrant, app.state.embedder, query, vehicle["year"], vehicle["make"],
-                                  vehicle["model"], DEFAULT_SHOP_ID, context)
+    """Version 2 (M2 B5d): a question in a workspace that the Brain does not serve. It is refused, and nothing is looked
+    up: in version 2 only the Brain answers (ADR-0011, PostgreSQL is the answer authority), and the Brain serves only
+    synthetic workspaces in Stage S. Qdrant knows neither the bound call's workspace nor PostgreSQL's withdrawals and
+    ``allow_excerpt``, so a search there could speak another shop's evidence or a withdrawn record. The ingress records
+    the refusal as a turn, like its other refusals. Tests of the transport put a lookup of their own here."""
+    raise SpecificationRefusal(brain_refusal(BRAIN_UNAVAILABLE, False), code=BRAIN_UNAVAILABLE)
 
 
 @app.post("/vapi-tool")

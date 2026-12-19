@@ -11,7 +11,9 @@ first answer and a replay are the same bytes, and after an end, a switch, an arc
 **Stage S (M2 B7e).** A question in a synthetic workspace is answered by the Brain's answer transaction
 (``brain.answer``), which records its turn itself, under the pin of ``V1Runtime.brain_pin``. Its text, refusals too, is
 spoken as it is and begins with "Simulated data."; it is sent only while :meth:`brain.answer.Clock.fresh` holds. A repeat
-is evaluated again. Every other workspace keeps the lookup below.
+is evaluated again. In every other workspace a question that passes :func:`vapi.question.check` goes to the injected
+``Lookup``; the server's (``main._snapshot_lookup``) refuses it with ``brain_unavailable`` without searching anything, and
+the refusal is recorded as a turn. Only the Brain answers in version 2; tests of the transport inject a lookup of their own.
 
 No database connection is held while the request waits for a bind, asks Vapi or looks something up. Nothing here falls back
 to the legacy handler. Logs carry fixed codes, counts, times and fingerprints: no question, answer or payload.
