@@ -104,11 +104,17 @@ CALL_IN_PROGRESS = ErrorCode("call_in_progress", 409, False,
                              "A call is connecting or has stopped answering. End it, then ask again.")
 ANSWERS_UNAVAILABLE = ErrorCode("answers_unavailable", 409, False,
                                 "Answers are not available in this workspace yet.")
+# M4-8a
+JOB_VERSION_CONFLICT = ErrorCode("job_version_conflict", 409, False, "The job has changed. Reload it and try again.")
+JOB_STATE_CONFLICT = ErrorCode("job_state_conflict", 409, False, "The job's status does not allow this.")
+SNAPSHOT_MISMATCH = ErrorCode("snapshot_mismatch", 409, False, "This confirmation is not of the job's vehicle.")
+ASSIGNEE_INVALID = ErrorCode("assignee_invalid", 422, False, "The assignee is not an active member of this shop.")
 DOMAIN_CODES = (VIN_INVALID, VEHICLE_VIN_EXISTS, VEHICLE_ARCHIVED_VIN, VEHICLE_ARCHIVED, VEHICLE_NOT_ARCHIVED,
                 VEHICLE_VERSION_CONFLICT, IDEMPOTENCY_KEY_REUSED, DECODER_UNAVAILABLE, FEEDBACK_EXISTS,
                 SNAPSHOT_STALE, CONVERSATION_CONFLICT, CONVERSATION_ENDED, STALE_GENERATION, BIND_CONFLICT,
                 BIND_UNVERIFIED, FEEDBACK_COMMENT_DISABLED, SHOP_NEEDS_OWNER, ACCOUNT_DELETION_STARTED,
-                CALL_IN_PROGRESS, ANSWERS_UNAVAILABLE)
+                CALL_IN_PROGRESS, ANSWERS_UNAVAILABLE, JOB_VERSION_CONFLICT, JOB_STATE_CONFLICT, SNAPSHOT_MISMATCH,
+                ASSIGNEE_INVALID)
 _BY_STATUS = {code.status: code for code in CODES}
 
 # Reason codes are for logs only, never for the response body.
@@ -137,7 +143,10 @@ REASONS = ("v1_not_started", "auth_unconfigured", "database_unconfigured", "miss
            "member_not_found",
            # M4-5
            "question_rate_limited", "call_in_progress", "answers_unavailable", "call_changed", "answer_expired",
-           "question_on_ended_call")
+           "question_on_ended_call",
+           # M4-8a
+           "job_not_found", "observation_not_found", "not_manager", "not_assignee", "job_state_conflict",
+           "snapshot_mismatch", "assignee_invalid", "job_rate_limited")
 register_values("reason", REASONS)
 
 

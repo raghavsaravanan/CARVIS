@@ -29,7 +29,12 @@ JWKS path, claims), which B2 tests only against a fake JWKS.
 3. Every object ID is looked up *through* the caller's memberships. A miss returns 404 regardless of
    whether the object exists elsewhere.
 4. Roles (owner, admin, member) live in the application; V1 is effectively owner-only personal
-   workspaces plus operator-provisioned shop association.
+   workspaces plus operator-provisioned shop association. Exception, shop work orders (M4-8a,
+   `0021_work_orders`, ADR-0012): their row policies read the caller's role. A manager (`owner` or
+   `admin`) reads and changes every job of the shop and acknowledges observations; a technician (`member`)
+   reads only the jobs assigned to it, creates jobs only for itself, starts, observes and completes only
+   those, and cancels only its own job while it is `scheduled` and assigned to it. No runtime role
+   creates a shop yet (M4-8b).
 5. Evidence scope is server-derived, per conversation, never from every workspace the caller belongs to:
    `carvis.brain_scope_ids(workspace)` returns the global scope plus the scope of the conversation's workspace; for a
    synthetic (Stage S) workspace only its own scope; and nothing for a workspace the caller is not in (B7a-1, D-20).
@@ -48,8 +53,8 @@ JWKS path, claims), which B2 tests only against a fake JWKS.
 | `carvis_provisioner` | Owner of `ensure_principal` (B2a) | `NOLOGIN`; owns no tables; no permanent member with `SET` or `INHERIT`, and no runtime login is a member in any form; the only permanent membership is the migration login's automatic ADMIN-only grant (see "Function ownership and migration membership"); `USAGE` on `carvis` plus only the column grants and policies in "Provisioning" (`CREATE` on `carvis` only inside the migration that creates its function, revoked in the same migration) |
 | `carvis_cascade` | Owner of `vehicles_end_conversations` (B5a) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Sees only what the current transaction archived, and may only end it ("Policy scope") |
 | deployment login | Runtime connection | `LOGIN`, created at provisioning with a credential outside the repository; member of `carvis_app` and `carvis_bootstrap` **`WITH INHERIT FALSE, SET TRUE`** and of nothing else; not superuser, `CREATEROLE`, `CREATEDB`, `REPLICATION` or `BYPASSRLS`; owns nothing, no role settings or ACL entries. Granted by an owner-run command at provisioning, never on deploy |
-| `carvis_maintenance` | Owner of `purge_expired` (B8a); later cross-tenant jobs get their own named policies | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`; **not** `BYPASSRLS`. Sees only the ID and the age of turns older than 2112 hours, may only set their two texts to NULL, and may add one `retention_purge` audit event ("Retention purge"). B8c adds the account purge: only rows of a due account ("Account lifecycle") |
-| `carvis_account` | Owner of the four account functions (B8c, `0019_account_deletion`) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Reads its own user row and those of its shops' members, its own memberships and its shops'; may change its own status and date, and a membership role only **to** `owner`. No INSERT, no DELETE, no text ("Account lifecycle") |
+| `carvis_maintenance` | Owner of `purge_expired` (B8a); later cross-tenant jobs get their own named policies | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`; **not** `BYPASSRLS`. Sees only the ID and the age of turns older than 2112 hours, may only set their two texts to NULL, and may add one `retention_purge` audit event ("Retention purge"). B8c adds the account purge: only rows of a due account ("Account lifecycle"); M4-8a adds three updates that only remove a due account's job texts and assignments |
+| `carvis_account` | Owner of the four account functions (B8c, `0019_account_deletion`) and of the trigger function `work_orders_assignee` (M4-8a: a job's assignee must be an active member of its shop) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Reads its own user row and those of its shops' members, its own memberships and its shops'; may change its own status and date, and a membership role only **to** `owner`. No INSERT, no DELETE, no text ("Account lifecycle") |
 | `carvis_resolver` | Owner of `resolve_call` (B5b) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Reads five columns of `calls` and three of `conversations`, only open calls bound within the last hour, and open conversations ("Webhook path and `resolve_call`") |
 | `carvis_loader` | An operator's `python -m brain.entries` (B7b-1) | `NOLOGIN`; owns nothing. Its member is an operator's login, `WITH INHERIT FALSE, SET TRUE`; never a server's, which the runtime-login check refuses. Reads every knowledge row and inserts into synthetic sources and workspaces only ("Loading evidence") |
 
@@ -287,7 +292,8 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
   turns older than 2112 hours (88 days) to NULL, and (B8b, `0017_feedback_comment`) the comment of feedback older than
   2112 hours, deletes `webhook_events` older than 336 hours (14 days) and `idempotency_keys` older than 24 hours. It
   adds one `retention_purge` audit event with the sum. `carvis_app` may call it at any time, with or without a tenant
-  context: it can only do what is due.
+  context: it can only do what is due. It does not touch work orders, observations or their events (M4-8a): they are
+  shop work records, kept with the shop, and only an author's or completer's account purge removes their text.
 - 0 means that nothing was due. Turns and comments are locked first: the call waits for a row that another transaction
   holds, and a row that the other one cleared is passed over for the next one. `carvis_maintenance` cannot lock events
   or keys, so two calls can choose the same rows; the second deletes none of them and repeats its step while a due row
@@ -462,7 +468,14 @@ the purge uses, not only in the bodies.
 - `purge_account(user)` → boolean. `FOR UPDATE` on the due user, else false (a second server waits, then returns false).
   One statement deletes feedback, evidence references, webhook events, turns, calls and conversations (they reference
   one another with `RESTRICT`); then Idempotency-Key rows, the personal workspace's snapshots and vehicles; then the user
-  row is emptied (`deleted`; `email`, `display_name`, `delete_after` NULL).
+  row is emptied (`deleted`; `email`, `display_name`, `delete_after` NULL). M4-8a (`0021_work_orders`), before the
+  user row: the text of the user's observations and the completion summary of jobs the user completed are set to NULL,
+  and jobs assigned to the user become unassigned. The rows and their events stay (shop work records, ADR-0012).
+  Grants: `observations` SELECT `(author_user_id)`, UPDATE `(text)`; `work_orders` SELECT `(completed_by,
+  assignee_user_id)`, UPDATE `(completion_summary, assignee_user_id)`. Policies `observations_account_purge_clear`
+  (`WITH CHECK (text IS NULL)`), `work_orders_account_purge_summary` (`WITH CHECK (completion_summary IS NULL)`) and
+  `work_orders_account_purge_unassign` (`WITH CHECK (assignee_user_id IS NULL)`) show only a due user's rows; the read
+  policy on `work_orders` also shows unassigned rows, because PostgreSQL checks an updated row against it.
 - `forget_identities()` → count. For each `deleted` user whose `updated_at` is more than 24 hours old: `auth_issuer =
   'deleted'`, `auth_subject` = the row's ID. Until then an old token (it lives an hour) finds the emptied row and gets
   401, instead of creating a new account from its e-mail.

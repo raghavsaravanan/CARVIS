@@ -43,6 +43,7 @@ TOOL_REQUESTS_PER_SECOND = 20  # all Vapi calls together
 EXPORTS_PER_MINUTE = 2  # per user (M2 B8d)
 QUESTIONS_PER_MINUTE = 20  # per user, typed questions (M4-5)
 ACCOUNT_REQUESTS_PER_MINUTE = 10  # per user: deletion, its state, restore, members and naming an owner together (M2 B8c)
+JOB_WRITES_PER_MINUTE = 60  # per user: every work-order and observation write together (M4-8a)
 GATE_STATEMENT_TIMEOUT_MS = 1500
 GATE_LOCK_TIMEOUT_MS = 500
 
@@ -172,6 +173,7 @@ class V1Runtime:
     export_running: asyncio.Lock = field(default_factory=asyncio.Lock)  # one export at a time in this process
     account_limit: PerMinute = field(default_factory=lambda: PerMinute(ACCOUNT_REQUESTS_PER_MINUTE))  # M2 B8c
     question_limit: PerMinute = field(default_factory=lambda: PerMinute(QUESTIONS_PER_MINUTE))  # M4-5
+    job_limit: PerMinute = field(default_factory=lambda: PerMinute(JOB_WRITES_PER_MINUTE))  # M4-8a
     # The version 2 ingress: a vapi.client.VapiClient. No setting builds one before live validation (M2 B5e); until then
     # only tests set it. Without it a call can be neither started nor bound, and /vapi-tool is the legacy handler.
     vapi: object | None = None
