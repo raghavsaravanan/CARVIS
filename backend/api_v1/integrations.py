@@ -28,9 +28,10 @@ from api_v1.errors import NOT_FOUND, ApiError, ErrorEnvelope
 from api_v1.routes import router
 from api_v1.vehicles import UUID_PATTERN
 
-# The caller's own membership (memberships_self), and the workspace's own synthetic scope (brain_scopes_read).
-WORKSPACE = ("SELECT w.synthetic, EXISTS (SELECT 1 FROM carvis.brain_scopes AS s WHERE s.workspace_id = w.id "
-             "AND s.kind = 'workspace' AND s.synthetic) AS brain FROM carvis.memberships AS m "
+# The caller's own membership (memberships_self), and whether the workspace has a Brain scope of its own
+# (brain_scopes_read). A synthetic workspace's scope is synthetic (brain_scopes_workspace_fk).
+WORKSPACE = ("SELECT w.synthetic, EXISTS (SELECT 1 FROM carvis.brain_scopes AS s WHERE s.workspace_id = w.id) AS brain "
+             "FROM carvis.memberships AS m "
              "JOIN carvis.workspaces AS w ON w.id = m.workspace_id WHERE m.user_id = :u AND m.workspace_id = :ws")
 
 _ERRORS = {401: {"model": ErrorEnvelope, "description": "Missing or unacceptable credentials"},
