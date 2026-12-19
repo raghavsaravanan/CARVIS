@@ -13,6 +13,8 @@ struct AppShell<Workspace: View>: View {
     var garage: (() -> AnyView)?
     @ViewBuilder var workspace: () -> Workspace
     @State private var requestedView: ShellView = .manageShop
+    /// The system bar sits under the keyboard; this one would ride above it, so it steps aside instead.
+    @State private var keyboardShown = false
 
     var body: some View {
         let view = ShellTab.effectiveView(role: role, requested: requestedView)
@@ -26,7 +28,15 @@ struct AppShell<Workspace: View>: View {
         }
         .tint(CarvisColor.text)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            CarvisTabBar(tabs: tabs, selection: $selection)
+            if !keyboardShown {
+                CarvisTabBar(tabs: tabs, selection: $selection)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardShown = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardShown = false
         }
     }
 
@@ -98,6 +108,8 @@ private struct CarvisTabBar: View {
         .padding(.top, 10)
         .padding(.bottom, 4)
         .background(CarvisColor.surface.ignoresSafeArea(edges: .bottom))
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isTabBar)
     }
 
     @ViewBuilder
