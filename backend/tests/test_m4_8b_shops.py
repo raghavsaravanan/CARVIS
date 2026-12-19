@@ -277,7 +277,7 @@ def test_create_shop_commits_with_the_caller_as_owner_and_no_brain_scope(scratch
 def test_create_shop_refuses_without_a_user_or_an_active_account(scratch, people):
     p = people
     assert sqlstate_of(lambda: run(scratch, p, "n", "SELECT set_config('app.user_id', '', true)",
-                                   "SELECT carvis.create_shop('X', true)"))[0] == "42501"
+                                   "SELECT carvis.create_shop('X', true)")) == ("42501", "no user in the context")
     _sql(scratch.db_admin, f"UPDATE carvis.users SET status = 'deleting', delete_after = now() + interval '1 day' "
                            f"WHERE id = '{p['n']}'")
     assert sqlstate_of(lambda: create_shop(scratch, p, "n")) == ("42501", "the account is not active")
@@ -350,6 +350,10 @@ def test_carvis_account_inserts_only_a_new_shops_owner(scratch, people):
         assert sqlstate_of(lambda: run(scratch, p, "n", "INSERT INTO carvis.memberships (workspace_id, user_id, role) "
                                                         f"VALUES ('{workspace}', '{user}', 'owner')",
                                        role="carvis_account", workspaces=[p["pn"], workspace]))[0] == "42501"
+    # An owner into a shop outside the context, whose members the policy then cannot see.
+    assert sqlstate_of(lambda: run(scratch, p, "n", "INSERT INTO carvis.memberships (workspace_id, user_id, role) "
+                                                    f"VALUES ('{p['s1']}', '{p['n']}', 'owner')",
+                                   role="carvis_account", workspaces=[p["pn"]]))[0] == "42501"
     # A member without an accepted invitation.
     assert sqlstate_of(lambda: run(scratch, p, "n", "INSERT INTO carvis.memberships (workspace_id, user_id, role) "
                                                     f"VALUES ('{p['s1']}', '{p['n']}', 'member')",
@@ -363,6 +367,9 @@ def test_a_manager_invites_a_technician_or_another_shop_cannot(scratch, people):
     for who in "oa":
         assert invite(scratch, p, who, p["s1"])[0]
     assert sqlstate_of(lambda: invite(scratch, p, "t", p["s1"]))[0] == "42501"
+    # Without RETURNING (which the read policy alone would refuse), the insert policy itself refuses a technician.
+    assert sqlstate_of(lambda: run(scratch, p, "t", "INSERT INTO carvis.invitations (workspace_id, token_hash, created_by) "
+                                                    f"VALUES ('{p['s1']}', '{token_hash('t')}', '{p['t']}')"))[0] == "42501"
     assert sqlstate_of(lambda: invite(scratch, p, "x", p["s1"]))[0] == "42501"
     assert sqlstate_of(lambda: invite(scratch, p, "o", p["s1"], created_by="a"))[0] == "42501"
     # Read: managers of the shop only.
@@ -404,6 +411,9 @@ def test_revoke_is_a_managers_once_and_its_time_is_the_servers(scratch, people):
     invitation, _ = invite(scratch, p, "o", p["s1"])
     revoke = f"UPDATE carvis.invitations SET revoked_at = '2000-01-01' WHERE id = '{invitation}' RETURNING id"
     assert run(scratch, p, "t", revoke) is None and run(scratch, p, "x", revoke) is None
+    # Without a WHERE or RETURNING no read policy applies: the revoke policy itself keeps a technician out.
+    run(scratch, p, "t", "UPDATE carvis.invitations SET revoked_at = now()")
+    assert admin(scratch, f"SELECT revoked_at FROM carvis.invitations WHERE id = '{invitation}'") == [(None,)]
     assert run(scratch, p, "a", revoke) == invitation
     assert admin(scratch, f"SELECT revoked_at > now() - interval '1 minute' FROM carvis.invitations "
                           f"WHERE id = '{invitation}'") == [(True,)]
@@ -478,7 +488,7 @@ def test_accept_refuses_an_existing_member_and_needs_a_user(scratch, people):
     for who in "oat":
         assert sqlstate_of(lambda: accept(scratch, p, who, token)) == ("CV004", "already_member")
     assert sqlstate_of(lambda: run(scratch, p, "n", "SELECT set_config('app.user_id', '', true)",
-                                   f"SELECT carvis.accept_invitation('{token}')"))[0] == "42501"
+                                   f"SELECT carvis.accept_invitation('{token}')")) == ("42501", "no user in the context")
     assert admin(scratch, "SELECT count(*) FROM carvis.invitations WHERE accepted_by IS NOT NULL") == [(0,)]
 
 
@@ -515,8 +525,8 @@ def test_the_loader_can_no_longer_see_or_reach_a_demonstration_shop(scratch, peo
                                                     f"VALUES ('{demo}', '{p['f']}', 'member')",
                                    role="carvis_loader"))[0] == "42501"
     for workspace in (demo, p["s1"]):
-        assert sqlstate_of(lambda: run(scratch, p, "f", "INSERT INTO carvis.brain_scopes (kind, workspace_id, synthetic) "
-                                                        f"VALUES ('workspace', '{workspace}', true)",
+        assert sqlstate_of(lambda: run(scratch, p, "f", "INSERT INTO carvis.brain_scopes (id, kind, workspace_id, synthetic) "
+                                                        f"VALUES ('{uuid.uuid4()}', 'workspace', '{workspace}', true)",
                                        role="carvis_loader"))[0] in ("42501", "23503")
     # A fixture shop still takes its members and its scope.
     run(scratch, p, "f", f"INSERT INTO carvis.memberships (workspace_id, user_id, role) VALUES ('{p['fx']}', '{p['n']}', "
