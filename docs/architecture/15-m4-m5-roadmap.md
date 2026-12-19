@@ -1,7 +1,7 @@
 # 15 — M4 and M5 roadmap: approved design reconciled with the repository
 
 **Status:** current plan, 2026-12-19. It reconciles the approved Figma design with `main` at `769c41d`.
-Product scope lives in the [V1 contract](../product/v1-product-experience-contract.md) (revision 1.8), which
+Product scope lives in the [V1 contract](../product/v1-product-experience-contract.md) (revision 1.9), which
 records the owner's direction of 2026-12-19. This file holds the engineering sequence and the acceptance
 criteria for each package. The M2/M3 sequence and the owner decisions are in [12](12-m2-roadmap.md).
 
@@ -148,7 +148,7 @@ Classes as in [development-workflow](../development-workflow.md#risk-classes). *
 | M4-6 | iOS Call and answer: dial, `/v1` conversation, typed question, call start, bind and end behind the B5e switch, evidence card, source details, refusal reasons | A (client display of evidence) | The spoken and displayed answer are the same turn; simulated is always labelled; End Call always reachable; no automatic retry of call start |
 | M4-7 | iOS History, feedback, account (export, deletion, restore, owner transfer) | C | Matches the frozen API; `text_available: false` shows neutral copy |
 | M4-8 | Backend: work orders (jobs), events, observations, invitations, shop creation (real and demonstration), completion summaries, integrations status (ADR-0012, accepted) | B | RLS and authorization negatives for every role; a technician sees only assigned jobs; a manager sees observations, never transcripts; invitation single-use, expiring, revocable, authenticated; synthetic shops isolated; migration up and down |
-| M4-9 | iOS mechanic job journey T00–T13, voice-first: a job draft the technician starts, voice-confirmed observations and completion summary (on-device drafting, exact read-back) | C | Start requires a confirmed snapshot; nothing is stored without the technician's confirmation and no audio or transcript leaves the device; completion needs explicit confirmation; sync shown as simulated or none, never claimed |
+| M4-9 | iOS mechanic job journey T00–T13, voice-first: a job draft the technician starts, voice-confirmed observations and completion summary (on-device drafting, exact read-back) | B (audio ownership, privacy) | Start requires a confirmed snapshot; nothing is stored without the technician's confirmation and no audio or transcript leaves the device; pure-state tests for drafting capture (foreground only, never while a call or `VoiceSessionController` holds audio, released before a call, typing fallback where on-device recognition is unsupported, voice confirmation only in its window); physical-device run-sheet items; completion needs explicit confirmation; sync shown as simulated or none, never claimed |
 | M4-10 | iOS manager mobile M01–M11 with the role switch, and the isolated onboarding demonstration (create a simulated shop, invite, accept) | C | Navigation follows the server role; no control a role cannot use; a demonstration shop is labelled simulated throughout and its invitations admit only to it |
 | M4-11 | Bay Mode and foreground wake word, with the feasibility harness | B (audio ownership, privacy) | Pure-state tests for the off, standby, activating, in-call, waiting and paused states and the hand-off to Vapi; no capture outside standby; device run sheet ready |
 | M4-12 | Legacy cutover (D-3, B9): the app uses `/v1` only; legacy routes closed | B | No legacy route reachable outside local; voice preservation tests green |

@@ -68,7 +68,8 @@ ADR-0009 purges 30 days after completion ([03](../architecture/03-data-model.md)
   - no free text.
 - **`observations`**:
   - `workspace_id`, `work_order_id`, `author_user_id`, `text` (1–500 characters, dictated, typed or edited by the
-    technician and sent only on their confirmation), `created_at`;
+    technician and sent only on their confirmation; NULL only after the author's purge, read as
+    `text_available: false`), `created_at`;
   - `acknowledged_by`, `acknowledged_at`;
   - the technician sends each one explicitly. The path takes no conversation or turn ID.
   - An acknowledgment never authorizes work; the API has no field for that.
@@ -93,20 +94,37 @@ ADR-0009 purges 30 days after completion ([03](../architecture/03-data-model.md)
 The rules for a draft:
 - **Device only.** A draft exists only on the device. Nothing is stored or sent until the technician confirms it,
   by voice ("Send it", "Confirm") or by tap.
+- **Voice confirmation counts only in its window.** The read-back must be on screen, in a listening window the
+  technician opened, with a visible listening state. Speech outside that window confirms nothing, so a colleague's
+  "Confirm" cannot send a draft the technician is not reviewing. Tap is always available.
 - **Exact read-back.** Before confirming, the app shows and reads back the exact text that will be stored. Any edit
   needs a new confirmation.
-- **Before live voice (B5e).** Drafting uses on-device speech recognition only. No audio and no transcript is stored
-  or sent; only the confirmed text reaches the server, through the technician's own request.
+- **Before live voice (B5e).** Drafting uses on-device speech recognition only (`requiresOnDeviceRecognition`).
+  - Where that is unsupported, the app falls back to typing.
+  - Capture runs in the foreground only, never while a call or `VoiceSessionController` holds the audio session, and
+    is released before a call starts.
+  - No audio and no transcript is stored or sent. Only the confirmed text reaches the server, through the
+    technician's own request.
 - **Server.** The server stores no draft and records no drafting provenance beyond the actor.
 - **Managers** never see a draft.
-- **After B5e.** Drafting inside a live CARVIS call follows the same confirmation rule.
+- **Not inside a live call.** Drafting inside a live CARVIS call is out of M4-8 to M4-10. It would cross the
+  protected voice boundary (`AGENTS.md`), so it needs its own scoped change.
 - **Nothing automatic.** No draft becomes a job, an observation or a summary without that confirmation, and none is
   ever sent automatically.
 
 **Technician-initiated jobs.** A technician may create a job only for themselves:
 - on an active vehicle of the shop;
 - the server sets `assignee_user_id` to the caller and ignores any other assignee;
-- the job is `scheduled` and lists for managers like any other, who may reassign or cancel it.
+- the job is `scheduled` and lists for managers like any other, who may reassign or cancel it;
+- the technician may cancel a job they created while it is still `scheduled` and assigned to them (a draft confirmed
+  by mistake).
+
+**Database enforcement of these rules:**
+- **Creating a job.** RLS `WITH CHECK` admits an insert from a manager, or from a member only when
+  `assignee_user_id = created_by = app.user_id` and `status = 'scheduled'`.
+- **Updating a job.** Column-level UPDATE grants keep a technician's start, complete or cancel from changing `title`,
+  `reference` or `assignee_user_id`. The server sets `completed_by` from the principal.
+- **Reopening.** Reopen clears `completion_summary` and `completed_by`.
 
 **Simulated, not stored.** A work order in a synthetic workspace is simulated. The read says so, from
 `workspaces.synthetic`. No column claims a sync, and V1 makes no external write.
@@ -138,7 +156,16 @@ under the existing D-20 constraints.
   - inside it, invitations work end to end: create, share, accept, revoke;
   - an invitation admits only to its own shop, so a demonstration invitation can never grant access to a real shop;
   - nothing in a demonstration shop is copied into a real workspace.
-  - A `demonstration` marker on the workspace, set only by `create_shop`, tells the two kinds apart.
+  - The marker that tells the two kinds apart is `workspaces.demonstration`:
+    - it is `boolean NOT NULL DEFAULT false`, with `CHECK (NOT demonstration OR synthetic)`;
+    - only `create_shop` sets it;
+    - it is added to the `workspaces_synthetic_immutable` trigger, so it never changes after insert.
+  - M4-8 narrows the `carvis_loader` read and insert policies on workspaces, memberships and brain_scopes to
+    `synthetic AND NOT demonstration`, so the loader never reaches a user's demonstration shop.
+  - A demonstration shop has no Brain scope (ADR-0011 is unchanged). A question asked there is refused and labelled
+    simulated, and coverage is empty. The Stage S question journey runs in the fixture shop.
+  - The limit of 3 owned demonstration shops is counted under the caller's account lock, so concurrent creates cannot
+    exceed it.
 
 **Privileged writes.** Two `SECURITY DEFINER` functions, under the existing function-privilege rules (pinned
 `search_path`, allow-listed ACL to `carvis_app`, catalog check). Neither takes a user argument; the caller comes from
@@ -163,6 +190,17 @@ the request context.
 - Observation text follows feedback: it is removed when its author's account is purged. The row and its events stay.
   The owner approved this on 2026-12-19.
 - A completion summary follows the same rule: its text is removed when the account of `completed_by` is purged.
+- How the purge does it: unlike feedback, whose rows are deleted whole, these rows stay. `purge_account` sets the
+  text to NULL through new `carvis_maintenance` UPDATE policies:
+  - observations whose author is due: `WITH CHECK (text IS NULL)`;
+  - work orders whose `completed_by` is due: `WITH CHECK (completion_summary IS NULL)`;
+  - work orders whose assignee is due: `WITH CHECK (assignee_user_id IS NULL)`.
+- A job's `title` and `reference` are shop work records, like a repair-order number. They stay with the shop when
+  their creator is purged.
+- Account deletion and demonstration shops:
+  - a demonstration shop whose only owner is purged stays until retention removes empty shops;
+  - one that has another active member blocks its sole owner's deletion with CV001 (`request_account_deletion`
+    rule 1), as a real shop does, until ownership moves.
 
 **Explicitly not chosen:**
 - conversation-to-job links visible to managers;
@@ -191,7 +229,7 @@ the request context.
   - 05: the endpoints.
 - **Rollback:**
   - the migration's downgrade drops the four tables, the two functions and the `demonstration` column;
-  - the only change to an existing table is that one nullable column;
+  - the only change to an existing table is that one column, which defaults to false;
   - a revert loses only work-order, invitation and demonstration-shop data.
 
 ## Verification
