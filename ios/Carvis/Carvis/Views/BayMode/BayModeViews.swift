@@ -1,0 +1,149 @@
+import AVFoundation
+import SwiftUI
+
+/// T02 · Enable Bay Mode (Figma 50:62): what Bay Mode does with the microphone, the current audio route,
+/// and the opt-in for this shift. "Not now" leaves it off.
+struct BayModeSetupSheet: View {
+    @Environment(BayModeController.self) private var bay
+    @Environment(\.dismiss) private var dismiss
+    var simulated = false
+
+    var body: some View {
+        let supported = BayWakeListener.onDeviceSupported
+        NavigationStack {
+            CarvisScreen(simulated: simulated) {
+                CarvisScreenHeader(title: "Hands-free mode", subtitle: "Use your headset with CARVIS during this shift.")
+                CarvisCard(title: "Microphone access",
+                           detail: "Local wake-word detection in standby. No ambient audio is stored.")
+                CarvisCard(title: "Audio route", detail: Self.routeDescription,
+                           status: supported ? "Ready" : "On-device speech recognition isn't available on this iPhone",
+                           tone: supported ? .positive : .negative)
+                CarvisCard(title: "You control the microphone", detail: "Pause or turn off Bay Mode at any time.")
+                Button("Enable for this shift") {
+                    bay.enable()
+                    dismiss()
+                }
+                .buttonStyle(.carvisPrimary)
+                .disabled(!supported)
+                .accessibilityIdentifier("bayModeEnable")
+                Button("Not now") { dismiss() }
+                    .buttonStyle(.carvisSecondary)
+                #if DEBUG
+                NavigationLink("Developer: wake feasibility harness") { WakeFeasibilityView() }
+                    .font(CarvisFont.detail)
+                    .foregroundStyle(CarvisColor.muted)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                #endif
+            }
+            .toolbar(.hidden, for: .navigationBar)
+        }
+    }
+
+    /// The output route iOS is using now; the microphone follows it once Bay Mode starts.
+    private static var routeDescription: String {
+        let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
+        if outputs.contains(where: { [.bluetoothHFP, .bluetoothA2DP, .bluetoothLE].contains($0) }) {
+            return "Bluetooth headset connected"
+        }
+        if outputs.contains(.headphones) || outputs.contains(.usbAudio) { return "Wired headset connected" }
+        return "iPhone microphone and speaker"
+    }
+}
+
+/// Bay Mode on the Workspace home (Figma T01 50:48 and 50:51 when off, T03 50:122 in standby and
+/// activating, T12 50:746 when paused). The state comes from `BayModeController` only.
+struct BayModeWorkspaceSection: View {
+    @Environment(BayModeController.self) private var bay
+    var simulated = false
+    @State private var showSetup = false
+
+    var body: some View {
+        Group {
+            switch bay.state {
+            case .off:
+                CarvisCard(title: "Bay Mode is off", detail: "Enable hands-free activation for this shift.")
+                Button("Enable Bay Mode") { showSetup = true }
+                    .buttonStyle(.carvisPrimary)
+                    .accessibilityIdentifier("bayModeOpenSetup")
+            case .standby, .activating:
+                standby
+            case .inCall:
+                CarvisCard(title: "Bay Mode on", detail: "In a call. Bay Mode listens again when the call ends.",
+                           status: "Microphone with the call", tone: .neutral)
+            case .waiting, .paused:
+                paused
+            }
+        }
+        .sheet(isPresented: $showSetup) {
+            BayModeSetupSheet(simulated: simulated).environment(bay)
+        }
+    }
+
+    /// T03 · Standby.
+    private var standby: some View {
+        let state = bay.machine.dialState ?? .standby
+        return VStack(spacing: CarvisMetrics.gap) {
+            Text(statusLine)
+                .font(CarvisFont.detail)
+                .foregroundStyle(CarvisColor.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            CarvisDial(state: state, size: 190)
+                .frame(height: 210)
+                .accessibilityHidden(true)
+            Text(state == .activating ? "Activating" : "Say \u{201C}Hey CARVIS\u{201D}")
+                .font(CarvisFont.sectionTitle)
+                .foregroundStyle(CarvisColor.text)
+                .multilineTextAlignment(.center)
+            Text(state == .activating ? "Connecting to CARVIS" : "Listening locally for the wake word")
+                .font(CarvisFont.ui(14, relativeTo: .subheadline))
+                .foregroundStyle(CarvisColor.muted)
+                .multilineTextAlignment(.center)
+            if state == .activating {
+                Button("Cancel", action: bay.cancel)
+                    .buttonStyle(.carvisSecondary)
+            } else {
+                Button("Start call", action: bay.startCall)
+                    .buttonStyle(.carvisPrimary)
+                    .accessibilityIdentifier("bayModeStartCall")
+                Button("Pause Bay Mode", action: bay.pause)
+                    .buttonStyle(.carvisSecondary)
+                    .accessibilityIdentifier("bayModePause")
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// T12 · Off duty (paused), and waiting for a call to release the audio.
+    private var paused: some View {
+        let detail = bay.machine.dialState?.detail ?? "Microphone off"
+        return VStack(alignment: .leading, spacing: CarvisMetrics.gap) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(bay.state == .waiting ? "Bay Mode waiting" : "Bay Mode paused")
+                    .font(CarvisFont.sectionTitle)
+                    .foregroundStyle(CarvisColor.text)
+                    .accessibilityAddTraits(.isHeader)
+                Text(detail)
+                    .font(CarvisFont.detail)
+                    .foregroundStyle(CarvisColor.muted)
+            }
+            CarvisDial(state: .paused(detail), size: 170)
+                .frame(maxWidth: .infinity)
+                .frame(height: 190)
+                .accessibilityHidden(true)
+            CarvisCard(title: "Your job context is saved",
+                       detail: "Resume when you\u{2019}re ready. No audio captured while paused.")
+            if bay.state != .waiting {
+                Button("Resume Bay Mode", action: bay.resume)
+                    .buttonStyle(.carvisPrimary)
+                    .accessibilityIdentifier("bayModeResume")
+            }
+            Button("End shift", action: bay.disable)
+                .buttonStyle(.carvisSecondary)
+                .accessibilityIdentifier("bayModeEndShift")
+        }
+    }
+
+    private var statusLine: String {
+        "Bay Mode on · " + (bay.inputDescription ?? "Starting the microphone")
+    }
+}

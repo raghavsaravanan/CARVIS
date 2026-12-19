@@ -11,6 +11,8 @@ struct ContentView: View {
     @State private var chats: ChatHistory
     @State private var shops = ShopStore()
     @State private var assistant: CarvisConversationCoordinator
+    /// Bay Mode (foreground hands-free activation); hands off to `assistant`'s call start.
+    @State private var bay: BayModeController
     @State private var tab: ShellTab = Self.initialTab
     /// Present only when the build configures CARVIS accounts.
     @State private var account: SessionStore?
@@ -31,11 +33,14 @@ struct ContentView: View {
         _chats = State(initialValue: chats)
         let assistant = CarvisConversationCoordinator(glasses: glasses, accounts: accounts, chats: chats, garage: garage, speech: speech)
         _assistant = State(initialValue: assistant)
+        let bay = BayModeController(assistant: assistant)
+        _bay = State(initialValue: bay)
         let config = CarvisConfig.fromInfoPlist()
         if config.accountsEnabled, let api = config.apiBaseURL, let auth = config.auth {
             let store = SessionStore(apiBaseURL: api, auth: auth, signInWithApple: config.signInWithApple)
-            // Signing out or switching workspace ends any call first.
-            store.onSessionEnded = { [weak assistant] in
+            // Signing out or switching workspace turns Bay Mode off and ends any call first.
+            store.onSessionEnded = { [weak assistant, weak bay] in
+                bay?.disable()
                 guard let assistant, assistant.isPhoneCallVisible else { return }
                 assistant.endConversation()
             }
@@ -71,6 +76,7 @@ struct ContentView: View {
                     AccountWorkspaceHome(store: store, garage: garage) { tab = .garage }
                 }
                 .environment(assistant)
+                .environment(bay)
                 .safeAreaInset(edge: .bottom) {
                     if assistant.isPhoneCallVisible && tab != .call {
                         PhoneCallBar()
@@ -105,6 +111,7 @@ struct ContentView: View {
         .environment(chats)
         .environment(shops)
         .environment(assistant)
+        .environment(bay)
         .safeAreaInset(edge: .bottom) {
             // The Call tab has its own End Call; elsewhere this keeps it reachable.
             if assistant.isPhoneCallVisible && tab != .call {
