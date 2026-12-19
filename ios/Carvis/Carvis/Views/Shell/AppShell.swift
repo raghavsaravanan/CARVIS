@@ -47,7 +47,6 @@ struct AppShell<Workspace: View>: View {
                 localGarage
             }
         case .history:
-
             PendingDestination(
                 title: "History",
                 message: "Your conversation history, with each answer's source, comes with CARVIS accounts."

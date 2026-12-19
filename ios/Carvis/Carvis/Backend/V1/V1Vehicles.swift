@@ -120,9 +120,17 @@ nonisolated struct VehicleDraft: Equatable {
     var model = ""
     var values: [VehicleAttribute: String] = [:]
     var notApplicable: Set<VehicleAttribute> = []
-    var source = "manual"
+    /// The VIN a decode identified. The vehicle is recorded as decoded only while the VIN is still that one.
+    var decodedVIN: String?
+    /// A saved vehicle identified by decode keeps a VIN (the server refuses to clear it: provenance).
+    var keepsVIN = false
 
     init() {}
+
+    var source: String {
+        if let decodedVIN, Self.normalizedVIN(vin) == decodedVIN { return "vin_decode" }
+        return "manual"
+    }
 
     /// A proposal fills the form; the technician still reviews and saves it.
     init(decode: V1.DecodeResult) {
@@ -135,7 +143,7 @@ nonisolated struct VehicleDraft: Equatable {
                 values[attribute] = value
             }
         }
-        source = "vin_decode"
+        decodedVIN = Self.normalizedVIN(decode.vin)
     }
 
     init(vehicle: V1.Vehicle) {
@@ -151,7 +159,7 @@ nonisolated struct VehicleDraft: Equatable {
             case .unknown: break
             }
         }
-        source = vehicle.source
+        keepsVIN = vehicle.source == "vin_decode"
     }
 
     static func normalizedVIN(_ text: String) -> String {
@@ -173,6 +181,7 @@ nonisolated struct VehicleDraft: Equatable {
     var problem: String? {
         let trimmedVIN = Self.normalizedVIN(vin)
         if !trimmedVIN.isEmpty && !Self.isPlausibleVIN(trimmedVIN) { return "A VIN has 17 letters and digits (no I, O or Q)." }
+        if keepsVIN && trimmedVIN.isEmpty { return "A vehicle identified by its VIN keeps a VIN." }
         if yearValue == nil { return "Enter the model year." }
         let make = make.trimmingCharacters(in: .whitespaces), model = model.trimmingCharacters(in: .whitespaces)
         if make.isEmpty || make.count > 64 { return "Enter the make." }
@@ -244,6 +253,27 @@ nonisolated struct VehicleDraft: Equatable {
         return Patch(version: version, vin: vin.isEmpty ? nil : vin, year: year,
                      make: make.trimmingCharacters(in: .whitespaces), model: model.trimmingCharacters(in: .whitespaces),
                      attributes: attributes)
+    }
+}
+
+/// An edit of a saved vehicle: the version the form was built from is the version sent. After a conflict
+/// the form is rebuilt from the vehicle as it now is, so nothing saved elsewhere is overwritten unseen.
+nonisolated struct VehicleEdit: Equatable {
+    private(set) var base: V1.Vehicle
+    var draft: VehicleDraft
+
+    init(vehicle: V1.Vehicle) {
+        base = vehicle
+        draft = VehicleDraft(vehicle: vehicle)
+    }
+
+    func patch() -> VehicleDraft.Patch? { draft.patch(version: base.version) }
+
+    /// The technician sees the fresh values before saving again; their unsaved changes are dropped.
+    mutating func rebase(on fresh: V1.Vehicle) {
+        guard fresh.id == base.id else { return }
+        base = fresh
+        draft = VehicleDraft(vehicle: fresh)
     }
 }
 

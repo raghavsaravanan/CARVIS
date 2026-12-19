@@ -196,13 +196,17 @@ struct VehicleEditorView: View {
     let start: EditStart
     @Binding var path: [GarageRoute]
     @State private var draft = VehicleDraft()
+    /// Set when editing a saved vehicle: the form and the version it was built from.
+    @State private var edit: VehicleEdit?
     @State private var saving = false
     @State private var began = false
+    /// One key per draft: a retry of the same draft replays, a changed draft is a new request.
+    @State private var attemptKey = UUID().uuidString
 
     var body: some View {
         CarvisScreen(simulated: simulated) {
             CarvisScreenHeader(title: start.editing == nil ? "Vehicle details" : "Edit vehicle",
-                               subtitle: start.draft.draft.source == "vin_decode" && start.editing == nil
+                               subtitle: start.draft.draft.decodedVIN != nil && start.editing == nil
                                    ? "Decoded from the VIN. Check every value against the vehicle; correct anything wrong."
                                    : "Enter what you can see on the vehicle. Leave unknown values empty.")
             ForEach(start.warnings, id: \.self) { warning in
@@ -231,8 +235,14 @@ struct VehicleEditorView: View {
         .onAppear {
             guard !began else { return }
             began = true
-            draft = start.draft.draft
+            if let editing = start.editing {
+                edit = VehicleEdit(vehicle: editing)
+                draft = edit!.draft
+            } else {
+                draft = start.draft.draft
+            }
         }
+        .onChange(of: draft) { _, _ in attemptKey = UUID().uuidString }
     }
 
     private func field(_ title: String, text: Binding<String>, keyboard: UIKeyboardType = .default, mono: Bool = false) -> some View {
@@ -268,10 +278,17 @@ struct VehicleEditorView: View {
         defer { saving = false }
         store.clearNotice()
         let saved: V1.Vehicle?
-        if let editing = start.editing {
-            saved = await store.update(store.latest(editing), with: draft)
+        if var current = edit {
+            current.draft = draft
+            saved = await store.update(current)
+            if saved == nil, case .reload = store.lastOutcome {
+                // Changed elsewhere: show what it is now; the technician reviews before saving again.
+                current.rebase(on: store.latest(current.base))
+                edit = current
+                draft = current.draft
+            }
         } else {
-            saved = await store.create(draft)
+            saved = await store.create(draft, attemptKey: attemptKey)
         }
         guard let saved else { return }
         path.removeAll()
@@ -294,6 +311,7 @@ struct ConfirmVehicleView: View {
     let simulated: Bool
     @Binding var path: [GarageRoute]
     @State private var confirming = false
+    @State private var attempt: (version: Int, key: String)?
 
     /// The version on screen is the version confirmed; a reload after a conflict replaces it visibly.
     private var shown: V1.Vehicle { store.latest(vehicle) }
@@ -320,7 +338,9 @@ struct ConfirmVehicleView: View {
         confirming = true
         defer { confirming = false }
         store.clearNotice()
-        if await store.confirm(shown) { path.removeAll() }
+        let vehicle = shown
+        if attempt?.version != vehicle.version { attempt = (vehicle.version, UUID().uuidString) }
+        if await store.confirm(vehicle, attemptKey: attempt!.key) { path.removeAll() }
     }
 }
 

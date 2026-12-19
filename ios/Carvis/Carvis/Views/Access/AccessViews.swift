@@ -398,7 +398,8 @@ struct AccountWorkspaceHome: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $showProfile) { ProfileSheet(store: store) }
-            .task(id: garage.map(ObjectIdentifier.init)) { if let garage, !garage.loaded { await garage.reload() } }
+            .task(id: garage.map(ObjectIdentifier.init)) { await garage?.reload() }
+            .refreshable { await garage?.reload() }
         }
     }
 

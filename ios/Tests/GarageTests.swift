@@ -44,6 +44,7 @@ struct GarageTests {
         """#))
         var draft = VehicleDraft(decode: decode)
         check(draft.source == "vin_decode" && draft.make == "SimMotors" && draft.model.isEmpty, "proposal fills the form")
+        check(draft.decodedVIN == "1HGCM82633A004352", "the decoded VIN is kept")
         check(draft.problem == "Enter the model.", "a proposal missing the model cannot be saved as is")
         draft.model = "QZX"
         check(draft.problem == nil, "reviewed proposal is valid")
@@ -88,12 +89,46 @@ struct GarageTests {
         var edit = VehicleDraft(vehicle: vehicle)
         check(edit.values[.engine] == "2.0 L" && edit.notApplicable.contains(.market) && edit.values[.trim] == nil,
               "saved states come back")
+        edit.keepsVIN = false   // as for a manually entered vehicle (a decoded one keeps its VIN; checked below)
         edit.vin = ""
         let patch = json(edit.patch(version: vehicle.version)!)
         check(patch["version"] as? Int == 3, "the version the technician saw")
         check(patch.keys.contains("vin") && patch["vin"] is NSNull, "null clears the VIN")
         check((patch["attributes"] as! [String: [String: Any]])["market"]?["state"] as? String == "not_applicable",
               "not applicable kept")
+
+        // A decoded vehicle is recorded as decoded only with the decoded VIN; a changed VIN is manual entry.
+        var redecoded = VehicleDraft(decode: decode)
+        redecoded.model = "QZX"
+        redecoded.vin = "1HGCM82633A004353"
+        check(redecoded.source == "manual" && redecoded.create()?.source == "manual", "changed VIN is manual")
+        redecoded.vin = ""
+        check(redecoded.source == "manual" && redecoded.problem == nil, "cleared VIN is manual, never a refused decode")
+        redecoded.vin = "1hgcm82633a004352"
+        check(redecoded.source == "vin_decode", "the decoded VIN, normalized, stays decoded")
+
+        // A saved decoded vehicle keeps a VIN (the server refuses null for it).
+        var keeps = VehicleDraft(vehicle: vehicle)
+        keeps.vin = ""
+        check(keeps.problem == "A vehicle identified by its VIN keeps a VIN." && keeps.patch(version: 3) == nil,
+              "a decoded vehicle's VIN cannot be cleared")
+        let manualVehicle = try! JSONDecoder().decode(V1.Vehicle.self, from: data(#"{"id":"v2","workspace_id":"w","vin":"1HGCM82633A004352","year":2031,"make":"SimMotors","model":"Trail","attributes":{},"source":"manual","version":1,"archived_at":null,"created_at":"x","updated_at":"y"}"#))
+        var clears = VehicleDraft(vehicle: manualVehicle)
+        clears.vin = ""
+        check(clears.problem == nil, "a manual vehicle's VIN can be cleared")
+
+        // An edit sends the version it was built from; after a conflict it shows the vehicle as it now is.
+        var editing = VehicleEdit(vehicle: vehicle)
+        editing.draft.values[.trim] = "Sport"
+        check(json(editing.patch()!)["version"] as? Int == 3, "the edit's base version")
+        let newer = try! JSONDecoder().decode(V1.Vehicle.self, from: data(#"{"id":"v1","workspace_id":"w","vin":"1HGCM82633A004352","year":2030,"make":"SimMotors","model":"QZX","attributes":{"engine":{"state":"known","value":"1.6 L"}},"source":"vin_decode","version":4,"archived_at":null,"created_at":"x","updated_at":"y"}"#))
+        editing.rebase(on: newer)
+        check(editing.base.version == 4 && editing.draft.values[.engine] == "1.6 L" && editing.draft.values[.trim] == nil,
+              "rebased: the other device's values are shown, the stale edit is not resent")
+        check(json(editing.patch()!)["version"] as? Int == 4, "the next save is at the version now shown")
+        var other = VehicleEdit(vehicle: vehicle)
+        other.rebase(on: manualVehicle)
+        check(other.base.id == "v1", "never rebased onto another vehicle")
 
         // Every 409 is visible and says what to do.
         check(GarageOutcome.from(.conflict(code: "vehicle_version_conflict", details: [:])).isReload, "version conflict reloads")

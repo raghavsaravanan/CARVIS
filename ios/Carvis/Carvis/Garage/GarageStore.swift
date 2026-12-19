@@ -74,11 +74,12 @@ final class GarageStore {
     }
 
     /// Saves a new vehicle. Returns it, or nil with `notice` set (an existing VIN offers that vehicle).
-    func create(_ draft: VehicleDraft) async -> V1.Vehicle? {
+    /// `attemptKey` is held by the screen for this exact draft, so a retry after a timeout replays.
+    func create(_ draft: VehicleDraft, attemptKey: String) async -> V1.Vehicle? {
         guard let body = draft.create() else { return nil }
         do {
             let vehicle: V1.Vehicle = try await session.client.send(.post, "/v1/vehicles", body: body, workspace: workspace,
-                                                                     idempotencyKey: UUID().uuidString)
+                                                                     idempotencyKey: attemptKey)
             await reload()
             return vehicle
         } catch {
@@ -87,10 +88,11 @@ final class GarageStore {
         }
     }
 
-    func update(_ vehicle: V1.Vehicle, with draft: VehicleDraft) async -> V1.Vehicle? {
-        guard let body = draft.patch(version: vehicle.version) else { return nil }
+    /// Sends the version the edit was built from, never a newer one read since.
+    func update(_ edit: VehicleEdit) async -> V1.Vehicle? {
+        guard let body = edit.patch() else { return nil }
         do {
-            let updated: V1.Vehicle = try await session.client.send(.patch, "/v1/vehicles/\(vehicle.id)", body: body,
+            let updated: V1.Vehicle = try await session.client.send(.patch, "/v1/vehicles/\(edit.base.id)", body: body,
                                                                      workspace: workspace)
             await reload()
             return updated
@@ -101,15 +103,16 @@ final class GarageStore {
     }
 
     /// Confirms the version the technician reviewed and makes it the active vehicle.
-    func confirm(_ vehicle: V1.Vehicle) async -> Bool {
+    func confirm(_ vehicle: V1.Vehicle, attemptKey: String) async -> Bool {
         struct Body: Encodable { let version: Int }
+        let key = activeKey   // the workspace and user of this request, even if they change while it runs
         do {
             let snapshot: V1.Snapshot = try await session.client.send(.post, "/v1/vehicles/\(vehicle.id)/confirm",
                                                                        body: Body(version: vehicle.version),
                                                                        workspace: workspace,
-                                                                       idempotencyKey: UUID().uuidString)
+                                                                       idempotencyKey: attemptKey)
             setActive(ActiveVehicle(vehicleID: snapshot.vehicleID, snapshotID: snapshot.id,
-                                    vehicleVersion: snapshot.vehicleVersion))
+                                    vehicleVersion: snapshot.vehicleVersion), key: key)
             return true
         } catch {
             await present(error)
@@ -120,7 +123,7 @@ final class GarageStore {
     func archive(_ vehicle: V1.Vehicle) async {
         do {
             try await session.client.sendEmpty(.delete, "/v1/vehicles/\(vehicle.id)", workspace: workspace)
-            if active?.vehicleID == vehicle.id { setActive(nil) }
+            if active?.vehicleID == vehicle.id { setActive(nil, key: activeKey) }
             await reload()
         } catch {
             await present(error)
@@ -185,12 +188,12 @@ final class GarageStore {
         active = saved
     }
 
-    private func setActive(_ value: ActiveVehicle?) {
-        active = value
+    private func setActive(_ value: ActiveVehicle?, key: String) {
+        if key == activeKey { active = value }
         if let value, let data = try? JSONEncoder().encode(value) {
-            defaults.set(data, forKey: activeKey)
+            defaults.set(data, forKey: key)
         } else {
-            defaults.removeObject(forKey: activeKey)
+            defaults.removeObject(forKey: key)
         }
     }
 }
