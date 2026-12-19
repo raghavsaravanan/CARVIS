@@ -967,6 +967,17 @@ jobs:
             -o /tmp/carvis-call-tests
           /tmp/carvis-call-tests
 
+      - name: Technician job journey
+        run: |
+          swiftc ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Vehicles.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Jobs.swift \
+            ios/Carvis/Carvis/Jobs/JobJourney.swift \
+            ios/Tests/JobTests.swift \
+            -o /tmp/carvis-job-tests
+          /tmp/carvis-job-tests
+
   spacetimedb:
     name: SpacetimeDB module typecheck
     needs: plan
