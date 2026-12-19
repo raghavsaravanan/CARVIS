@@ -36,7 +36,11 @@ POSTGRES_IMAGE = "postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d5
 CLIENT_STEP = "Install the PostgreSQL 17 client"
 CLIENT_NEEDLES = ("0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76  /tmp/pgdg.asc\" | sha256sum -c",
                   "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8", "postgresql-client-17",
-                  "/usr/lib/postgresql/17/bin >> \"${GITHUB_PATH}\"")
+                  "/usr/lib/postgresql/17/bin >> \"${GITHUB_PATH}\"", "set -euo pipefail",
+                  "test \"${fingerprints}\" = \"B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8\"",
+                  "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main",
+                  "sudo rm -f /etc/apt/sources.list.d/*pgdg*",
+                  "[[ \"$(/usr/lib/postgresql/17/bin/pg_dump --version)\" == *\" 17.\"* ]]")
 
 
 def problems(workflow: dict) -> list[str]:

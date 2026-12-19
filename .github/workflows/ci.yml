@@ -209,6 +209,7 @@ jobs:
           fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
           test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
           sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          sudo rm -f /etc/apt/sources.list.d/*pgdg*  # a runner-provided PGDG source with another keyring would conflict
           . /etc/os-release
           echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
@@ -287,6 +288,7 @@ jobs:
           fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
           test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
           sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          sudo rm -f /etc/apt/sources.list.d/*pgdg*  # a runner-provided PGDG source with another keyring would conflict
           . /etc/os-release
           echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
@@ -342,6 +344,7 @@ jobs:
           fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
           test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
           sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          sudo rm -f /etc/apt/sources.list.d/*pgdg*  # a runner-provided PGDG source with another keyring would conflict
           . /etc/os-release
           echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
@@ -397,6 +400,7 @@ jobs:
           fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
           test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
           sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          sudo rm -f /etc/apt/sources.list.d/*pgdg*  # a runner-provided PGDG source with another keyring would conflict
           . /etc/os-release
           echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
@@ -452,6 +456,7 @@ jobs:
           fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
           test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
           sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          sudo rm -f /etc/apt/sources.list.d/*pgdg*  # a runner-provided PGDG source with another keyring would conflict
           . /etc/os-release
           echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
@@ -507,6 +512,7 @@ jobs:
           fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
           test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
           sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          sudo rm -f /etc/apt/sources.list.d/*pgdg*  # a runner-provided PGDG source with another keyring would conflict
           . /etc/os-release
           echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
@@ -562,6 +568,7 @@ jobs:
           fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
           test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
           sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          sudo rm -f /etc/apt/sources.list.d/*pgdg*  # a runner-provided PGDG source with another keyring would conflict
           . /etc/os-release
           echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
@@ -617,6 +624,7 @@ jobs:
           fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
           test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
           sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          sudo rm -f /etc/apt/sources.list.d/*pgdg*  # a runner-provided PGDG source with another keyring would conflict
           . /etc/os-release
           echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
@@ -672,6 +680,7 @@ jobs:
           fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
           test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
           sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          sudo rm -f /etc/apt/sources.list.d/*pgdg*  # a runner-provided PGDG source with another keyring would conflict
           . /etc/os-release
           echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
@@ -727,6 +736,7 @@ jobs:
           fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
           test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
           sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          sudo rm -f /etc/apt/sources.list.d/*pgdg*  # a runner-provided PGDG source with another keyring would conflict
           . /etc/os-release
           echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
@@ -782,6 +792,7 @@ jobs:
           fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
           test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
           sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          sudo rm -f /etc/apt/sources.list.d/*pgdg*  # a runner-provided PGDG source with another keyring would conflict
           . /etc/os-release
           echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
@@ -837,6 +848,7 @@ jobs:
           fingerprints="$(gpg --show-keys --with-colons /tmp/pgdg.asc | awk -F: '$1 == "fpr" { print $10 }')"
           test "${fingerprints}" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8"
           sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/carvis-pgdg.gpg /tmp/pgdg.asc
+          sudo rm -f /etc/apt/sources.list.d/*pgdg*  # a runner-provided PGDG source with another keyring would conflict
           . /etc/os-release
           echo "deb [signed-by=/usr/share/keyrings/carvis-pgdg.gpg] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" \
             | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
