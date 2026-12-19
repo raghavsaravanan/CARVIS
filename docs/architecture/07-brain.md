@@ -123,8 +123,23 @@ runbook must keep:
   never turns an answer back on, except as 13 §7 states for a database that is set back unnoticed while a window is open.
 - **An update is in the register before it goes to the database,** so the next command finds every decision that a failed
   transaction or a restore has lost, and no pin is shown until it is back or given up by name.
-- **Nothing is deleted.** Decisions and records are never changed or removed (complete source removal is its own package,
-  [12](12-m2-roadmap.md)). Historical `evidence_references` remain and render "source withdrawn".
+- **Nothing is deleted, but an ended source is erased.** Decisions and records are never removed. When a document's right
+  ends (`end_rights`, after which every record of it is withdrawn), the same transaction erases its text everywhere in the
+  database: title, publisher, provenance, revision label, fragments, the records' content down to what finds them and
+  what they block, and the answers that cited them ([03](03-data-model.md), "Immutability rules"). Historical
+  `evidence_references` remain and render "source withdrawn". A quarantined or suspect record of another document that
+  requires or contradicts an erased one still blocks, because its subject, applicability and requirements survive.
+- **The register and the backups.** `brain erase` deletes the entry files of ended documents from the register once no
+  backup can bring them back: `CARVIS_BACKUP_DAYS` (default 14, the staging bucket's lifetime) plus one day after the
+  `end_rights`. Until then `replay` after a restore loads and erases them again, and `check` reports text that stayed in
+  the database or a file that is overdue. A file of an ended document is never loaded again (`load` refuses it, and the
+  database refuses every new row of an ended document). Set `CARVIS_BACKUP_DAYS` to the longest life of any backup.
+- **Outside copies are the operator's** ([staging runbook](../backend/staging-runbook.md), "Source removal"): drafts,
+  registration files, originals and their page files, parser services, and `source_rights.reference`, which must name
+  the agreement without repeating the title. **Before serving after a restore, run `brain replay`:** until then the
+  restored database holds the text again (history and export would show it).
+- **Residual:** an erased row's old version stays in PostgreSQL's dead tuples and write-ahead log until vacuum and WAL
+  recycling, and in physical backups (PITR) for their retention.
 - **Remove the pin before ANY PostgreSQL restore or PITR.** After a failover, restart the API before the next window.
   Without a pin technical questions get `brain_unavailable`; sign-in, Garage, history and feedback keep working.
 - **Trust never comes back by itself.** After a restore either the heads prove that the whole history is there, or

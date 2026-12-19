@@ -724,7 +724,7 @@ UNREAD_BODY_CASES = [
     ("500-unexpected", _unexpected, "GET", "/v1/me", None, 500),
     ("422-validation", _authenticated, "GET", "/v1/workspaces?limit=0", None, 422),
     ("404-unknown-path", _runtime, "GET", "/v1/nope", {}, 404),
-    ("405-wrong-method", _runtime, "DELETE", "/v1/me", {}, 405),
+    ("405-wrong-method", _runtime, "PATCH", "/v1/me", {}, 405),  # DELETE /v1/me exists since M2 B8c
     ("307-redirect", _runtime, "GET", "/v1/me/", {}, 307),
 ]
 

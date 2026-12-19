@@ -77,6 +77,17 @@ it the only violation is a role that a later revision creates:
 - while ``feedback.comment`` exists (M2 B8b, revision 0017 on), its constraint is validated and unchanged, ``carvis_worker``
   cannot read it, and ``carvis_maintenance`` has exactly its grants and policies for comments, webhook results and
   Idempotency-Key rows. Without it they are those before 0017;
+- while one of :data:`ERASURE_FUNCTIONS` exists (M2 source removal, revision 0018 on, only together with the decision
+  tables), all are ``carvis_keeper``'s definers with their digests unchanged; ``source_documents_synthetic_only`` is gone
+  and ``source_documents`` has the shape of :data:`ERASURE_SHAPES`; the four erasable tables carry
+  :data:`ERASURE_TRIGGERS` instead of their UPDATE-refusing trigger; and :data:`ERASURE_POLICIES` and
+  :data:`ERASURE_TABLE_PRIVILEGES` are added to the exact policies and privileges. Without them all of it is as before 0018;
+- while ``carvis_account``, one of its functions or ``users.delete_after`` exists (M2 B8c, revision 0019 on), all of them do:
+  the role with exactly its grants and :data:`ACCOUNT_POLICIES`, its four functions and the purge's three of
+  ``carvis_maintenance`` with their ACLs and :data:`ACCOUNT_FUNCTIONS` digests, the maintenance role's grants and policies
+  for due accounts, the loader's read of members, the constraint on ``delete_after`` and the trigger
+  ``memberships_active_owner``. From then on the policies on ``users`` are exact too. Without them the trigger and the
+  snapshot guard's purge exception are unexpected;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, and with the resolver also ``create_conversation``, so a later migration that rewrites the
   list fails instead of breaking keyed requests.
@@ -98,8 +109,8 @@ from typing import Iterator
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from db.roles import (APP_ROLE, BOOTSTRAP_ROLE, CASCADE_ROLE, DECISION_ROLES, ISSUER_ROLES, KEEPER_ROLE, LOADER_ROLE,
-                      MAINTENANCE_ROLE, METADATA_SCHEMA, OWNER_ROLE, PROVISIONER_ROLE, PUBLISHER_ROLE, RESOLVER_ROLE,
+from db.roles import (ACCOUNT_ROLE, APP_ROLE, BOOTSTRAP_ROLE, CASCADE_ROLE, DECISION_ROLES, ISSUER_ROLES, KEEPER_ROLE,
+                      LOADER_ROLE, MAINTENANCE_ROLE, METADATA_SCHEMA, OWNER_ROLE, PROVISIONER_ROLE, PUBLISHER_ROLE, RESOLVER_ROLE,
                       REVIEWER_ROLE, SCHEMA, VERSION_TABLE, WORKER_ROLE)
 
 # The revisions before 0010_transcript_isolation, exactly (M2 B5a): the only ones at which a workspace's members may
@@ -149,6 +160,16 @@ DECISION_DEFINER_ALLOW_LIST = {
         f"{SCHEMA}.brain_updates_record()": {f"{KEEPER_ROLE}=X/{KEEPER_ROLE}"},
         f"{SCHEMA}.evidence_records_complete()": {f"{KEEPER_ROLE}=X/{KEEPER_ROLE}"}},
 }
+# From 0019 (M2 B8c): a user's own account and a shop's owners; and the purge of a due account, beside purge_expired.
+ACCOUNT_DEFINER_ALLOW_LIST = {
+    ACCOUNT_ROLE: {f"{SCHEMA}.{signature}": {f"{ACCOUNT_ROLE}=X/{ACCOUNT_ROLE}", f"{APP_ROLE}=X/{ACCOUNT_ROLE}"}
+                   for signature in ("request_account_deletion()", "restore_account()",
+                                     "name_shop_owner(pg_catalog.uuid,pg_catalog.uuid)",
+                                     "shop_members(pg_catalog.uuid,pg_catalog.uuid,pg_catalog.int4)")},
+}
+ACCOUNT_MAINTENANCE_ROUTINES = {
+    f"{SCHEMA}.{signature}": {f"{MAINTENANCE_ROLE}=X/{MAINTENANCE_ROLE}", f"{APP_ROLE}=X/{MAINTENANCE_ROLE}"}
+    for signature in ("account_due(pg_catalog.uuid)", "purge_account(pg_catalog.uuid)", "forget_identities()")}
 # Invoker routines whose ACL is fixed exactly (other invoker routines only need no PUBLIC/issuer entry).
 EXACT_ROUTINE_ACLS = {
     f"{SCHEMA}.uuid_v7()": {f"{OWNER_ROLE}=X/{OWNER_ROLE}", f"{PROVISIONER_ROLE}=X/{OWNER_ROLE}"},
@@ -354,6 +375,37 @@ DECISION_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
         "update_number", "record_id", "version", "decision", "reason", "digest")},
     (KEEPER_ROLE, "brain_ended_documents"): {("SELECT", ""), ("INSERT", "")},
 }
+# While accounts can be deleted (M2 B8c): what changes in the entries above. The purge reads key and filter columns, the
+# provider IDs (issuer, subject, Vapi's call ID) and no other text.
+ACCOUNT_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    (ACCOUNT_ROLE, "users"): {("SELECT", c) for c in ("id", "status", "delete_after", "email", "display_name")}
+    | {("UPDATE", c) for c in ("status", "delete_after", "updated_at")},
+    (ACCOUNT_ROLE, "memberships"): {("SELECT", c) for c in ("workspace_id", "user_id", "role")} | {("UPDATE", "role")},
+    (ACCOUNT_ROLE, "workspaces"): {("SELECT", c) for c in ("id", "kind", "personal_owner_user_id")},
+    (LOADER_ROLE, "users"): {("SELECT", "id"), ("SELECT", "status")},
+    (MAINTENANCE_ROLE, "users"): {("SELECT", c) for c in ("id", "status", "delete_after", "auth_issuer", "auth_subject",
+                                                          "updated_at")}
+    | {("UPDATE", c) for c in ("status", "delete_after", "email", "display_name", "auth_issuer", "auth_subject",
+                               "updated_at")},
+    (MAINTENANCE_ROLE, "workspaces"): {("SELECT", c) for c in ("id", "kind", "personal_owner_user_id")},
+    (MAINTENANCE_ROLE, "conversations"): {("SELECT", "id"), ("SELECT", "user_id"), ("DELETE", "")},
+    (MAINTENANCE_ROLE, "calls"): {("SELECT", "id"), ("SELECT", "conversation_id"), ("SELECT", "vapi_call_id"),
+                                  ("DELETE", "")},
+    (MAINTENANCE_ROLE, "turns"): RETENTION_TABLE_PRIVILEGES[MAINTENANCE_ROLE, "turns"]
+    | {("SELECT", "conversation_id"), ("DELETE", "")},
+    (MAINTENANCE_ROLE, "evidence_references"): {("SELECT", "conversation_id"), ("DELETE", "")},
+    (MAINTENANCE_ROLE, "webhook_events"): COMMENT_TABLE_PRIVILEGES[MAINTENANCE_ROLE, "webhook_events"]
+    | {("SELECT", "call_id")},
+    (MAINTENANCE_ROLE, "feedback"): COMMENT_TABLE_PRIVILEGES[MAINTENANCE_ROLE, "feedback"]
+    | {("SELECT", "user_id"), ("DELETE", "")},
+    (MAINTENANCE_ROLE, "idempotency_keys"): COMMENT_TABLE_PRIVILEGES[MAINTENANCE_ROLE, "idempotency_keys"]
+    | {("SELECT", "user_id")},
+    (MAINTENANCE_ROLE, "vehicles"): {("SELECT", "id"), ("SELECT", "workspace_id"), ("DELETE", "")},
+    (MAINTENANCE_ROLE, "vehicle_snapshots"): {("SELECT", "id"), ("SELECT", "workspace_id"), ("DELETE", "")},
+}
+ACCOUNT_CONSTRAINTS = {
+    "users_delete_after_shape": "CHECK (((status = 'deleting'::text) = (delete_after IS NOT NULL)))",
+}
 # While a call can be bound (M2 B5c), on top of the above.
 BINDING_COLUMNS = ("bind_nonce_hash", "bind_expires_at", "bound_at", "live_until")
 BINDING_PRIVILEGES = {("INSERT", "bind_nonce_hash"), ("UPDATE", "bind_nonce_hash"), ("UPDATE", "vapi_call_id")}
@@ -552,6 +604,8 @@ COMMENT_POLICIES = {
 # M2 B7b-1: the loader's policies, and the ones of 0004 on the two tables that were not exact before.
 _BOOT_USER = "(NULLIF(current_setting('app.bootstrap_user_id'::text, true), ''::text))::uuid"
 _PERSONAL = f"((kind = 'personal'::text) AND (personal_owner_user_id = {_BOOT_USER}))"
+_BOOT_PRINCIPAL = ("((auth_issuer = NULLIF(current_setting('app.bootstrap_issuer'::text, true), ''::text)) AND "
+                   "(auth_subject = NULLIF(current_setting('app.bootstrap_subject'::text, true), ''::text)))")
 
 
 def _synthetic_parent(table: str, parent: str, link: str) -> str:
@@ -589,6 +643,81 @@ LOADER_POLICIES = {
          f"   FROM {SCHEMA}.workspaces w\n  WHERE ((w.kind = 'personal'::text) AND (w.personal_owner_user_id = "
          f"{_BOOT_USER})))))"),
 }
+# M2 B8c, as PostgreSQL 16 renders them. ``_user_due`` is the purge's "due": being deleted, the date an hour past.
+
+
+def _user_due(column: str, indent: int = 0) -> str:
+    return (f"(EXISTS ( SELECT 1\n{' ' * (3 + indent)}FROM {SCHEMA}.users u\n{' ' * (2 + indent)}WHERE ((u.id = {column}) "
+            "AND (u.status = 'deleting'::text) AND (u.delete_after < (now() - '01:00:00'::interval)))))")
+
+
+def _under_due(source: str, condition: str) -> str:
+    return f"(EXISTS ( SELECT 1\n   FROM {source}\n  WHERE ({condition} AND {{due}})))"
+
+
+_ACCOUNT_ROWS = {
+    **{table: _user_due(f"{table}.user_id") for table in ("conversations", "feedback", "idempotency_keys")},
+    **{table: _under_due(f"{SCHEMA}.conversations c", f"(c.id = {table}.conversation_id)").format(
+        due=_user_due("c.user_id", 8)) for table in ("calls", "turns", "evidence_references")},
+    "webhook_events": _under_due(f"({SCHEMA}.calls k\n     JOIN {SCHEMA}.conversations c ON ((c.id = k.conversation_id)))",
+                                 "(k.id = webhook_events.call_id)").format(due=_user_due("c.user_id", 8)),
+    **{table: _under_due(f"{SCHEMA}.workspaces w",
+                         f"(w.id = {table}.workspace_id) AND (w.kind = 'personal'::text)").format(
+        due=_user_due("w.personal_owner_user_id", 8)) for table in ("vehicles", "vehicle_snapshots")},
+}
+_USER_DUE_OR_DELETED = ("(((status = 'deleting'::text) AND (delete_after < (now() - '01:00:00'::interval))) OR "
+                        "(status = 'deleted'::text))")
+# 0004's policies on carvis.users, exact from N8 on, so a policy planted on users before 0019 is reported too.
+USERS_POLICIES = {
+    ("users", "users_self"): ("SELECT", True, (APP_ROLE, WORKER_ROLE), _USER_EXPR.replace("user_id", "id", 1), None),
+    ("users", "users_provision_read"): ("SELECT", True, (PROVISIONER_ROLE,), _BOOT_PRINCIPAL, None),
+    ("users", "users_provision_insert"): ("INSERT", True, (PROVISIONER_ROLE,), None, _BOOT_PRINCIPAL),
+}
+ACCOUNT_POLICIES = {
+    ("users", "users_account_read"):
+        ("SELECT", True, (ACCOUNT_ROLE,),
+         f"({_USER_EXPR.replace('user_id', 'id', 1)} OR (EXISTS ( SELECT 1\n   FROM {SCHEMA}.memberships m\n  WHERE "
+         f"((m.user_id = users.id) AND {_TENANT_EXPR.replace('workspace_id', 'm.workspace_id', 1)}))))", None),
+    ("users", "users_account_update"):
+        ("UPDATE", True, (ACCOUNT_ROLE,), _USER_EXPR.replace("user_id", "id", 1), _USER_EXPR.replace("user_id", "id", 1)),
+    ("memberships", "memberships_account_read"): ("SELECT", True, (ACCOUNT_ROLE,), f"({_USER_EXPR} OR {_TENANT_EXPR})", None),
+    ("memberships", "memberships_account_promote"):
+        ("UPDATE", True, (ACCOUNT_ROLE,), _TENANT_EXPR, f"((role = 'owner'::text) AND {_TENANT_EXPR})"),
+    ("workspaces", "workspaces_account_read"):
+        ("SELECT", True, (ACCOUNT_ROLE,), _TENANT_EXPR.replace("workspace_id", "id", 1), None),
+    ("users", "users_loader_read"):
+        ("SELECT", True, (LOADER_ROLE,), f"(EXISTS ( SELECT 1\n   FROM {SCHEMA}.memberships m\n  WHERE (m.user_id = users.id)))",
+         None),
+    ("users", "users_account_purge_read"): ("SELECT", True, (MAINTENANCE_ROLE,), _USER_DUE_OR_DELETED, None),
+    ("users", "users_account_purge_update"):
+        ("UPDATE", True, (MAINTENANCE_ROLE,), _USER_DUE_OR_DELETED,
+         "((status = 'deleted'::text) AND (delete_after IS NULL) AND (email IS NULL) AND (display_name IS NULL))"),
+    ("workspaces", "workspaces_account_purge_read"):
+        ("SELECT", True, (MAINTENANCE_ROLE,),
+         f"((kind = 'personal'::text) AND {_user_due('workspaces.personal_owner_user_id')})", None),
+    **{(table, f"{table}_account_purge_read"): ("SELECT", True, (MAINTENANCE_ROLE,), rows, None)
+       for table, rows in _ACCOUNT_ROWS.items()},
+    **{(table, f"{table}_account_purge_delete"): ("DELETE", True, (MAINTENANCE_ROLE,), rows, None)
+       for table, rows in _ACCOUNT_ROWS.items()},
+}
+# As BRAIN_FUNCTIONS: the seven functions of 0019, the new trigger function and 0019's snapshot guard.
+ACCOUNT_FUNCTIONS = {
+    f"{SCHEMA}.request_account_deletion()": "6f09210d9c6c1157b20ccb11dde1ff3a72aae39a6bd54bada3fea03b501e300f",
+    f"{SCHEMA}.restore_account()": "c642908ebadec00cb6a438c73b46b17e77656c9bd2fff8356626a691972062e3",
+    f"{SCHEMA}.name_shop_owner(pg_catalog.uuid,pg_catalog.uuid)":
+        "30d505aadddd91c8cd1529b7ddcc8500b4faf9601231128b5096341c3608cc50",
+    f"{SCHEMA}.shop_members(pg_catalog.uuid,pg_catalog.uuid,pg_catalog.int4)":
+        "a8b51001715bf326be692effee3e66321ee1fb4c546fe3170456007eb6c174af",
+    f"{SCHEMA}.account_due(pg_catalog.uuid)": "dfb0af16f053319b2572a7e414831ec210a87d1525b27d8c9dcecddf781bb9a1",
+    f"{SCHEMA}.purge_account(pg_catalog.uuid)": "f483d4844b7fcd304175c47f00e8e222025324fdc592d7bcf2ca8dd7ce79e58a",
+    f"{SCHEMA}.forget_identities()": "e862306de00c5e3d7ce16ca67fb998b133a6bc321df140f1ef2d94c6871ad048",
+    f"{SCHEMA}.memberships_active_owner()": "0e9af6f4b6c282cf1edf3c865ffa0f46b6a9c66c625effbcb70bf07e65a661d6",
+    f"{SCHEMA}.vehicle_snapshots_immutable()": "43f8c8a8d24a53ebf159b34d6ee07e3456dba9f7a13b2f602f24d7930ff05f45",
+}
+# The snapshot guard of 0005, which refuses every UPDATE and DELETE, as ACCOUNT_FUNCTIONS digests it.
+SNAPSHOT_GUARD_0005 = "73f9245e31e9bee233376f0c29c4be57350eff4991f7528b2ba0b6e3ab0b1ec6"
+ACTIVE_OWNER_TRIGGER = (f"CREATE TRIGGER memberships_active_owner AFTER INSERT ON {SCHEMA}.memberships FOR EACH ROW "
+                        f"EXECUTE FUNCTION {SCHEMA}.memberships_active_owner()")
 # M2 B7a-2: the application sees the newest head, and the decisions about the records that it sees.
 DECISION_POLICIES = {
     ("brain_updates", "brain_updates_read"): ("SELECT", True, (APP_ROLE,), _VERIFIED_EXPR, None),
@@ -616,6 +745,44 @@ DECISION_SHAPES = {
     "brain_ended_documents": "75f907a1aa964b57b930c986eee7602758848de3aeb6b704941319c8a3d8df36",
     "source_rights": "d6461d92ea2d8d1c9349b183f88964be8e03de1165105b25ce9ed92f1724fdfd",  # with ``source_rights_one_row``
     "source_documents": "7c2ec268907c5c02801fdc3d9097512ffd91742199e432940f1ced2167905a2d",  # with ``source_documents_rights``
+}
+# From 0018 (M2 source removal), while one of its functions exists: the erasure of an ended document. Nobody may execute
+# them; the triggers call them.
+ERASED_CONTENT = f"{SCHEMA}.brain_erased(pg_catalog.text)"
+ERASURE_FUNCTIONS = (ERASED_CONTENT, f"{SCHEMA}.brain_erase_guard()", f"{SCHEMA}.brain_source_admit()",
+                     f"{SCHEMA}.brain_ended_documents_erase()", f"{SCHEMA}.brain_erase(pg_catalog.uuid)")
+ERASURE_DEFINER_ALLOW_LIST = {KEEPER_ROLE: {signature: {f"{KEEPER_ROLE}=X/{KEEPER_ROLE}"} for signature in ERASURE_FUNCTIONS}}
+ERASABLE_TABLES = ("source_documents", "document_revisions", "source_fragments", "evidence_records")
+# The rows of these four tables are still never deleted; an UPDATE meets the erasure guard, an INSERT the ended check.
+ERASURE_TRIGGERS = (
+    *((table, f"{table}_immutable", "brain_immutable", 1 | 2 | 8, (), None) for table in ERASABLE_TABLES),
+    *((table, f"{table}_erase", "brain_erase_guard", 1 | 2 | 16, (), None) for table in ERASABLE_TABLES),
+    *((table, f"{table}_not_ended", "brain_source_admit", 1 | 2 | 4, (), None) for table in ERASABLE_TABLES),
+    ("brain_ended_documents", "brain_ended_documents_erase", "brain_ended_documents_erase", 1 | 4, (), None),
+)
+# The keeper erases: it must see and may change every row of what it erases (the function also checks this at run time).
+ERASURE_POLICIES = {
+    **{(table, f"{table}_keeper_erase"): ("UPDATE", True, (KEEPER_ROLE,), "true", "true") for table in ERASABLE_TABLES},
+    **{(table, f"{table}_keeper_read"): ("SELECT", True, (KEEPER_ROLE,), "true", None)
+       for table in ("source_fragments", "evidence_references", "turns")},
+    ("turns", "turns_keeper_erase"): ("UPDATE", True, (KEEPER_ROLE,), "true", "(answer_text IS NULL)"),
+}
+ERASURE_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    (KEEPER_ROLE, "source_documents"): {("SELECT", "")} | {("UPDATE", c) for c in ("title", "publisher", "provenance")},
+    (KEEPER_ROLE, "document_revisions"): {("SELECT", ""), ("UPDATE", "label")},
+    (KEEPER_ROLE, "source_fragments"): {("SELECT", "")} | {("UPDATE", c) for c in ("original_text", "section", "locator")},
+    (KEEPER_ROLE, "evidence_references"): {("SELECT", "turn_id"), ("SELECT", "evidence_id")},
+    (KEEPER_ROLE, "turns"): {("SELECT", "id"), ("UPDATE", "answer_text")},
+}
+# Without ``source_documents_synthetic_only``, and with the erasable columns NULL-able (as DECISION_SHAPES).
+ERASURE_SHAPES = {"source_documents": "c0d13e9d51e34ec7072f3507a4cc56a9902aab1059e91b3a226370d1b886cde3"}
+# As BRAIN_FUNCTIONS, for 0018.
+ERASURE_FUNCTION_DIGESTS = {
+    ERASED_CONTENT: "13f199135edd7c92621036f97cd63787de8160cfd2578f0e6fb74930953e5bb6",
+    f"{SCHEMA}.brain_erase_guard()": "5c21ebd775d58e38d0deabdfc698133949343b9caa5c0a6872bff31ce8dd924c",
+    f"{SCHEMA}.brain_source_admit()": "00bfd226d4afc8a0cf64e6d733f46df2147c3ce6ea9e4ad7a5c8ee6d6411d542",
+    f"{SCHEMA}.brain_ended_documents_erase()": "3603a0c0f9a70d9fa94b480e198a225a71c59c9eba833fb79f40a1566ce2acf3",
+    f"{SCHEMA}.brain_erase(pg_catalog.uuid)": "b0cebc4e1ddd48c57d1d0cd775a3c836f17d811ecb2d81653252343bd526e27d",
 }
 # table -> ``pg_get_triggerdef`` of its deferred owner check, and the one function (as in BRAIN_FUNCTIONS).
 OWNER_TRIGGERS = {
@@ -717,29 +884,40 @@ def violations(connection: Connection, migration_login: str | None = None, revis
         return [f"unexpected_role:{row[0]}" for row in _rows(
             connection, "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(:r) ORDER BY 1",
             r=[BOOTSTRAP_ROLE, PROVISIONER_ROLE, CASCADE_ROLE, RESOLVER_ROLE, MAINTENANCE_ROLE, LOADER_ROLE,
-               *DECISION_ROLES])]
+               *DECISION_ROLES, ACCOUNT_ROLE])]
     resolver = isolated and _any_of(connection, RESOLVER_ROLE, "resolve_call")
     retention = isolated and _any_of(connection, MAINTENANCE_ROLE, "purge_expired", "audit_events")
     loader = isolated and _any_of(connection, LOADER_ROLE, "shop_owner_presence")
     decisions = isolated and (any(_any_of(connection, role, "brain_update_plan") for role in DECISION_ROLES)
                               or bool(_tables(connection, DECISION_TABLES)))
+    account = isolated and (_any_of(connection, ACCOUNT_ROLE, "request_account_deletion")
+                            or bool(_columns(connection, "users", ("delete_after",))))
+    erasure = decisions and bool(_rows(
+        connection, "SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
+                    "WHERE n.nspname = :schema AND p.proname = ANY(:f)", schema=SCHEMA,
+        f=[signature.split(".", 1)[1].split("(")[0] for signature in ERASURE_FUNCTIONS]))
     # The definer owners, the loader and the deciding roles, whose whole access is checked below, and the roles that must
     # exist.
     limited_roles = tuple(role for role, there in (
         (CASCADE_ROLE, isolated), (RESOLVER_ROLE, resolver), (MAINTENANCE_ROLE, retention),
-        (LOADER_ROLE, loader), *((role, decisions) for role in DECISION_ROLES)) if there)
+        (LOADER_ROLE, loader), *((role, decisions) for role in DECISION_ROLES), (ACCOUNT_ROLE, account)) if there)
     checked_roles = (*CHECKED_ROLES, *limited_roles)
     definer_owners = {**DEFINER_ALLOW_LIST, **(N8_DEFINER_ALLOW_LIST if isolated else {}),
                       **(RESOLVER_DEFINER_ALLOW_LIST if resolver else {}),
                       **(RETENTION_DEFINER_ALLOW_LIST if retention else {}),
-                      **(DECISION_DEFINER_ALLOW_LIST if decisions else {})}
+                      **(DECISION_DEFINER_ALLOW_LIST if decisions else {}),
+                      **(ACCOUNT_DEFINER_ALLOW_LIST if account else {})}
+    if erasure:
+        definer_owners[KEEPER_ROLE] = {**definer_owners[KEEPER_ROLE], **ERASURE_DEFINER_ALLOW_LIST[KEEPER_ROLE]}
+    if account:
+        definer_owners[MAINTENANCE_ROLE] = {**definer_owners.get(MAINTENANCE_ROLE, {}), **ACCOUNT_MAINTENANCE_ROUTINES}
     definers = {signature: (owner, acl) for owner, routines in definer_owners.items()
                 for signature, acl in routines.items()}
     found: list[str] = []
     if not isolated:
         found.extend(f"unexpected_role:{row[0]}" for row in _rows(
             connection, "SELECT rolname FROM pg_catalog.pg_roles WHERE rolname = ANY(:r)",
-            r=[CASCADE_ROLE, RESOLVER_ROLE, MAINTENANCE_ROLE, LOADER_ROLE, *DECISION_ROLES]))
+            r=[CASCADE_ROLE, RESOLVER_ROLE, MAINTENANCE_ROLE, LOADER_ROLE, *DECISION_ROLES, ACCOUNT_ROLE]))
     schemas = [SCHEMA, METADATA_SCHEMA]
     issuers = list(ISSUER_ROLES)
 
@@ -945,28 +1123,33 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     # Conversation triggers (M2 B4): exact, and the only non-internal triggers on their tables, while the
     # conversation tables exist (revision 0007 on).
     found.extend(_conversation_trigger_violations(connection))
-    found.extend(_brain_violations(connection, brain))
+    found.extend(_brain_violations(connection, brain, erasure))
     found.extend(_owner_violations(connection, loader))
     if decisions:
-        found.extend(_decision_violations(connection))
+        found.extend(_decision_violations(connection, erasure))
     binding = _columns(connection, "calls", BINDING_COLUMNS)
     found.extend(f"binding_column_missing:{column}" for column in set(BINDING_COLUMNS) - binding if binding)
     found.extend(_constraint_violations(connection, "calls", "binding", BINDING_CONSTRAINTS, bool(binding)))
     commented = bool(_columns(connection, "feedback", ("comment",)))
     found.extend(_constraint_violations(connection, "feedback", "comment", COMMENT_CONSTRAINTS, commented))
+    found.extend(_account_violations(connection, account))
     # History triggers (M2 B6a): exact and exclusive on each of their tables, while that table exists.
-    found.extend(_history_trigger_violations(connection, DECISION_TRIGGERS if decisions else ()))
+    found.extend(_history_trigger_violations(
+        connection, (*(DECISION_TRIGGERS if decisions else ()), *(ERASURE_TRIGGERS if erasure else ()))))
 
     # Exact privileges on the identity and tenant tables.
     present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES, *DECISION_TABLES]) | brain
     found.extend(_policy_violations(connection, present, {**EXACT_POLICIES,
                                                           **(N8_POLICIES if isolated else BEFORE_N8_POLICIES),
+                                                          **(USERS_POLICIES if isolated else {}),
                                                           **(RESOLVER_POLICIES if resolver else {}),
                                                           **(BINDING_POLICIES if resolver and binding else {}),
                                                           **(RETENTION_POLICIES if retention else {}),
                                                           **(COMMENT_POLICIES if commented else {}),
                                                           **(LOADER_POLICIES if loader else {}),
-                                                          **(DECISION_POLICIES if decisions else {})}))
+                                                          **(DECISION_POLICIES if decisions else {}),
+                                                          **(ERASURE_POLICIES if erasure else {}),
+                                                          **(ACCOUNT_POLICIES if account else {})}))
     if retention and "audit_events" not in present:
         found.append("audit_events_missing")
     privileges = {**EXACT_TABLE_PRIVILEGES, **({} if isolated else BEFORE_N8_TABLE_PRIVILEGES),
@@ -974,7 +1157,9 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                   **(RETENTION_TABLE_PRIVILEGES if retention else {}),
                   **(COMMENT_TABLE_PRIVILEGES if commented else {}),
                   **(LOADER_TABLE_PRIVILEGES if loader else {}),
-                  **(DECISION_TABLE_PRIVILEGES if decisions else {})}
+                  **(DECISION_TABLE_PRIVILEGES if decisions else {}),
+                  **(ERASURE_TABLE_PRIVILEGES if erasure else {}),
+                  **(ACCOUNT_TABLE_PRIVILEGES if account else {})}
     for role in limited_roles:
         found.extend(_definer_role_violations(connection, role, {table for r, table in privileges if r == role}))
     required = ({"create_feedback"} if "feedback" in present else set()) | (
@@ -1092,7 +1277,7 @@ def _conversation_trigger_violations(connection: Connection) -> list[str]:
     return found
 
 
-def _brain_violations(connection: Connection, brain: set[str]) -> list[str]:
+def _brain_violations(connection: Connection, brain: set[str], erasure: bool = False) -> list[str]:
     """What M2 B7a-1 added outside the per-table rules: the set of tables, the constraints that keep real sources out
     and the partitions apart, and the triggers on two older tables."""
     shipped = "brain_scopes" in brain
@@ -1119,8 +1304,10 @@ def _brain_violations(connection: Connection, brain: set[str]) -> list[str]:
             JOIN pg_catalog.pg_class c ON c.oid = k.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = :schema AND k.conname = ANY(:names)""",
                                                                   schema=SCHEMA, names=[n for _, n in BRAIN_CONSTRAINTS])}
+    # 0018 (source removal) drops the CHECK that refused every real source.
+    lifted = {("source_documents", "source_documents_synthetic_only")} if erasure else set()
     found += [f"brain_constraint:{table}:{name}" for (table, name), definition in BRAIN_CONSTRAINTS.items()
-              if definitions.get((table, name)) != (definition if shipped else None)]
+              if definitions.get((table, name)) != (definition if shipped and (table, name) not in lifted else None)]
     if shipped:
         functions = _function_digests(connection)
         found += [f"brain_function:{signature}" for signature, body in BRAIN_FUNCTIONS.items()
@@ -1155,6 +1342,31 @@ def _owner_violations(connection: Connection, shipped: bool) -> list[str]:
                     if functions.get(signature) != body]
 
 
+def _account_violations(connection: Connection, shipped: bool) -> list[str]:
+    """M2 B8c: the trigger that keeps an active owner over a new member, the functions of 0019 unchanged, the date's
+    constraint; without 0019 none of them, and the snapshot guard of 0005."""
+    with _catalog_search_path(connection):
+        triggers = {row[0]: row[1:] for row in _rows(connection, """
+            SELECT g.tgname, g.tgenabled, pg_catalog.pg_get_triggerdef(g.oid)
+            FROM pg_catalog.pg_trigger g JOIN pg_catalog.pg_class c ON c.oid = g.tgrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = :schema AND c.relname = 'memberships' AND g.tgname = 'memberships_active_owner'""",
+                                                     schema=SCHEMA)}
+    found = _constraint_violations(connection, "users", "account", ACCOUNT_CONSTRAINTS, shipped)
+    functions = _function_digests(connection)
+    if not shipped:
+        found += [f"unexpected_trigger:memberships:{name}" for name in triggers]
+        guard = f"{SCHEMA}.vehicle_snapshots_immutable()"
+        if guard in functions and functions[guard] != SNAPSHOT_GUARD_0005:
+            found.append(f"account_function:{guard}")
+        return found
+    trigger = triggers.get("memberships_active_owner")
+    if trigger is None or trigger[0] not in ("O", "A") or trigger[1] != ACTIVE_OWNER_TRIGGER:
+        found.append("account_trigger:memberships:memberships_active_owner")
+    return found + [f"account_function:{signature}" for signature, body in ACCOUNT_FUNCTIONS.items()
+                    if functions.get(signature) != body]
+
+
 def _table_shapes(connection: Connection, tables: Iterable[str]) -> dict[str, str]:
     """table -> SHA-256 over its columns and constraints, in name order."""
     with _catalog_search_path(connection):
@@ -1175,10 +1387,13 @@ def _table_shapes(connection: Connection, tables: Iterable[str]) -> dict[str, st
     return {table: hashlib.sha256("\n".join(sorted(found)).encode()).hexdigest() for table, found in lines.items()}
 
 
-def _decision_violations(connection: Connection) -> list[str]:
-    """M2 B7a-2: the tables and functions of 0016, unchanged."""
-    shapes, functions = _table_shapes(connection, DECISION_SHAPES), _function_digests(connection)
-    return [f"decision_table:{table}" for table, shape in DECISION_SHAPES.items() if shapes.get(table) != shape] + [
+def _decision_violations(connection: Connection, erasure: bool = False) -> list[str]:
+    """M2 B7a-2: the tables and functions of 0016, unchanged; from 0018 the shape of ``source_documents`` is its own."""
+    expected = {**DECISION_SHAPES, **(ERASURE_SHAPES if erasure else {})}
+    shapes, functions = _table_shapes(connection, expected), _function_digests(connection)
+    return [f"erasure_function:{signature}" for signature, body in (ERASURE_FUNCTION_DIGESTS if erasure else {}).items()
+            if functions.get(signature) != body] + [
+        f"decision_table:{table}" for table, shape in expected.items() if shapes.get(table) != shape] + [
         f"decision_function:{signature}" for signature, body in DECISION_FUNCTIONS.items() if functions.get(signature) != body]
 
 
