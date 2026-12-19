@@ -13,14 +13,16 @@ legacy or Qdrant fallback.
 answer transaction; the body is only the question.
 
 **Which call.** Every turn belongs to a call. A typed question goes on the conversation's current call: a voice call that is
-live, or a call no provider knows (status ``created``). With no open call it starts one without a bind nonce, which no
+live, or a ``created`` call (one no provider has bound: a typed call, or a voice call still waiting for its bind). With no open call it starts one without a bind nonce, which no
 provider can ever bind; a voice call started later supersedes it as usual. An open call that is not current (a voice call
-being connected, or one whose provider lease has lapsed) is 409 ``call_in_progress``: a typed question never ends a voice
+bound but not yet confirmed, or one whose provider lease has lapsed) is 409 ``call_in_progress``: a typed question never ends a voice
 call; the app ends it first.
 
-**Retries.** ``Idempotency-Key`` is required. It names the turn on its call (``tool_call_id``, ``typed:`` and its SHA-256),
-so a retry is the protocol's *repeat* (section 5): evaluated again under the same locks, nothing added, and the stored text
-is returned only if it is still the same answer. A key reused with another question is 422 ``idempotency_key_reused``.
+**Retries.** ``Idempotency-Key`` is required. It names one question of the conversation (``tool_call_id``, ``typed:`` and
+its SHA-256), so a retry on the same call is the protocol's *repeat* (section 5): evaluated again under the same locks,
+nothing added, and the stored text is returned only if it is still the same answer. A key reused with another question is
+422 ``idempotency_key_reused``; a key whose question was asked on a call that is no longer current is 409
+``stale_generation``, because it can be neither repeated there nor recorded twice: ask again with a new key.
 
 **Freshness.** The reply is sent only within ``brain.answer.LIFETIME`` of A1 (A6). Later it is 503 (retryable) and the turn
 stays recorded; a retry with the same key re-evaluates it.
@@ -40,11 +42,12 @@ from fastapi import Depends, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 from sqlalchemy import text
 
-import brain.answer as brain
-import conversation_store.store as store  # names are read when a request runs (see api_v1.conversations)
+# The store and brain.answer import this package (through api_v1.vehicles), so their names are read when a request runs,
+# never while the modules load (see api_v1.conversations).
+import conversation_store.store as store
 from api_v1.auth import Caller, current_caller, database_errors, tenant, unavailable
 from api_v1.errors import (ANSWERS_UNAVAILABLE, CALL_IN_PROGRESS, CONVERSATION_ENDED, IDEMPOTENCY_KEY_REUSED,
-                           NOT_FOUND, RATE_LIMITED, SNAPSHOT_STALE, VALIDATION_FAILED, VEHICLE_ARCHIVED, ApiError,
+                           NOT_FOUND, RATE_LIMITED, SNAPSHOT_STALE, STALE_GENERATION, VALIDATION_FAILED, VEHICLE_ARCHIVED, ApiError,
                            ErrorEnvelope)
 from api_v1.history import _TURN_COLUMNS, Turn, _feedback, _id_or_404, _references, _turn_fields
 from api_v1.routes import router
@@ -54,6 +57,7 @@ from log_config import log_event
 logger = logging.getLogger("carvis.v1")
 DEADLINE_SECONDS = 10.0  # instead of the /v1 deadline: finding the call, then the answer transaction (at most LIFETIME)
 KEY_PREFIX = "typed:"
+MAX_QUESTION = 2000  # store.MAX_QUESTION, which cannot be read while this module loads (a test keeps them equal)
 
 # The conversation, the caller's own: its workspace's marker, whether it ended, whether its vehicle changed since.
 STATE = ("SELECT s.vehicle_id, c.workspace_id, c.ended_at IS NOT NULL AS ended, "
@@ -62,11 +66,14 @@ STATE = ("SELECT s.vehicle_id, c.workspace_id, c.ended_at IS NOT NULL AS ended, 
          "JOIN carvis.vehicle_snapshots AS s ON s.id = c.vehicle_snapshot_id AND s.workspace_id = c.workspace_id "
          "JOIN carvis.vehicles AS v ON v.id = s.vehicle_id AND v.workspace_id = s.workspace_id "
          "WHERE c.id = :conversation AND c.user_id = :u AND c.workspace_id = ANY(:ws)")
-# The conversation's newest open call, and whether it is current (store.CURRENT_CALL).
-OPEN_CALL = (f"SELECT k.id, {store.CURRENT_CALL} AS current FROM carvis.calls AS k "
-             f"WHERE k.conversation_id = :conversation AND k.workspace_id = ANY(:ws) AND k.status IN {store.OPEN_CALL} "
+# The conversation's newest open call, and whether it is current (store.CURRENT_CALL and store.OPEN_CALL, read at request
+# time).
+OPEN_CALL = ("SELECT k.id, {current} AS current FROM carvis.calls AS k "
+             "WHERE k.conversation_id = :conversation AND k.workspace_id = ANY(:ws) AND k.status IN {open} "
              "ORDER BY k.generation DESC LIMIT 1")
-STORED_QUESTION = "SELECT t.question_text FROM carvis.turns AS t WHERE t.call_id = :call AND t.tool_call_id = :key"
+# The key's turn on any call of the conversation: a key names one question of the conversation, not of one call.
+STORED_QUESTION = ("SELECT t.call_id, t.question_text FROM carvis.turns AS t WHERE t.conversation_id = :conversation "
+                   "AND t.workspace_id = ANY(:ws) AND t.tool_call_id = :key")
 TURN = (f"SELECT {_TURN_COLUMNS} FROM carvis.turns AS t "
         "JOIN carvis.conversations AS c ON c.id = t.conversation_id AND c.workspace_id = t.workspace_id "
         "WHERE t.call_id = :call AND t.tool_call_id = :key AND c.workspace_id = :ws AND c.user_id = :u")
@@ -75,7 +82,7 @@ _RESPONSES = {
     401: {"model": ErrorEnvelope, "description": "Missing or unacceptable credentials"},
     404: {"model": ErrorEnvelope, "description": "Unknown conversation, or not yours (one response)"},
     409: {"model": ErrorEnvelope, "description": "The conversation has ended, its vehicle was archived or has changed "
-                                                 "(`snapshot_stale`), a voice call is being connected or has lapsed "
+                                                 "(`snapshot_stale`), a voice call is bound but not yet confirmed, or has lapsed "
                                                  "(`call_in_progress`), or answers are not available in this workspace "
                                                  "(`answers_unavailable`)"},
     422: {"model": ErrorEnvelope, "description": "Invalid body or Idempotency-Key, or the key was used for another "
@@ -94,7 +101,7 @@ def _question(value: str) -> str:
 
 class QuestionAsk(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    text: Annotated[str, Field(min_length=1, max_length=store.MAX_QUESTION), AfterValidator(_question)]
+    text: Annotated[str, Field(min_length=1, max_length=MAX_QUESTION), AfterValidator(_question)]
 
 
 class QuestionReply(BaseModel):
@@ -137,7 +144,14 @@ async def _call(request: Request, caller: Caller, conversation: uuid.UUID, key: 
             raise ApiError(CONVERSATION_ENDED, "conversation_ended")
         if state.stale:
             raise ApiError(SNAPSHOT_STALE, "snapshot_stale")
-        found = (await session.execute(text(OPEN_CALL), params)).first()
+        stored = (await session.execute(text(STORED_QUESTION), {**params, "key": key})).first()
+        if stored is not None and stored.question_text is not None and stored.question_text != question:
+            raise ApiError(IDEMPOTENCY_KEY_REUSED, "idempotency_key_reused")
+        found = (await session.execute(text(OPEN_CALL.format(current=store.CURRENT_CALL, open=store.OPEN_CALL)),
+                                       params)).first()
+        # Asked on a call that is over: it cannot be evaluated again there, and a new turn would record it twice.
+        if stored is not None and (found is None or stored.call_id != found.id):
+            raise ApiError(STALE_GENERATION, "question_on_ended_call")
         if found is not None and not found.current:
             raise ApiError(CALL_IN_PROGRESS, "call_in_progress")
         if found is None:
@@ -149,9 +163,6 @@ async def _call(request: Request, caller: Caller, conversation: uuid.UUID, key: 
                        store.SNAPSHOT_STALE: ApiError(SNAPSHOT_STALE, "snapshot_stale"),
                        }.get(store._refusal(error), error)
             return result.one().id, False
-        stored = (await session.execute(text(STORED_QUESTION), {"call": found.id, "key": key})).first()
-        if stored is not None and stored.question_text is not None and stored.question_text != question:
-            raise ApiError(IDEMPOTENCY_KEY_REUSED, "idempotency_key_reused")
         return found.id, stored is not None
 
 
@@ -192,7 +203,8 @@ async def ask_question(conversation_id: str, body: QuestionAsk, request: Request
             if capture is None:  # changed since _call: a retry finds the current state
                 _logged("call_changed", started)
                 raise unavailable("call_changed")
-            reply = await brain.respond(answers, caller.user, capture, pin=caller.runtime.brain_pin, tool_call_id=key,
+            from brain.answer import respond
+            reply = await respond(answers, caller.user, capture, pin=caller.runtime.brain_pin, tool_call_id=key,
                                         query=body.text, repeat=repeat, deadline=request.state.v1_deadline)
     except TimeoutError:
         raise unavailable("request_deadline") from None

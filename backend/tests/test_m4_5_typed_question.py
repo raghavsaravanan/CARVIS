@@ -104,6 +104,11 @@ def turns(w) -> list:
                            "ORDER BY t.created_at")
 
 
+def test_the_question_limit_is_the_stores():
+    from conversation_store import store
+    assert questions.MAX_QUESTION == store.MAX_QUESTION
+
+
 def test_a_typed_question_is_answered_by_the_brain(world):
     """The answer transaction, recorded as a turn on a call that no provider knows; the reply is the turn's own text and
     the turn carries its simulated evidence with provenance."""
@@ -252,3 +257,23 @@ def test_a_voice_call_is_used_while_live_and_never_ended(world, login):  # noqa:
     assert rows[-1] == (call["call_id"], "active") and all(status != "created" for _, status in rows[-1:])
     assert world["brain"].rows("SELECT call_id::text FROM carvis.turns WHERE tool_call_id = %s",
                                questions.tool_call_id("v1")) == [(call["call_id"],)]
+
+
+def test_a_key_is_one_question_of_the_conversation(world, login):  # noqa: F811
+    """Review of M4-5: a retry after the typed call was superseded by a voice call must not record the question twice."""
+    c = conversation(world)
+
+    async def scenario(phone, provider):
+        phone.runtime.brain_pin = world["pin"]
+        first = await typed(phone.client, c["id"], key="k1")
+        await phone.dial(c["id"], "vapi-1")  # supersedes the typed call
+        retried = await typed(phone.client, c["id"], key="k1")
+        other = await typed(phone.client, c["id"], "oil filter torque for installation", key="k1")
+        fresh = await typed(phone.client, c["id"], key="k2")
+        return first, retried, other, fresh
+
+    first, retried, other, fresh = calling(login, scenario)
+    assert first.status_code == 200 and fresh.status_code == 200
+    assert (retried.status_code, retried.json()["error"]["code"]) == (409, "stale_generation")
+    assert (other.status_code, other.json()["error"]["code"]) == (422, "idempotency_key_reused")
+    assert [row[0] for row in turns(world)] == [questions.tool_call_id("k1"), questions.tool_call_id("k2")]

@@ -136,7 +136,8 @@ REASONS = ("v1_not_started", "auth_unconfigured", "database_unconfigured", "miss
            "shop_needs_owner", "account_deletion_started", "account_rate_limited", "workspace_not_found", "not_owner",
            "member_not_found",
            # M4-5
-           "question_rate_limited", "call_in_progress", "answers_unavailable", "call_changed", "answer_expired")
+           "question_rate_limited", "call_in_progress", "answers_unavailable", "call_changed", "answer_expired",
+           "question_on_ended_call")
 register_values("reason", REASONS)
 
 

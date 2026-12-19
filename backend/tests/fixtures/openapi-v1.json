@@ -3551,7 +3551,7 @@
                 }
               }
             },
-            "description": "The conversation has ended, its vehicle was archived or has changed (`snapshot_stale`), a voice call is being connected or has lapsed (`call_in_progress`), or answers are not available in this workspace (`answers_unavailable`)"
+            "description": "The conversation has ended, its vehicle was archived or has changed (`snapshot_stale`), a voice call is bound but not yet confirmed, or has lapsed (`call_in_progress`), or answers are not available in this workspace (`answers_unavailable`)"
           },
           "422": {
             "content": {
