@@ -41,7 +41,7 @@ private struct AccessLoadingView: View {
 
 // MARK: P01 · Welcome / sign in
 
-/// Email one-time code sign-in. Accounts are provisioned (the issuer never creates users here), so an
+/// Email sign-in, by link (PKCE) or code. Accounts are provisioned (the issuer never creates users here), so an
 /// unknown address is told plainly to check it. Sign in with Apple appears only when the build enables it
 /// (it needs the Apple Developer Program, an external dependency).
 struct SignInView: View {
@@ -110,7 +110,7 @@ struct SignInView: View {
                 .submitLabel(.send)
                 .focused($focus, equals: .email)
                 .onSubmit(sendCode)
-            Button(isSending ? "Sending code…" : "Email me a sign-in code", action: sendCode)
+            Button(isSending ? "Sending…" : "Email me a sign-in link", action: sendCode)
                 .buttonStyle(.carvisPrimary)
                 .disabled(!SupabaseAuth.isPlausibleEmail(email) || isSending)
             if store.canRetryAccount {
@@ -129,7 +129,7 @@ struct SignInView: View {
 
     private func codeEntry(address: String, message: String?) -> some View {
         VStack(spacing: CarvisMetrics.tightGap) {
-            Text("Enter the code sent to \(address).")
+            Text("Open the sign-in link sent to \(address) on this iPhone, or enter the code if the email has one.")
                 .font(CarvisFont.detail)
                 .foregroundStyle(CarvisColor.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -152,7 +152,7 @@ struct SignInView: View {
                     store.changeEmail()
                 }
                 Spacer()
-                Button("Send a new code") {
+                Button("Send a new email") {
                     code = ""
                     Task { await store.sendCode(to: address) }
                 }
