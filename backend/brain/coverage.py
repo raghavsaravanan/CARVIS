@@ -6,7 +6,8 @@ Usage (from ``backend/``, with ``CARVIS_OPERATOR_DATABASE_URL``, the login of a 
     python -m brain.coverage            the report as text
     python -m brain.coverage --json     the same as one JSON object (``carvis-coverage/1``)
 
-Internal and operator-only: there is no route and no screen. It reads in one ``REPEATABLE READ READ ONLY`` transaction, so
+Internal and operator-only. (``GET /v1/coverage`` applies :func:`assess` to one workspace's scopes as ``carvis_app`` and
+shows only subjects: ``api_v1/coverage.py``.) It reads in one ``REPEATABLE READ READ ONLY`` transaction, so
 everything in it is of one moment, and it changes nothing. It runs under the operators' roles and their row-level security
 (``carvis_reviewer`` and ``carvis_publisher`` read every knowledge row); a login with neither is refused by the database.
 
@@ -149,6 +150,14 @@ def report(connection: Any) -> dict[str, Any]:
         revisions = connection.execute(REVISIONS).fetchall()
         records = connection.execute(RECORDS).fetchall()
         links = connection.execute(DEPENDENCIES).fetchall()
+    return {"schema": SCHEMA,
+            "newest_update": None if newest is None else {"number": newest.number, "kind": newest.kind, "head": newest.head},
+            **assess(scopes, documents, revisions, records, links)}
+
+
+def assess(scopes: list[Any], documents: list[Any], revisions: list[Any], records: list[Any],
+           links: list[Any]) -> dict[str, Any]:
+    """The report of these rows, as :func:`report` reads them; also used by ``GET /v1/coverage`` for one workspace's scopes."""
     ended = {d.id for d in documents if d.ended_update is not None}
     states = {r.id: _state(r, ended) for r in records}
     by_id = {r.id: r for r in records}
@@ -227,9 +236,7 @@ def report(connection: Any) -> dict[str, Any]:
             "counts": {**{s: counted[s] for s in STATES}, "total": len(mine)},
             "covered": [] if scope.synthetic else served, "simulated": served if scope.synthetic else [],
             "sources": sources, "gaps": gaps})
-    return {"schema": SCHEMA,
-            "newest_update": None if newest is None else {"number": newest.number, "kind": newest.kind, "head": newest.head},
-            "covered_subjects": sum(len(s["covered"]) for s in result),
+    return {"covered_subjects": sum(len(s["covered"]) for s in result),
             "simulated_subjects": sum(len(s["simulated"]) for s in result),
             "scopes": result}
 

@@ -400,3 +400,4 @@ async def get_turn(turn_id: str, request: Request, caller: Caller = Depends(curr
 import api_v1.conversations  # noqa: E402,F401
 import api_v1.calls  # noqa: E402,F401
 import api_v1.export  # noqa: E402,F401
+import api_v1.coverage  # noqa: E402,F401  (M4-2)
