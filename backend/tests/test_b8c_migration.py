@@ -1,4 +1,5 @@
-"""M2 B8c: migration 0018 and its catalog rules (test 21 of the B8 design), and what the roles of 0018 may do at all
+# ci-shard: db-8
+"""M2 B8c: migration 0019 and its catalog rules (test 21 of the B8 design), and what the roles of 0019 may do at all
 (tests 4, 5 and 15). Drift is applied by the superuser in a transaction that is rolled back. Same server requirements as
 ``test_b1_migrations.py``.
 """
@@ -19,8 +20,8 @@ from tests.test_b6_history import ev, released
 from tests.test_b6_migration import made_up_citations, schema
 from tests.test_b6b_migration import drifts
 
-HEAD = "0018_account_deletion"
-PREVIOUS = "0017_feedback_comment"
+HEAD = "0019_account_deletion"
+PREVIOUS = "0018_source_removal"
 ACCOUNT_FUNCTIONS = {"carvis.request_account_deletion()", "carvis.restore_account()",
                      "carvis.name_shop_owner(uuid,uuid)", "carvis.shop_members(uuid,uuid,integer)"}
 MAINTENANCE_FUNCTIONS = {"carvis.account_due(uuid)", "carvis.purge_account(uuid)", "carvis.forget_identities()"}
@@ -45,7 +46,7 @@ def acls(scratch) -> dict:
 
 
 def test_round_trip_and_catalog(scratch, previous):
-    """0017 → 0018 → 0017 → 0018 as a login that is not a superuser: the same catalog each way, the new functions with
+    """0018 → 0019 → 0018 → 0019 as a login that is not a superuser: the same catalog each way, the new functions with
     their owners and ACLs, one changed function (the snapshot guard), and no grant left behind."""
     before, code, held = schema(scratch.db_admin), bodies(scratch), acls(scratch)
     ok(run_alembic(previous, "upgrade", HEAD))
@@ -180,14 +181,14 @@ def migration():
     from pathlib import Path
 
     path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / f"{HEAD}.py"
-    spec = importlib.util.spec_from_file_location("account_0018", path)
+    spec = importlib.util.spec_from_file_location("account_0019", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def test_the_snapshot_guard_and_trigger_without_0018_are_drift(scratch, previous):
-    """At 0017 the purge's exception in the snapshot guard, and the new trigger, are unexpected."""
+def test_the_snapshot_guard_and_trigger_without_0019_are_drift(scratch, previous):
+    """At 0018 the purge's exception in the snapshot guard, and the new trigger, are unexpected."""
     module = migration()
     drifts(scratch, [
         ([module.snapshot_guard(purge=True)], ["account_function:carvis.vehicle_snapshots_immutable()"]),

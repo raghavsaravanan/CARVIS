@@ -1,3 +1,4 @@
+# ci-shard: db-7
 """M2 B8c on PostgreSQL 16: deletion, restore, a shop's owners, the loader's trigger and the purge (B8 design, section 8:
 tests 2, 3, 6, 7, 10, 11, 12a, 13, 14). Statements run as ``carvis_app`` with a's, b's or c's context and commit, as the
 API does; the loader runs as ``carvis_loader``. Same server requirements as ``test_b1_migrations.py``.

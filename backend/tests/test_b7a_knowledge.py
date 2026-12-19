@@ -1,3 +1,4 @@
+# ci-shard: db-9
 """M2 B7a-1: the knowledge tables and the synthetic partition (D-20) at revision 0011, on real PostgreSQL 16.
 
 Each test names the group of the B7a-1 design that it proves (section 8). One database is migrated for the module. Every

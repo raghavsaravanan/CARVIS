@@ -1,3 +1,4 @@
+# ci-shard: db-10
 """M2 B8c through the real app on PostgreSQL 16: the account routes and a shop's owner routes (B8 design, section 3 and
 section 8: tests 9, 10, 12, 16). Same server requirements as ``test_b1_migrations.py``; the identity provider is the
 fake issuer of ``test_b2c_v1_postgres.py``, so no network is used.

@@ -54,7 +54,7 @@ logger = logging.getLogger("carvis.accounts")
 
 
 class NotShipped(RuntimeError):
-    """This database has no ``carvis.purge_account`` (it is older than 0018)."""
+    """This database has no ``carvis.purge_account`` (it is older than 0019)."""
 
 
 class EraseFailed(RuntimeError):
@@ -268,7 +268,7 @@ def main() -> int:
     try:
         outcome = asyncio.run(_command(settings.database_url, settings))
     except NotShipped:
-        print("This database has no carvis.purge_account(); migrate it to 0018_account_deletion first.", file=sys.stderr)
+        print("This database has no carvis.purge_account(); migrate it to 0019_account_deletion first.", file=sys.stderr)
         return 1
     except Exception as error:  # noqa: BLE001 - the type name only: a message can carry connection details
         print(f"The account purge failed: {type(error).__name__}", file=sys.stderr)

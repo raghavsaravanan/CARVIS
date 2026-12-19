@@ -49,7 +49,7 @@ JWKS path, claims), which B2 tests only against a fake JWKS.
 | `carvis_cascade` | Owner of `vehicles_end_conversations` (B5a) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Sees only what the current transaction archived, and may only end it ("Policy scope") |
 | deployment login | Runtime connection | `LOGIN`, created at provisioning with a credential outside the repository; member of `carvis_app` and `carvis_bootstrap` **`WITH INHERIT FALSE, SET TRUE`** and of nothing else; not superuser, `CREATEROLE`, `CREATEDB`, `REPLICATION` or `BYPASSRLS`; owns nothing, no role settings or ACL entries. Granted by an owner-run command at provisioning, never on deploy |
 | `carvis_maintenance` | Owner of `purge_expired` (B8a); later cross-tenant jobs get their own named policies | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`; **not** `BYPASSRLS`. Sees only the ID and the age of turns older than 2112 hours, may only set their two texts to NULL, and may add one `retention_purge` audit event ("Retention purge"). B8c adds the account purge: only rows of a due account ("Account lifecycle") |
-| `carvis_account` | Owner of the four account functions (B8c, `0018_account_deletion`) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Reads its own user row and those of its shops' members, its own memberships and its shops'; may change its own status and date, and a membership role only **to** `owner`. No INSERT, no DELETE, no text ("Account lifecycle") |
+| `carvis_account` | Owner of the four account functions (B8c, `0019_account_deletion`) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Reads its own user row and those of its shops' members, its own memberships and its shops'; may change its own status and date, and a membership role only **to** `owner`. No INSERT, no DELETE, no text ("Account lifecycle") |
 | `carvis_resolver` | Owner of `resolve_call` (B5b) | `NOLOGIN`; owns nothing else; members and creation as for `carvis_provisioner`. Reads five columns of `calls` and three of `conversations`, only open calls bound within the last hour, and open conversations ("Webhook path and `resolve_call`") |
 | `carvis_loader` | An operator's `python -m brain.entries` (B7b-1) | `NOLOGIN`; owns nothing. Its member is an operator's login, `WITH INHERIT FALSE, SET TRUE`; never a server's, which the runtime-login check refuses. Reads every knowledge row and inserts into synthetic sources and workspaces only ("Loading evidence") |
 
@@ -139,7 +139,7 @@ upgrade and downgrade asserts that a definer owner has no member other than the 
 ADMIN-only grant (no `SET`, no `INHERIT`), that no runtime login is a member of it, and that it holds
 no `CREATE` on `carvis`.
 `carvis_resolver` (B5b, `0012_conversation_start`), `carvis_maintenance` (B8a, `0013_retention`) and `carvis_account`
-(B8c, `0018_account_deletion`) follow the same procedure.
+(B8c, `0019_account_deletion`) follow the same procedure.
 
 This procedure is specified, not yet executed. B2a and B2b must validate it on real PostgreSQL 16
 with a non-superuser `CREATEROLE` migration login, including forced failure at each step.
@@ -306,7 +306,7 @@ context exists (`ensure_principal` serves only the JWT-authenticated `/v1` boots
 
 - `SELECT` on the eight knowledge tables, every row, so that its checks see everything. `INSERT`, only the columns of an
   entry file, on all of them but `vocabulary`; each policy asks for a synthetic scope or a synthetic parent. So it can
-  add nothing to a real source, also after the source removal package has lifted `source_documents_synthetic_only`.
+  add nothing to a real source, also now that source removal (`0018_source_removal`) has lifted `source_documents_synthetic_only`.
 - `SELECT` and `INSERT` on `workspaces`, only synthetic shops, and on `memberships`, only of synthetic workspaces.
 - No `UPDATE`, no `DELETE`, no other table. It may execute `brain_text_allowed`, which the admit triggers call.
 - The command runs one `READ COMMITTED` transaction under `SET LOCAL ROLE`, and takes an advisory lock on the document or
@@ -332,6 +332,13 @@ evidence protocol, D-13).
 - `brain_update_plan(content)` returns the decisions that a text would make, or the refusal, without adding it.
 - `carvis_keeper` owns its four functions and nothing else, and no login is a member. It reads what the checks need.
   It has `UPDATE` on `evidence_records` only because `LOCK TABLE` asks for it: no policy lets it change a row.
+- Source removal (`0018_source_removal`) gives `carvis_keeper` five more functions (the erasure, its guard and the admit
+  check of a new source row) and what the erasure needs: `UPDATE` of the erasable columns of `source_documents`,
+  `document_revisions`, `source_fragments` and `evidence_records`, read and `UPDATE (answer_text)` of `turns` (the policy
+  only lets it set NULL), and the reference columns of `evidence_references`, each with a `true` policy. The erasure
+  refuses unless every table it reads has a permissive `true` policy for the keeper and no restrictive one, so a later
+  policy cannot hide a row from it unnoticed. The guard on each table admits only the erasure's exact values, so these
+  grants change nothing else. No login gains anything.
 - `carvis_app` reads the number, kind and head of an update, and the decisions about the records that it can see. The
   worker and the loader read none of it.
 - A role that only exists to sign in an operator is created and granted by hand, with the migration login.
@@ -412,7 +419,7 @@ part of 7 with B8. B3a repeats 1, 2, 6, 7 (worker part), 10, 12 and 13 for `vehi
 
 ## Account lifecycle
 
-B8c (`0018_account_deletion`; what is deleted and kept: [03](03-data-model.md) "Ownership and deletion"; routes:
+B8c (`0019_account_deletion`; what is deleted and kept: [03](03-data-model.md) "Ownership and deletion"; routes:
 [05](05-api-v1.md)). `users.status` goes `active` → `deleting` (with `delete_after`, 720 hours ahead) → `deleted`.
 A user who is not `active` gets 401 on every `/v1` route except `DELETE /v1/me`, `GET /v1/me/deletion` and
 `POST /v1/me/restore`, which admit `deleting` too (`api_v1.auth.account_caller`; their tenant context admits it,
@@ -464,7 +471,7 @@ the purge uses, not only in the bodies.
   TRUNCATE stay refused for every role.
 
 The catalog check (`db/catalog.py`) pins the role, its grants and policies, the seven functions' bodies and ACLs, the
-trigger and the snapshot guard; before 0018 it refuses each of them. The migration refuses while any user is not
+trigger and the snapshot guard; before 0019 it refuses each of them. The migration refuses while any user is not
 `active`, in both directions.
 
 The identity provider's record is deleted by the API process with an admin key, not by the database: see

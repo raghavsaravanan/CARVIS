@@ -51,9 +51,9 @@ PUBLISHER_ROLE = "carvis_publisher"
 KEEPER_ROLE = "carvis_keeper"
 DECISION_ROLES = (REVIEWER_ROLE, PUBLISHER_ROLE, KEEPER_ROLE)
 MARKER_0016 = "carvis:managed-by-migration:0016"
-# M2 B8c (revision 0018_account_deletion): owns only the four functions of a user's own account and a shop's owners.
+# M2 B8c (revision 0019_account_deletion): owns only the four functions of a user's own account and a shop's owners.
 ACCOUNT_ROLE = "carvis_account"
-MARKER_0018 = "carvis:managed-by-migration:0018"
+MARKER_0019 = "carvis:managed-by-migration:0019"
 # Issuer and host roles that may exist on a hosted PostgreSQL (Supabase); they must hold nothing on
 # CARVIS objects (ADR-0002). Revoked only where they exist.
 ISSUER_ROLES = ("anon", "authenticated", "service_role")

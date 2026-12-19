@@ -1,3 +1,4 @@
+# ci-shard: db-9
 """M2 B8c: what an account's deletion does to every column of schema ``carvis`` (B8 design, section 2; section 8, test 1).
 
 ``REGISTER`` names each column with its fate when an account is purged, and the reason:

@@ -180,11 +180,10 @@ approval. The owner accepted D-13's remaining risks for isolated Stage S with sy
 4. **Fix without a second round.** Each blocking finding is fixed with a regression test (and, for A and B, its
    mutation check); CI confirms. A second review happens only when a fix changes the design, and that is a redesign,
    not a round.
-5. **Pull request** with green CI and a five-line plain summary. Up to four pull requests may be open, stacked in
-   dependency order; the owner merges them in order. Only the bottom pull request targets `main` and is ready for
-   review; each one above it is a draft whose base is the branch below. The repository keeps merged branches, so
-   GitHub does not retarget a stacked pull request: after each merge, rebase the next one onto `main`, change its base
-   with `gh pr edit <n> --base main`, and mark it ready only when its CI is green.
+5. **Pull request**, one at a time (owner, 2026-12-18): with green CI and a five-line plain summary. Packages are built in
+   parallel, but only one pull request is open for the owner at a time. Just before it opens, it is rebased onto the latest
+   `main`, so it always targets `main` and has no conflicts; the next one opens after it merges. No stacked pull requests.
+   The repository deletes a merged head branch automatically.
 
 **Stop rule.** A second blocking finding in the same area means the design is too complex: simplify it, rather than
 patch it, and say so in the pull request. Stop for the owner only for a decision reserved to the owner, a scope change
@@ -253,8 +252,8 @@ procedural controls until the owner changes them.
 
 ### Concurrency and recovery
 
-- Work in parallel worktrees, one package each, with disjoint files. Up to four pull requests open, stacked in order
-  (step 5 of "One loop per package").
+- Work in parallel worktrees, one package each, with disjoint files. One pull request open at a time (step 5 of "One loop per
+  package"); the coordinator keeps the queue.
 - A lost worker: confirm it stopped before anyone touches its worktree. Partial work stays on its branch; nothing is
   reset, stashed or deleted to recover.
 
@@ -281,8 +280,8 @@ dependencies change. GitHub CI runs these checks without provider credentials or
 - **Jobs:**
   - `Plan` sorts the changed paths into categories (`scripts/ci-plan.py`).
   - `Hygiene` always runs.
-  - The backend tests run as a unit job without PostgreSQL, plus eleven database shards, each on its own PostgreSQL
-    service: `Backend tests (unit)` and `Backend tests (db-1)` to `(db-11)`.
+  - The backend tests run as a unit job without PostgreSQL, plus twelve database shards, each on its own PostgreSQL
+    service: `Backend tests (unit)` and `Backend tests (db-1)` to `(db-12)`.
   - The rest are `Runtime lockfile`, `Swift tests` and `SpacetimeDB module typecheck`.
 - **Required checks:** `Backend and hygiene`, `Swift pure checks` and `SpacetimeDB typecheck` are gate jobs that
   always run (`scripts/ci-gate.py`). A gate passes only when every job it needs succeeded, or was skipped while the
@@ -293,8 +292,10 @@ dependencies change. GitHub CI runs these checks without provider credentials or
 - **Docs-only pull requests:** only `README.md` and `docs/**.md` count as documentation. Such pull requests run only
   the plan, hygiene (which includes the documentation checks) and the gates. Their review tier is unchanged.
 - **Shards:** every collected test must belong to exactly one shard (`ci-plan.py partition`), and no shard may skip
-  a test (`ci-plan.py junit`). A new real-PostgreSQL test file belongs in a database shard in `scripts/ci-plan.py`.
-  Left out, it runs in the unit job, which requires PostgreSQL but has none, so it fails.
+  a test (`ci-plan.py junit`). A real-PostgreSQL test file names its shard in its first line, `# ci-shard: db-N`
+  (pick the shortest shard of the latest CI run); `scripts/ci-plan.py` lists no files. `partition` fails on a
+  database file without that header. Left out anyway, the file runs in the unit job, which requires PostgreSQL but
+  has none, so it fails.
 
 Changes to the workflow scripts also need their manual, network-using tests:
 `scripts/tests/bootstrap-worktree-test.sh` (package registries) and

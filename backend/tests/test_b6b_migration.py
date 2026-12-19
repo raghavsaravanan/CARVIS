@@ -1,3 +1,4 @@
+# ci-shard: db-7
 """M2 B6b: migration 0009 (feedback, the key-row DELETE, the operation CHECK) and the catalog rules, on PostgreSQL 16.
 
 Each test names the B6b design's test ID and invariant rows (design sections 1, 2 and 9). Catalog drift is applied by the

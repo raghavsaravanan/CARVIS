@@ -1,3 +1,4 @@
+# ci-shard: db-1
 """M2 B1: Alembic chain, provider-neutral roles, schema ownership and real-PostgreSQL readiness.
 
 The history tests need no database. The rest need a **throwaway** PostgreSQL 16+ server whose
@@ -32,7 +33,7 @@ PASSWORD = "b1-scratch-Pw-7731"
 # These tests cover the B1 revisions; they migrate to the B1 head explicitly so later revisions
 # (tested in test_b2a_*.py) do not change what they assert.
 B1_HEAD = "0002_roles"
-SHIPPED_HEAD = "0018_account_deletion"
+SHIPPED_HEAD = "0019_account_deletion"
 
 
 # --- History (no database) ----------------------------------------------------------------------

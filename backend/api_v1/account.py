@@ -5,7 +5,7 @@ account is being deleted (:func:`api_v1.auth.account_caller`): ``DELETE /v1/me``
 ``POST /v1/me/restore``. Every other ``/v1`` route refuses that user with 401. Two routes let a shop's owner see its active
 members and make one of them an owner; they sit on the normal router.
 
-The database decides everything (migration 0018): ``carvis.request_account_deletion()``, ``restore_account()``,
+The database decides everything (migration 0019): ``carvis.request_account_deletion()``, ``restore_account()``,
 ``name_shop_owner()`` and ``shop_members()`` read the user from the tenant context, never from the request, and take the
 locks that keep an active owner in every shop that has an active member. ``X-Workspace-Id`` is ignored. Each request runs in
 one tenant transaction: a refused deletion ends nothing.

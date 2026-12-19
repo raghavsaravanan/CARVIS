@@ -1,3 +1,4 @@
+# ci-shard: db-11
 """M2 B8c without a database: the two provider erasers, the hourly account pass with a fake database, the identity key's
 setting and the retention hook (B8 design, section 5.4 and section 8: tests 6 and 8). No network: every provider is an
 ``httpx.MockTransport``.

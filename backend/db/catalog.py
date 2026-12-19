@@ -77,7 +77,12 @@ it the only violation is a role that a later revision creates:
 - while ``feedback.comment`` exists (M2 B8b, revision 0017 on), its constraint is validated and unchanged, ``carvis_worker``
   cannot read it, and ``carvis_maintenance`` has exactly its grants and policies for comments, webhook results and
   Idempotency-Key rows. Without it they are those before 0017;
-- while ``carvis_account``, one of its functions or ``users.delete_after`` exists (M2 B8c, revision 0018 on), all of them do:
+- while one of :data:`ERASURE_FUNCTIONS` exists (M2 source removal, revision 0018 on, only together with the decision
+  tables), all are ``carvis_keeper``'s definers with their digests unchanged; ``source_documents_synthetic_only`` is gone
+  and ``source_documents`` has the shape of :data:`ERASURE_SHAPES`; the four erasable tables carry
+  :data:`ERASURE_TRIGGERS` instead of their UPDATE-refusing trigger; and :data:`ERASURE_POLICIES` and
+  :data:`ERASURE_TABLE_PRIVILEGES` are added to the exact policies and privileges. Without them all of it is as before 0018;
+- while ``carvis_account``, one of its functions or ``users.delete_after`` exists (M2 B8c, revision 0019 on), all of them do:
   the role with exactly its grants and :data:`ACCOUNT_POLICIES`, its four functions and the purge's three of
   ``carvis_maintenance`` with their ACLs and :data:`ACCOUNT_FUNCTIONS` digests, the maintenance role's grants and policies
   for due accounts, the loader's read of members, the constraint on ``delete_after`` and the trigger
@@ -155,7 +160,7 @@ DECISION_DEFINER_ALLOW_LIST = {
         f"{SCHEMA}.brain_updates_record()": {f"{KEEPER_ROLE}=X/{KEEPER_ROLE}"},
         f"{SCHEMA}.evidence_records_complete()": {f"{KEEPER_ROLE}=X/{KEEPER_ROLE}"}},
 }
-# From 0018 (M2 B8c): a user's own account and a shop's owners; and the purge of a due account, beside purge_expired.
+# From 0019 (M2 B8c): a user's own account and a shop's owners; and the purge of a due account, beside purge_expired.
 ACCOUNT_DEFINER_ALLOW_LIST = {
     ACCOUNT_ROLE: {f"{SCHEMA}.{signature}": {f"{ACCOUNT_ROLE}=X/{ACCOUNT_ROLE}", f"{APP_ROLE}=X/{ACCOUNT_ROLE}"}
                    for signature in ("request_account_deletion()", "restore_account()",
@@ -662,7 +667,7 @@ _ACCOUNT_ROWS = {
 }
 _USER_DUE_OR_DELETED = ("(((status = 'deleting'::text) AND (delete_after < (now() - '01:00:00'::interval))) OR "
                         "(status = 'deleted'::text))")
-# 0004's policies on carvis.users, exact from N8 on, so a policy planted on users before 0018 is reported too.
+# 0004's policies on carvis.users, exact from N8 on, so a policy planted on users before 0019 is reported too.
 USERS_POLICIES = {
     ("users", "users_self"): ("SELECT", True, (APP_ROLE, WORKER_ROLE), _USER_EXPR.replace("user_id", "id", 1), None),
     ("users", "users_provision_read"): ("SELECT", True, (PROVISIONER_ROLE,), _BOOT_PRINCIPAL, None),
@@ -695,7 +700,7 @@ ACCOUNT_POLICIES = {
     **{(table, f"{table}_account_purge_delete"): ("DELETE", True, (MAINTENANCE_ROLE,), rows, None)
        for table, rows in _ACCOUNT_ROWS.items()},
 }
-# As BRAIN_FUNCTIONS: the seven functions of 0018, the new trigger function and 0018's snapshot guard.
+# As BRAIN_FUNCTIONS: the seven functions of 0019, the new trigger function and 0019's snapshot guard.
 ACCOUNT_FUNCTIONS = {
     f"{SCHEMA}.request_account_deletion()": "6f09210d9c6c1157b20ccb11dde1ff3a72aae39a6bd54bada3fea03b501e300f",
     f"{SCHEMA}.restore_account()": "c642908ebadec00cb6a438c73b46b17e77656c9bd2fff8356626a691972062e3",
@@ -740,6 +745,44 @@ DECISION_SHAPES = {
     "brain_ended_documents": "75f907a1aa964b57b930c986eee7602758848de3aeb6b704941319c8a3d8df36",
     "source_rights": "d6461d92ea2d8d1c9349b183f88964be8e03de1165105b25ce9ed92f1724fdfd",  # with ``source_rights_one_row``
     "source_documents": "7c2ec268907c5c02801fdc3d9097512ffd91742199e432940f1ced2167905a2d",  # with ``source_documents_rights``
+}
+# From 0018 (M2 source removal), while one of its functions exists: the erasure of an ended document. Nobody may execute
+# them; the triggers call them.
+ERASED_CONTENT = f"{SCHEMA}.brain_erased(pg_catalog.text)"
+ERASURE_FUNCTIONS = (ERASED_CONTENT, f"{SCHEMA}.brain_erase_guard()", f"{SCHEMA}.brain_source_admit()",
+                     f"{SCHEMA}.brain_ended_documents_erase()", f"{SCHEMA}.brain_erase(pg_catalog.uuid)")
+ERASURE_DEFINER_ALLOW_LIST = {KEEPER_ROLE: {signature: {f"{KEEPER_ROLE}=X/{KEEPER_ROLE}"} for signature in ERASURE_FUNCTIONS}}
+ERASABLE_TABLES = ("source_documents", "document_revisions", "source_fragments", "evidence_records")
+# The rows of these four tables are still never deleted; an UPDATE meets the erasure guard, an INSERT the ended check.
+ERASURE_TRIGGERS = (
+    *((table, f"{table}_immutable", "brain_immutable", 1 | 2 | 8, (), None) for table in ERASABLE_TABLES),
+    *((table, f"{table}_erase", "brain_erase_guard", 1 | 2 | 16, (), None) for table in ERASABLE_TABLES),
+    *((table, f"{table}_not_ended", "brain_source_admit", 1 | 2 | 4, (), None) for table in ERASABLE_TABLES),
+    ("brain_ended_documents", "brain_ended_documents_erase", "brain_ended_documents_erase", 1 | 4, (), None),
+)
+# The keeper erases: it must see and may change every row of what it erases (the function also checks this at run time).
+ERASURE_POLICIES = {
+    **{(table, f"{table}_keeper_erase"): ("UPDATE", True, (KEEPER_ROLE,), "true", "true") for table in ERASABLE_TABLES},
+    **{(table, f"{table}_keeper_read"): ("SELECT", True, (KEEPER_ROLE,), "true", None)
+       for table in ("source_fragments", "evidence_references", "turns")},
+    ("turns", "turns_keeper_erase"): ("UPDATE", True, (KEEPER_ROLE,), "true", "(answer_text IS NULL)"),
+}
+ERASURE_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    (KEEPER_ROLE, "source_documents"): {("SELECT", "")} | {("UPDATE", c) for c in ("title", "publisher", "provenance")},
+    (KEEPER_ROLE, "document_revisions"): {("SELECT", ""), ("UPDATE", "label")},
+    (KEEPER_ROLE, "source_fragments"): {("SELECT", "")} | {("UPDATE", c) for c in ("original_text", "section", "locator")},
+    (KEEPER_ROLE, "evidence_references"): {("SELECT", "turn_id"), ("SELECT", "evidence_id")},
+    (KEEPER_ROLE, "turns"): {("SELECT", "id"), ("UPDATE", "answer_text")},
+}
+# Without ``source_documents_synthetic_only``, and with the erasable columns NULL-able (as DECISION_SHAPES).
+ERASURE_SHAPES = {"source_documents": "c0d13e9d51e34ec7072f3507a4cc56a9902aab1059e91b3a226370d1b886cde3"}
+# As BRAIN_FUNCTIONS, for 0018.
+ERASURE_FUNCTION_DIGESTS = {
+    ERASED_CONTENT: "13f199135edd7c92621036f97cd63787de8160cfd2578f0e6fb74930953e5bb6",
+    f"{SCHEMA}.brain_erase_guard()": "5c21ebd775d58e38d0deabdfc698133949343b9caa5c0a6872bff31ce8dd924c",
+    f"{SCHEMA}.brain_source_admit()": "00bfd226d4afc8a0cf64e6d733f46df2147c3ce6ea9e4ad7a5c8ee6d6411d542",
+    f"{SCHEMA}.brain_ended_documents_erase()": "3603a0c0f9a70d9fa94b480e198a225a71c59c9eba833fb79f40a1566ce2acf3",
+    f"{SCHEMA}.brain_erase(pg_catalog.uuid)": "b0cebc4e1ddd48c57d1d0cd775a3c836f17d811ecb2d81653252343bd526e27d",
 }
 # table -> ``pg_get_triggerdef`` of its deferred owner check, and the one function (as in BRAIN_FUNCTIONS).
 OWNER_TRIGGERS = {
@@ -849,6 +892,10 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                               or bool(_tables(connection, DECISION_TABLES)))
     account = isolated and (_any_of(connection, ACCOUNT_ROLE, "request_account_deletion")
                             or bool(_columns(connection, "users", ("delete_after",))))
+    erasure = decisions and bool(_rows(
+        connection, "SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
+                    "WHERE n.nspname = :schema AND p.proname = ANY(:f)", schema=SCHEMA,
+        f=[signature.split(".", 1)[1].split("(")[0] for signature in ERASURE_FUNCTIONS]))
     # The definer owners, the loader and the deciding roles, whose whole access is checked below, and the roles that must
     # exist.
     limited_roles = tuple(role for role, there in (
@@ -860,6 +907,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                       **(RETENTION_DEFINER_ALLOW_LIST if retention else {}),
                       **(DECISION_DEFINER_ALLOW_LIST if decisions else {}),
                       **(ACCOUNT_DEFINER_ALLOW_LIST if account else {})}
+    if erasure:
+        definer_owners[KEEPER_ROLE] = {**definer_owners[KEEPER_ROLE], **ERASURE_DEFINER_ALLOW_LIST[KEEPER_ROLE]}
     if account:
         definer_owners[MAINTENANCE_ROLE] = {**definer_owners.get(MAINTENANCE_ROLE, {}), **ACCOUNT_MAINTENANCE_ROUTINES}
     definers = {signature: (owner, acl) for owner, routines in definer_owners.items()
@@ -1074,10 +1123,10 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     # Conversation triggers (M2 B4): exact, and the only non-internal triggers on their tables, while the
     # conversation tables exist (revision 0007 on).
     found.extend(_conversation_trigger_violations(connection))
-    found.extend(_brain_violations(connection, brain))
+    found.extend(_brain_violations(connection, brain, erasure))
     found.extend(_owner_violations(connection, loader))
     if decisions:
-        found.extend(_decision_violations(connection))
+        found.extend(_decision_violations(connection, erasure))
     binding = _columns(connection, "calls", BINDING_COLUMNS)
     found.extend(f"binding_column_missing:{column}" for column in set(BINDING_COLUMNS) - binding if binding)
     found.extend(_constraint_violations(connection, "calls", "binding", BINDING_CONSTRAINTS, bool(binding)))
@@ -1085,7 +1134,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     found.extend(_constraint_violations(connection, "feedback", "comment", COMMENT_CONSTRAINTS, commented))
     found.extend(_account_violations(connection, account))
     # History triggers (M2 B6a): exact and exclusive on each of their tables, while that table exists.
-    found.extend(_history_trigger_violations(connection, DECISION_TRIGGERS if decisions else ()))
+    found.extend(_history_trigger_violations(
+        connection, (*(DECISION_TRIGGERS if decisions else ()), *(ERASURE_TRIGGERS if erasure else ()))))
 
     # Exact privileges on the identity and tenant tables.
     present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES, *DECISION_TABLES]) | brain
@@ -1098,6 +1148,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                                                           **(COMMENT_POLICIES if commented else {}),
                                                           **(LOADER_POLICIES if loader else {}),
                                                           **(DECISION_POLICIES if decisions else {}),
+                                                          **(ERASURE_POLICIES if erasure else {}),
                                                           **(ACCOUNT_POLICIES if account else {})}))
     if retention and "audit_events" not in present:
         found.append("audit_events_missing")
@@ -1107,6 +1158,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                   **(COMMENT_TABLE_PRIVILEGES if commented else {}),
                   **(LOADER_TABLE_PRIVILEGES if loader else {}),
                   **(DECISION_TABLE_PRIVILEGES if decisions else {}),
+                  **(ERASURE_TABLE_PRIVILEGES if erasure else {}),
                   **(ACCOUNT_TABLE_PRIVILEGES if account else {})}
     for role in limited_roles:
         found.extend(_definer_role_violations(connection, role, {table for r, table in privileges if r == role}))
@@ -1225,7 +1277,7 @@ def _conversation_trigger_violations(connection: Connection) -> list[str]:
     return found
 
 
-def _brain_violations(connection: Connection, brain: set[str]) -> list[str]:
+def _brain_violations(connection: Connection, brain: set[str], erasure: bool = False) -> list[str]:
     """What M2 B7a-1 added outside the per-table rules: the set of tables, the constraints that keep real sources out
     and the partitions apart, and the triggers on two older tables."""
     shipped = "brain_scopes" in brain
@@ -1252,8 +1304,10 @@ def _brain_violations(connection: Connection, brain: set[str]) -> list[str]:
             JOIN pg_catalog.pg_class c ON c.oid = k.conrelid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             WHERE n.nspname = :schema AND k.conname = ANY(:names)""",
                                                                   schema=SCHEMA, names=[n for _, n in BRAIN_CONSTRAINTS])}
+    # 0018 (source removal) drops the CHECK that refused every real source.
+    lifted = {("source_documents", "source_documents_synthetic_only")} if erasure else set()
     found += [f"brain_constraint:{table}:{name}" for (table, name), definition in BRAIN_CONSTRAINTS.items()
-              if definitions.get((table, name)) != (definition if shipped else None)]
+              if definitions.get((table, name)) != (definition if shipped and (table, name) not in lifted else None)]
     if shipped:
         functions = _function_digests(connection)
         found += [f"brain_function:{signature}" for signature, body in BRAIN_FUNCTIONS.items()
@@ -1289,8 +1343,8 @@ def _owner_violations(connection: Connection, shipped: bool) -> list[str]:
 
 
 def _account_violations(connection: Connection, shipped: bool) -> list[str]:
-    """M2 B8c: the trigger that keeps an active owner over a new member, the functions of 0018 unchanged, the date's
-    constraint; without 0018 none of them, and the snapshot guard of 0005."""
+    """M2 B8c: the trigger that keeps an active owner over a new member, the functions of 0019 unchanged, the date's
+    constraint; without 0019 none of them, and the snapshot guard of 0005."""
     with _catalog_search_path(connection):
         triggers = {row[0]: row[1:] for row in _rows(connection, """
             SELECT g.tgname, g.tgenabled, pg_catalog.pg_get_triggerdef(g.oid)
@@ -1333,10 +1387,13 @@ def _table_shapes(connection: Connection, tables: Iterable[str]) -> dict[str, st
     return {table: hashlib.sha256("\n".join(sorted(found)).encode()).hexdigest() for table, found in lines.items()}
 
 
-def _decision_violations(connection: Connection) -> list[str]:
-    """M2 B7a-2: the tables and functions of 0016, unchanged."""
-    shapes, functions = _table_shapes(connection, DECISION_SHAPES), _function_digests(connection)
-    return [f"decision_table:{table}" for table, shape in DECISION_SHAPES.items() if shapes.get(table) != shape] + [
+def _decision_violations(connection: Connection, erasure: bool = False) -> list[str]:
+    """M2 B7a-2: the tables and functions of 0016, unchanged; from 0018 the shape of ``source_documents`` is its own."""
+    expected = {**DECISION_SHAPES, **(ERASURE_SHAPES if erasure else {})}
+    shapes, functions = _table_shapes(connection, expected), _function_digests(connection)
+    return [f"erasure_function:{signature}" for signature, body in (ERASURE_FUNCTION_DIGESTS if erasure else {}).items()
+            if functions.get(signature) != body] + [
+        f"decision_table:{table}" for table, shape in expected.items() if shapes.get(table) != shape] + [
         f"decision_function:{signature}" for signature, body in DECISION_FUNCTIONS.items() if functions.get(signature) != body]
 
 

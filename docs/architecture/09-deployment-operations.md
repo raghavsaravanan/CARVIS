@@ -113,7 +113,7 @@ outcome; a failure of one never stops the other.
    Vapi client an account with a Vapi call fails likewise.
 
 - **What is seen.** Log entry `account_purge` with `outcome` `complete` (with `rows`, the accounts purged), `failed` or
-  `not_shipped` (the database is older than `0018_account_deletion`); `account_purge_failed` per account with `stage`
+  `not_shipped` (the database is older than `0019_account_deletion`); `account_purge_failed` per account with `stage`
   (`vapi`, `identity`, `identity_subject`, `identity_unconfigured`, `purge`); `identity_key_refused` and
   `vapi_key_refused` when a provider answers 401 or 403. No user ID, e-mail or subject is logged. **Not yet alerted:**
   the hourly retention alert reads audit events, and this pass writes none; an alert on outcome `failed` in three

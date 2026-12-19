@@ -30,8 +30,8 @@ The upgrade refuses while a user is not active (no runtime path could make one) 
 The downgrade refuses while a user is not active. Test hook: forced failures are honored only when ``CARVIS_ENV`` is
 ``local``.
 
-Revision ID: 0018_account_deletion
-Revises: 0017_feedback_comment
+Revision ID: 0019_account_deletion
+Revises: 0018_source_removal
 Create Date: 2026-12-18
 """
 
@@ -44,11 +44,11 @@ from typing import Iterator
 from alembic import op
 from sqlalchemy import text
 
-from db.roles import (ACCOUNT_ROLE, APP_ROLE, ISSUER_ROLES, LOADER_ROLE, MAINTENANCE_ROLE, MARKER_0018, METADATA_SCHEMA,
+from db.roles import (ACCOUNT_ROLE, APP_ROLE, ISSUER_ROLES, LOADER_ROLE, MAINTENANCE_ROLE, MARKER_0019, METADATA_SCHEMA,
                       SCHEMA, as_owner, as_role)
 
-revision = "0018_account_deletion"
-down_revision = "0017_feedback_comment"
+revision = "0019_account_deletion"
+down_revision = "0018_source_removal"
 branch_labels = None
 depends_on = None
 
@@ -378,7 +378,7 @@ ACTIVE_OWNER_TRIGGER = (f"CREATE TRIGGER memberships_active_owner AFTER INSERT O
 
 
 def snapshot_guard(purge: bool) -> str:
-    """0005's guard; from 0018 a DELETE by the purge passes, and its policy decides which rows."""
+    """0005's guard; from 0019 a DELETE by the purge passes, and its policy decides which rows."""
     let_through = ("""  IF TG_OP = 'DELETE' AND current_user = 'carvis_maintenance' THEN
     RETURN OLD;
   END IF;
@@ -473,7 +473,7 @@ def upgrade() -> None:
     # As 0003: a login-level createrole_self_grant must not add a SET or INHERIT membership.
     _exec("SET LOCAL createrole_self_grant = ''")
     _exec(f"CREATE ROLE {ACCOUNT_ROLE} NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS")
-    _exec(f"COMMENT ON ROLE {ACCOUNT_ROLE} IS '{MARKER_0018}'")
+    _exec(f"COMMENT ON ROLE {ACCOUNT_ROLE} IS '{MARKER_0019}'")
     _maybe_fail("role")
 
     with as_owner(op.get_bind()):
