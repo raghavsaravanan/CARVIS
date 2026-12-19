@@ -2,7 +2,7 @@
 ## Product Requirements Document
 **Conversational Automotive Repair & Visual Intelligence System**
 
-**Document revision:** 1.4 — Draft for Review (revision 1.0: November 14, 2026)
+**Document revision:** 1.5 — Draft for Review (revision 1.0: November 14, 2026)
 **Date:** November 14, 2026 · terminology revised November 15, 2026
 **Product stage:** Hackathon prototype → Field-testable product
 **V1:** The first complete field-testable CARVIS release — iOS / Audio-First / TestFlight
@@ -16,6 +16,8 @@
 **Revision 1.3** (November 24, 2026) records the owner's product direction of that date: CARVIS's positioning as a conversational intelligence layer (§2.2), development principle P-09 (§5), validation stages S, R and C as provenance labels (§14.0), and conversational vehicle identification as a conditional V1 enhancement (CAR-019, §7.2, §8.2). V1 scope, existing requirement IDs, priorities, acceptance criteria and §14.3 targets are unchanged.
 
 **Revision 1.4** (December 11, 2026) marks the §18 audio/transcript retention decision partly resolved by the owner's roadmap D-4 decision of that date (ADR-0009 accepted for those values at that time; its other defaults followed on 2026-12-13). All requirement IDs, priorities, acceptance criteria, and scope are unchanged.
+
+**Revision 1.5** (December 19, 2026) records the owner's approval of the Figma product experience: four principal tabs with Profile in Workspace (§9.1), and jobs, technician observations, a role-aware manager view and foreground hands-free activation brought into V1 from §6.2 and §8 boundaries, first on isolated synthetic shops. The V1 contract (revision 1.8) and [roadmap 15](architecture/15-m4-m5-roadmap.md) hold the detail. Safety, privacy, evidence and release criteria (§12, §15) are unchanged.
 
 ---
 
@@ -258,7 +260,7 @@ Work leading to V1 is organized as five milestones. They are execution stages, n
 | **M1 — Production Architecture** | Decide and document how V1 will be built before application code changes | Canonical domain model; identity and transactional-database selection; tenant-authorization design; versioned API contracts; migration plan; threat model; requirement-to-screen-to-entity-to-endpoint-to-test traceability; architecture decision records. Open decisions in §18 are recorded here and are approved by the repository owner | Owner-accepted decision records and the deliverables listed in the Product Experience Contract (§11) |
 | **M2 — Backend and Database** | Make identity, tenancy, and state durable and authorized | Authenticated principal on protected APIs; durable users, workspaces, memberships, vehicles, conversations, answer outcomes, and feedback; server-derived tenant authority; internal-only ingestion and review; existing voice, verification, and refusal contracts preserved | Identity and workspace requirements (§8.1), conversation persistence and history requirements (CAR-027 in §8.3; §8.5), and the authentication and tenant-isolation items in §15.2 |
 | **M3 — CARVIS Brain Pilot Configuration** | Prepare the operator-managed knowledge corpus for the pilot technician's supported scope | Documented usage rights for every source; reviewed, source-bound evidence; explicit supported-coverage definition; positive and adversarial evaluation sets; revision and conflict behavior | Knowledge requirements (§8.4), the knowledge strategy in §10, and knowledge readiness (§15.3) |
-| **M4 — Native iOS V1** | Deliver the V1 application experience on real data | Five principal destinations (§9.1); real sign-in; Garage with VIN and manual selection and vehicle confirmation; voice-conversation states; visible source evidence; History; feedback; settings, privacy, and account deletion; Meta glasses shown only as unavailable | Vehicle, voice, and history requirements as presented in the app (§8.2, §8.3, §8.5), UX specification (§9), and product readiness (§15.1) |
+| **M4 — Native iOS V1** | Deliver the V1 application experience on real data | Principal destinations (§9.1; four tabs since revision 1.5); real sign-in; jobs and the manager view (revision 1.5); Garage with VIN and manual selection and vehicle confirmation; voice-conversation states; visible source evidence; History; feedback; settings, privacy, and account deletion; Meta glasses shown only as unavailable | Vehicle, voice, and history requirements as presented in the app (§8.2, §8.3, §8.5), UX specification (§9), and product readiness (§15.1) |
 | **M5 — Deployment and TestFlight Validation** | Make the build safe to hand to the pilot technician | Stable HTTPS backend; secret management; monitoring and crash reporting; privacy disclosures; physical-device audio, interruption, and network testing; TestFlight archive and install; incident and rollback procedures | Engineering readiness (§15.2) and pilot readiness (§15.4) |
 | **V1 — Technician Field Test** | Learn whether CARVIS is useful to a working technician | The pilot technician uses the TestFlight build on real, supported repair-information tasks; results are recorded under §14 | Pilot evaluation and success metrics (§14) |
 
@@ -508,7 +510,7 @@ V1 must not expose unfinished wearable controls as functioning product capabilit
 
 ## 9.1 Primary Navigation
 
-CARVIS V1 should contain five principal destinations.
+CARVIS V1 should contain five principal destinations. Since revision 1.5 they are four tabs (Workspace for Home, Garage, Call for CARVIS, History), with Profile reached from Workspace; a manager also has Jobs and Team.
 
 | Screen | Purpose |
 |---|---|

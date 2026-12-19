@@ -17,7 +17,8 @@ For an engineer new to CARVIS:
 5. Optional context: [`product/carvis-product-experience-blueprint.md`](product/carvis-product-experience-blueprint.md),
    the non-authoritative long-term product vision (experience domains, proposed post-V1 themes,
    business hypotheses). It adds no requirement and yields to every document above.
-6. [`architecture/12-m2-roadmap.md`](architecture/12-m2-roadmap.md): the engineering sequence, its
+6. [`architecture/15-m4-m5-roadmap.md`](architecture/15-m4-m5-roadmap.md): the M4 and M5 plan, reconciled with the
+   approved design. [`architecture/12-m2-roadmap.md`](architecture/12-m2-roadmap.md): the M2/M3 engineering sequence, its
    dependencies, and open owner decisions.
 7. [`development-workflow.md`](development-workflow.md) and [`../AGENTS.md`](../AGENTS.md): how to
    branch, test, get review, and open a pull request safely.
@@ -54,7 +55,7 @@ as a plan.
 
 | Question | Authoritative source | Status |
 | --- | --- | --- |
-| What must the product do? | [`PRD.md`](PRD.md) (document revision 1.4) | Product requirements authority |
+| What must the product do? | [`PRD.md`](PRD.md) (document revision 1.5) | Product requirements authority |
 | What exactly does the V1 pilot include? | [`product/v1-product-experience-contract.md`](product/v1-product-experience-contract.md) | Approved V1 pilot scope. Contract decisions D-06, D-07 and D-09 were approved by the owner on 2026-12-11 (roadmap D-10). Contract D-11 (identity/database vendors) is resolved by accepted ADR-0001 and ADR-0002. Contract D-12 (retention) is resolved by roadmap D-4 and accepted ADR-0009 (owner, 2026-12-11 and 2026-12-13). The roadmap's own D-numbers are a separate series |
 | What is the long-term product vision? | [`product/carvis-product-experience-blueprint.md`](product/carvis-product-experience-blueprint.md) | Non-authoritative strategy and evaluation plan; subordinate to the PRD, the contract, accepted ADRs and `AGENTS.md`. Its post-V1 directions are unnumbered future product directions, not committed releases, versions, scope or dates |
 | What did the repository look like on 2026-11-15? | [`audits/2026-11-15-p0-readiness-audit.md`](audits/2026-11-15-p0-readiness-audit.md) | Historical snapshot, not current truth |
@@ -62,7 +63,7 @@ as a plan.
 | How do we branch, test, review, coordinate agents, and open PRs? | [`development-workflow.md`](development-workflow.md) | Current workflow |
 | Which working rules has the owner accepted for the engineering workflow? | [`decisions/operational-decisions.md`](decisions/operational-decisions.md) | Owner-accepted; resolves no decision |
 | How is the backend built and operated? | [`backend/architecture.md`](backend/architecture.md), [`backend/configuration.md`](backend/configuration.md) and [`backend/staging-runbook.md`](backend/staging-runbook.md) | Current backend architecture and configuration; staging backup, restore, alert and live-test tooling |
-| What is the V1 production backend design? | [`architecture/README.md`](architecture/README.md) and decision records 0001–0011 in [`decisions/`](decisions/) | Milestone M1 design. ADR-0001 to ADR-0004 and ADR-0009 are accepted; ADR-0006 and ADR-0010 are accepted at the architectural level and amended by accepted ADR-0011, the detailed evidence protocol (roadmap D-13); the others stay proposed until the owner accepts them. Each record's status line is authoritative |
+| What is the V1 production backend design? | [`architecture/README.md`](architecture/README.md) and decision records 0001–0012 in [`decisions/`](decisions/) | Milestone M1 design. ADR-0001 to ADR-0004 and ADR-0009 are accepted; ADR-0006 and ADR-0010 are accepted at the architectural level and amended by accepted ADR-0011, the detailed evidence protocol (roadmap D-13); the others stay proposed until the owner accepts them. Each record's status line is authoritative |
 
 Conflict rule (from the contract): the PRD and owner-approved decisions define desired behavior;
 fresh repository tests and audits define implementation truth; an older audit or prototype never
@@ -101,6 +102,6 @@ into `AGENTS.md` or `CLAUDE.md`, link to it.
 only and removed statements that the repository audit had not yet happened; revision 1.2
 (2026-11-23) names the pilot participant by role and marks two §18 decisions resolved by accepted
 records; revision 1.3 (2026-11-24) records the owner's product direction (positioning, P-09, validation stages,
-conditional CAR-019); revision 1.4 (2026-12-11) marks the §18 retention decision partly resolved by roadmap D-4. Existing requirement IDs, priorities, and acceptance criteria are unchanged. A `CARVIS_PRD.pdf` exists outside the repository; it
+conditional CAR-019); revision 1.4 (2026-12-11) marks the §18 retention decision partly resolved by roadmap D-4; revision 1.5 (2026-12-19) records the approved design scope. Existing requirement IDs, priorities, and acceptance criteria are unchanged. A `CARVIS_PRD.pdf` exists outside the repository; it
 was not imported because CI rejects tracked `.pdf` files and `PRD.md` is the maintained text form.
 Confirm the two match before treating either as canonical.
