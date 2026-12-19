@@ -25,6 +25,7 @@ final class JobStore {
     var isShop: Bool { session.selectedWorkspace?.kind == .shop }
     var simulated: Bool { session.selectedWorkspace?.simulated == true }
     var userID: String? { session.me?.id }
+    var viewer: JobViewer { JobViewer(userID: session.me?.id, membershipRole: session.selectedWorkspace?.role) }
     var client: V1Client { session.client }
 
     /// Open work first (in progress, then scheduled), then the rest, each in the server's order.
@@ -67,14 +68,15 @@ final class JobStore {
 
     func beginCreate() { create = JobCreateMachine() }
 
-    /// Sends the draft once. Returns the job when it was created.
-    func createJob(_ body: JobCreateBody?) async -> V1.Job? {
-        guard let workspace = session.selectedWorkspaceID, let pending = create.submit(body) else { return nil }
+    /// Sends the draft once. Returns the job only when the current attempt accepted the reply; a late reply still
+    /// goes into the list (it is the server's job) but returns `accepted: false`, so nothing navigates on it.
+    func createJob(_ body: JobCreateBody?) async -> (job: V1.Job, accepted: Bool)? {
+        guard viewer.canCreate, let workspace = session.selectedWorkspaceID, let pending = create.submit(body) else { return nil }
         do {
             let job = try await client.createJob(workspaceID: workspace, body: pending.body, key: pending.key)
-            create.receive(job, for: pending)
+            let accepted = create.receive(job, for: pending)
             update(job)
-            return job
+            return (job, accepted)
         } catch is CancellationError {
             create.fail(JobProblem(message: "Creating the job was interrupted. Try again: the same job is sent once.", next: .retry),
                         for: pending)
@@ -122,6 +124,8 @@ final class JobDetailModel {
     var activity: [JobActivity] { JobActivity.timeline(job: job, observations: observations) }
 
     var vehicle: V1.Vehicle? { garage.vehicles.first { $0.id == job.vehicleID } }
+    var isAssignee: Bool { store.viewer.isAssignee(job) }
+    var assignment: String { store.viewer.assignment(job) }
 
     var startGate: JobStartGate {
         JobStartGate.evaluate(job: job, userID: store.userID, active: garage.active, vehicle: vehicle)

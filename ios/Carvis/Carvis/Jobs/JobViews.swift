@@ -1,12 +1,5 @@
 import SwiftUI
 
-/// Navigation inside the Workspace tab's stack.
-enum JobRoute: Hashable {
-    case all
-    case new
-    case job(V1.Job)
-}
-
 // MARK: T01 · Your work today
 
 /// The Workspace home's jobs section: the open jobs the server returns for the caller, a new job, and the full list.
@@ -15,7 +8,7 @@ struct WorkspaceJobsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
-            JobSectionTitle(text: "Your work today")
+            JobSectionTitle(text: store.viewer.sectionTitle)
             if !store.isShop {
                 CarvisCard(title: "Jobs need a shop",
                            detail: "Jobs are kept in a shop workspace. Switch to your shop from Profile to see your work.",
@@ -27,14 +20,18 @@ struct WorkspaceJobsSection: View {
                 if !store.loaded && store.loading {
                     ProgressView("Loading your jobs").font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
                 } else if store.loaded && store.openJobs.isEmpty {
-                    CarvisCard(title: "No open jobs", detail: "Start a job for the vehicle in your bay.", tone: .neutral)
+                    CarvisCard(title: "No open jobs", detail: store.viewer.emptyText, tone: .neutral)
                 }
                 ForEach(store.openJobs.prefix(5)) { job in
-                    NavigationLink(value: JobRoute.job(job)) { JobRow(job: job, vehicle: vehicle(job)) }
+                    NavigationLink(value: JobRoute.job(job)) { JobRow(job: job, vehicle: vehicle(job), viewer: store.viewer) }
                         .buttonStyle(.plain)
                 }
-                NavigationLink(value: JobRoute.new) { Label("Start a job", systemImage: "plus") }
-                    .buttonStyle(.carvisPrimary)
+                if let unavailable = store.viewer.createUnavailable {
+                    CarvisCard(title: "Start a job", detail: unavailable, status: "Not available in this view", tone: .neutral)
+                } else {
+                    NavigationLink(value: JobRoute.new) { Label("Start a job", systemImage: "plus") }
+                        .buttonStyle(.carvisPrimary)
+                }
                 if store.loaded && !store.jobs.isEmpty {
                     NavigationLink("All jobs", value: JobRoute.all)
                         .buttonStyle(.carvisSecondary)
@@ -52,12 +49,12 @@ struct JobsListView: View {
 
     var body: some View {
         CarvisScreen(simulated: store.simulated) {
-            CarvisScreenHeader(title: "Jobs", subtitle: "Jobs assigned to you in this shop")
+            CarvisScreenHeader(title: "Jobs", subtitle: store.viewer.listSubtitle)
             if let problem = store.problem {
                 JobProblemBanner(problem: problem, retry: problem.isRetryable ? { Task { await store.reload() } } : nil)
             }
             if store.loaded && store.jobs.isEmpty {
-                CarvisCard(title: "No jobs yet", detail: "Start a job for the vehicle in your bay.", tone: .neutral)
+                CarvisCard(title: "No jobs yet", detail: store.viewer.emptyText, tone: .neutral)
             }
             if !store.openJobs.isEmpty { JobSectionTitle(text: "Open") }
             ForEach(store.openJobs) { row($0) }
@@ -72,7 +69,7 @@ struct JobsListView: View {
 
     private func row(_ job: V1.Job) -> some View {
         NavigationLink(value: JobRoute.job(job)) {
-            JobRow(job: job, vehicle: store.garage.vehicles.first { $0.id == job.vehicleID })
+            JobRow(job: job, vehicle: store.garage.vehicles.first { $0.id == job.vehicleID }, viewer: store.viewer)
         }
         .buttonStyle(.plain)
     }
@@ -81,11 +78,13 @@ struct JobsListView: View {
 private struct JobRow: View {
     let job: V1.Job
     let vehicle: V1.Vehicle?
+    let viewer: JobViewer
 
     var body: some View {
         CarvisCard(title: job.heading,
-                   detail: [vehicle?.title ?? "Vehicle in this shop's Garage", job.status.title].joined(separator: " · "),
-                   status: job.simulated ? "Simulated data · Not for repair" : "Assigned to you",
+                   detail: [vehicle?.title ?? "Vehicle in this shop's Garage", job.status.title, viewer.assignment(job)]
+                       .joined(separator: " · "),
+                   status: job.simulated ? "Simulated data · Not for repair" : nil,
                    tone: job.simulated ? .warning : .neutral) {
             Image(systemName: "chevron.right").foregroundStyle(CarvisColor.muted).accessibilityHidden(true)
         }
@@ -99,7 +98,8 @@ private struct JobRow: View {
 /// `scheduled`; starting it is a separate step that needs the vehicle confirmed.
 struct NewJobView: View {
     let store: JobStore
-    var opened: (V1.Job) -> Void
+    /// The created job and whether the current attempt accepted it; the caller decides whether to navigate.
+    var opened: (V1.Job, Bool) -> Void
     @State private var vehicleID: String?
     @State private var title = ""
     @State private var reference = ""
@@ -135,7 +135,7 @@ struct NewJobView: View {
             }
             Button(store.create.isSending ? "Saving…" : (store.create.problem?.isRetryable == true ? "Try again" : "Save job")) {
                 Task {
-                    if let job = await store.createJob(draftBody) { opened(job) }
+                    if let result = await store.createJob(draftBody) { opened(result.job, result.accepted) }
                 }
             }
             .buttonStyle(.carvisPrimary)
@@ -274,7 +274,12 @@ struct JobDetailView: View {
             if finishing {
                 finishDraft
             } else {
-                observationDraftSection
+                if model.isAssignee {
+                    observationDraftSection
+                } else {
+                    CarvisCard(title: "Observations", detail: "Only the technician assigned to this job can send observations.",
+                               status: model.assignment, tone: .neutral)
+                }
                 Button("Finish job") { finishing = true }
                     .buttonStyle(.carvisSecondary)
                     .disabled(machine.isSending)

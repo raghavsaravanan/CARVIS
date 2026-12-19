@@ -370,6 +370,45 @@ struct JobTests {
         check(timeline.last?.detail == "Replaced front pads.", "completion carries the stored summary")
         check(JobActivity.timeline(job: scheduled, observations: []).map(\.kind) == [.created], "a new job has only its creation")
 
+        // MARK: A late create reply never navigates
+
+        var late = JobCreateMachine()
+        let latePending = late.submit(draft, newKey: { "key-l" })!
+        late = JobCreateMachine()   // the screen was left and opened again: `beginCreate()`
+        check(!late.receive(job(), for: latePending) && late.phase == .editing, "a reply for a reset attempt is ignored")
+        var current = JobCreateMachine()
+        let currentPending = current.submit(draft, newKey: { "key-m" })!
+        check(current.receive(job(), for: currentPending), "the current attempt's reply is accepted")
+        check(!current.receive(job(), for: currentPending), "a second reply is ignored")
+        let newJob = job()
+        check(JobNavigation.afterCreate([.new], created: newJob, accepted: true) == [.job(newJob)], "new job replaces the form")
+        check(JobNavigation.afterCreate([.all, .new], created: newJob, accepted: true) == [.all, .job(newJob)], "only the top")
+        check(JobNavigation.afterCreate([], created: newJob, accepted: true) == nil, "Back pressed: an empty path is left alone")
+        check(JobNavigation.afterCreate([.all], created: newJob, accepted: true) == nil, "another screen on top is left alone")
+        check(JobNavigation.afterCreate([.new, .all], created: newJob, accepted: true) == nil, "the form not on top")
+        check(JobNavigation.afterCreate([.new], created: newJob, accepted: false) == nil, "an ignored reply never navigates")
+
+        // MARK: Managers see every job, with true copy
+
+        let tech = JobViewer(userID: "u-tech", membershipRole: "member")
+        let owner = JobViewer(userID: "u-owner", membershipRole: "owner")
+        let admin = JobViewer(userID: "u-admin", membershipRole: "admin")
+        check(!tech.isManager && owner.isManager && admin.isManager, "manager roles")
+        check(tech.assignment(job(assignee: "u-tech")) == "Assigned to you" && tech.isAssignee(job(assignee: "u-tech")), "own job")
+        check(owner.assignment(job(assignee: "u-tech")) == "Assigned to another technician" && !owner.isAssignee(job(assignee: "u-tech")),
+              "a manager is not told another's job is theirs")
+        check(owner.assignment(job(assignee: nil)) == "Not assigned" && !owner.isAssignee(job(assignee: nil)), "unassigned")
+        check(owner.assignment(job(assignee: "u-owner")) == "Assigned to you", "a manager's own assigned job")
+        check(!JobViewer(userID: nil, membershipRole: "member").isAssignee(job(assignee: nil)), "no user is nobody's assignee")
+        check(tech.canCreate && tech.createUnavailable == nil, "a technician starts jobs")
+        check(!owner.canCreate && !admin.canCreate && owner.createUnavailable != nil, "a manager is not offered Start a job")
+        for viewer in [owner, admin] {
+            let copy = [viewer.sectionTitle, viewer.listSubtitle, viewer.emptyText].joined(separator: " ").lowercased()
+            check(!copy.contains("assigned to you") && !copy.contains("your work") && !copy.contains("start a job"),
+                  "manager copy makes no technician promise")
+        }
+        check(tech.listSubtitle == "Jobs assigned to you in this shop" && tech.sectionTitle == "Your work today", "technician copy")
+
         // MARK: Draft seam
 
         check(JobDraft().source == .typed && JobDraft(text: "x").text == "x", "drafts are typed in M4-9a")

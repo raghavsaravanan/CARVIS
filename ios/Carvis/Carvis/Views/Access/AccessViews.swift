@@ -422,9 +422,8 @@ struct AccountWorkspaceHome: View {
         case .all:
             JobsListView(store: jobs)
         case .new:
-            NewJobView(store: jobs) { job in
-                path.removeLast()
-                path.append(.job(job))
+            NewJobView(store: jobs) { job, accepted in
+                if let next = JobNavigation.afterCreate(path, created: job, accepted: accepted) { path = next }
             }
         case .job(let job):
             JobDetailView(store: jobs, job: job, openGarage: openGarage)

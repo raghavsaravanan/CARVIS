@@ -294,9 +294,13 @@ nonisolated struct JobCreateMachine: Equatable, Sendable {
         return pending
     }
 
-    mutating func receive(_ job: V1.Job, for pending: Pending) {
-        guard phase == .sending(pending) else { return }
+    /// True only when the reply is for the attempt in flight; a late reply (the screen was left, or opened again and
+    /// reset) is ignored, and nothing may navigate on it.
+    @discardableResult
+    mutating func receive(_ job: V1.Job, for pending: Pending) -> Bool {
+        guard phase == .sending(pending) else { return false }
         phase = .created(job)
+        return true
     }
 
     mutating func fail(_ problem: JobProblem, for pending: Pending) {
@@ -304,6 +308,58 @@ nonisolated struct JobCreateMachine: Equatable, Sendable {
         // A refused key must not be sent again with this draft.
         if !problem.isRetryable { lastAttempt = nil }
         phase = .failed(pending, problem)
+    }
+}
+
+// MARK: Navigation
+
+/// Navigation inside the Workspace tab's stack.
+nonisolated enum JobRoute: Hashable, Sendable {
+    case all
+    case new
+    case job(V1.Job)
+}
+
+nonisolated enum JobNavigation {
+    /// The path after a create: the new-job screen is replaced by the job, but only when the reply was accepted by the
+    /// current attempt and the new-job screen is still on top. Otherwise nil: the path is left as the technician made it.
+    static func afterCreate(_ path: [JobRoute], created job: V1.Job, accepted: Bool) -> [JobRoute]? {
+        guard accepted, path.last == .new else { return nil }
+        return path.dropLast() + [.job(job)]
+    }
+}
+
+// MARK: Who is looking
+
+/// The signed-in member as the jobs screens see them. The list route returns a technician's own jobs but every job of
+/// the shop to a manager (`owner`, `admin`), so assignment text comes from each job, never from the screen.
+nonisolated struct JobViewer: Equatable, Sendable {
+    let userID: String?
+    let isManager: Bool
+
+    init(userID: String?, membershipRole: String?) {
+        self.userID = userID
+        isManager = membershipRole == "owner" || membershipRole == "admin"
+    }
+
+    func isAssignee(_ job: V1.Job) -> Bool { userID != nil && job.assigneeUserID == userID }
+
+    func assignment(_ job: V1.Job) -> String {
+        if isAssignee(job) { return "Assigned to you" }
+        return job.assigneeUserID == nil ? "Not assigned" : "Assigned to another technician"
+    }
+
+    /// A manager's job is created unassigned, so it could not be started here: only technicians create jobs in the app
+    /// until the manager view exists.
+    var canCreate: Bool { !isManager }
+
+    var sectionTitle: String { isManager ? "Shop jobs" : "Your work today" }
+    var listSubtitle: String { isManager ? "Every job in this shop, whoever it is assigned to" : "Jobs assigned to you in this shop" }
+    var emptyText: String { isManager ? "This shop has no open jobs." : "Start a job for the vehicle in your bay." }
+
+    /// Shown instead of "Start a job" to a manager.
+    var createUnavailable: String? {
+        isManager ? "Creating and assigning jobs is part of the manager view, which comes in a later update." : nil
     }
 }
 
