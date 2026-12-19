@@ -74,6 +74,15 @@ class RuntimeRolesMigrationError(RuntimeError):
     """The database cannot take this revision safely. Names roles and conditions only."""
 
 
+def _me() -> str:
+    """The current role as a quoted name, read at the moment of use.
+
+    ``GRANT ... TO CURRENT_USER`` crashes the server process under Supabase's ``supautils`` (rehearsal on
+    supabase/postgres 17.6.1.064, 2026-12-18), so grants and revokes name the role explicitly instead.
+    """
+    return op.get_bind().execute(text("SELECT pg_catalog.quote_ident(current_user)")).scalar_one()
+
+
 def _scalar(sql: str, **params):
     return op.get_bind().execute(text(sql), params).scalar()
 
@@ -196,14 +205,14 @@ def _existing_issuer_roles() -> list[str]:
 def _with_temporary_set(role: str, superuser: bool) -> Iterator[None]:
     """Temporary ``WITH INHERIT FALSE, SET TRUE`` membership for a non-superuser login (doc 04)."""
     if not superuser:
-        _exec(f"GRANT {role} TO CURRENT_USER WITH INHERIT FALSE, SET TRUE")
+        _exec(f"GRANT {role} TO {_me()} WITH INHERIT FALSE, SET TRUE")
     with as_role(op.get_bind(), role):
         yield
     _maybe_fail("temporary_grant")
     # Revoked only after success: on failure the whole migration transaction rolls back, which
     # removes the grant too (a revoke in an aborted transaction would mask the original error).
     if not superuser:
-        _exec(f"REVOKE {role} FROM CURRENT_USER GRANTED BY CURRENT_USER")
+        _exec(f"REVOKE {role} FROM {_me()} GRANTED BY {_me()}")
 
 
 # Types that accept privileges: everything except true array types, which PostgreSQL identifies by an
@@ -211,10 +220,13 @@ def _with_temporary_set(role: str, superuser: bool) -> Iterator[None]:
 # refuses GRANT/REVOKE on them). A domain over an array is not an array type and is included.
 NOT_ARRAY = ("NOT (t.typelem <> 0 AND t.typsubscript = "
              "'pg_catalog.array_subscript_handler'::pg_catalog.regproc)")
+# Nor multirange types (typtype 'm'): their privileges follow their range type, and PostgreSQL 17 refuses
+# GRANT/REVOKE on them ("cannot set privileges of multirange types"; 16 accepted it). Only a range type creates
+# one, and CARVIS schemas must not define range types (doc 04): the post-condition below then refuses.
 PRIVILEGED_TYPES = f"""
     SELECT pg_catalog.format('%I.%I', n.nspname, t.typname) AS name
     FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
-    WHERE n.nspname = :schema AND {NOT_ARRAY} ORDER BY 1"""
+    WHERE n.nspname = :schema AND {NOT_ARRAY} AND t.typtype <> 'm' ORDER BY 1"""
 
 
 def _revoke_types(schema: str, grantee: str) -> None:

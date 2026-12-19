@@ -1,3 +1,4 @@
+# ci-shard: db-6
 """M2 B4: the durable conversation store and the archive route on real PostgreSQL 16 (design sections 3, 5, 6, 11).
 
 The store runs through its own store-owned transactions on the B2a request engine for a provisioned runtime login; the

@@ -19,7 +19,7 @@ the task branch. In **Orca** mode an Orca coordinator assigned this task through
 ([`docs/development-workflow.md`](../../../docs/development-workflow.md), "Agent workflow"). The
 handoff must record the owner's invocation of this skill for this row; if it does not, stop before
 step 1. The preflight requires that no M2 pull request is open, so this skill is for one-off runs;
-stacked work follows "One loop per package" in the workflow instead. In Orca mode the coordinator owns the branch, the worktree, and
+coordinated work follows "One loop per package" in the workflow instead. In Orca mode the coordinator owns the branch, the worktree, and
 every review, and this skill never creates a branch, a worktree, a subagent or another worker.
 
 Before starting, read `AGENTS.md`, the scoped `AGENTS.md` for each area you will touch, and

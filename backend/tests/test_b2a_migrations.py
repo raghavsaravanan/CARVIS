@@ -1,3 +1,4 @@
+# ci-shard: db-1
 """M2 B2a: revision 0003_runtime_roles against real PostgreSQL 16 (doc 04 "Roles", "Function privileges",
 "Function ownership and migration membership").
 

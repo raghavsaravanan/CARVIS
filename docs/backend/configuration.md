@@ -224,6 +224,16 @@ about 30,000 records by the 4 MB size of an update.
 - Turning it off does not remove comments already stored; the retention purge sets each one to NULL at 88 days
   ([09](../architecture/09-deployment-operations.md), "Retention").
 
+## Account purge (M2 B8c)
+
+- `CARVIS_IDENTITY_ADMIN_KEY`: optional, a secret. The identity provider's admin key, used only by the hourly account
+  pass to delete the sign-in record of an account whose deletion date has passed. There is no URL setting: the address
+  is derived from the verified issuer, `<CARVIS_AUTH_ISSUER>/admin/users/`, and only `DELETE` of one user is sent. It
+  needs the issuer settings, one token of printable characters, and outside `local` an `https` issuer without
+  credentials or query; an unusable value refuses boot outside `local` and is ignored in `local`. Unset outside `local`:
+  each due account fails loudly (`account_purge_failed`, stage `identity_unconfigured`) and stays. Why this key and how
+  its use is narrowed: [09](../architecture/09-deployment-operations.md), "Account purge".
+
 ## Runtime roles, runtime login and JWT verification (M2 B2a)
 
 - Migration `0003_runtime_roles` adds `carvis_bootstrap` and `carvis_provisioner` (`NOLOGIN`), revokes
@@ -251,6 +261,11 @@ about 30,000 records by the 4 MB size of an update.
   members) and name the failed conditions only. One member is accepted: the migration login, with the
   automatic ADMIN-only membership it has when it created the runtime login itself, as on Supabase (doc 04,
   "Roles"). The login's credential is created by the deployment and never enters the repository.
+  A downgrade past 0003 drops the runtime roles and with them this membership: after any downgrade and
+  re-upgrade, run `grant` again, then `check`.
+- Migrations never grant a role to, or revoke it from, `CURRENT_USER`: Supabase's `supautils` crashes the
+  server on that form. They name the migration login explicitly; `test_migrations_no_current_user_grant`
+  enforces it.
 - `/readyz` now reads the version table as `carvis_app` (`SET LOCAL ROLE`). Outside `local` it also
   runs the same runtime-login check on the connected login, so a superuser, `BYPASSRLS` or otherwise
   unsafe login, or one that may not switch to `carvis_app`, reports `database_misconfigured`. Runtime

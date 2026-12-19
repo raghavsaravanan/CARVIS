@@ -1,3 +1,4 @@
+# ci-shard: db-1
 """M2 B2a: the runtime login (doc 04 "Roles", test 12) and readiness's role switch, on real PostgreSQL 16.
 
 Same server requirements as ``test_b1_migrations.py``. The runtime login is created by the test superuser (``runtime``)

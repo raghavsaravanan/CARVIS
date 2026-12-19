@@ -13,6 +13,7 @@ publisher; commands that load also need ``CARVIS_LOADER_DATABASE_URL``)::
     python -m brain.updates load ENTRY                register an entry file and insert its rows
     python -m brain.updates replay                    add whatever the database has lost, in order
     python -m brain.updates recover GIVEN_UP --pin-removed    when ``replay`` cannot
+    python -m brain.updates erase                     delete the entry files of ended documents that no backup needs
 
 - An update is written into the register **before** it goes to the database. So a command that died and a database that was
   set back look the same, and ``replay`` cures both. While an update of the list is missing in the database, only ``check``,
@@ -21,6 +22,12 @@ publisher; commands that load also need ``CARVIS_LOADER_DATABASE_URL``)::
 - DRAFT is ``{"schema": "carvis-decisions/1", "decisions": [...]}``, each decision as section 6.1 of the protocol has it.
   GIVEN_UP is ``{"schema": "carvis-given-up/1", "given_up": [{"record": ID, "reason": TEXT}, ...]}``.
 - Only ``review`` and ``prepare`` print content: the text that the person confirms.
+- **Source removal.** An update that ends the right to a document (``end_rights``, or a ``recover`` that names it) also erases
+  the document's text in the database (migration 0018). Its records keep a form without words (``carvis-erased/1``), and they
+  and the entry files that ``erase`` has marked count as accounted for everywhere: in ``check``, ``replay`` and ``review``.
+  ``erase`` deletes such a file only when the end is older than every database backup that may still be restored
+  (``CARVIS_BACKUP_DAYS``, default 14, plus one day): a restore from such a backup needs the file for ``replay``, which
+  then ends the right, and erases, again.
 
 Exit status: 0 done, 1 refused (``check``: something differs), 2 usage or configuration error.
 """
@@ -42,7 +49,10 @@ from brain.entries import Entry, Refused, UsageError, _code
 from brain.register import NOTHING, Item, Register, RegisterError, from_environment, sha256, update_text
 
 REVIEW = {"verify", "reapprove"}
-WRITING = {"open", "apply", "load", "replay", "recover"}
+WRITING = {"open", "apply", "load", "replay", "recover", "erase"}
+ERASED = "carvis-erased/1"
+BACKUP_DAYS_ENV = "CARVIS_BACKUP_DAYS"
+BACKUP_DAYS = 14  # the life of a database backup (the staging bucket's lifecycle, B10)
 
 
 # --- The database ----------------------------------------------------------------------------------------------------
@@ -190,9 +200,10 @@ def _given_up(connection: Any, state: State, register: Register) -> list[Item]:
         return []
     needed = {d["record"] for update in contents for name in ("records", "decisions") for d in update.get(name, ()) if "record" in d}
     needed |= {str(row[0]) for row in connection.execute("SELECT id FROM carvis.evidence_records").fetchall()}
+    needed -= _erased_records(connection)  # accounted for: their document has ended, and their text is gone
     lost = []
     for item in state.items:
-        if item.type == "entry":
+        if item.type == "entry" and not register.is_erased(item):
             try:
                 needed -= {str(record.id) for record in _entry(register, item).records}
             except RegisterError:
@@ -277,6 +288,10 @@ RECORDS = """SELECT r.id::text, r.kind, r.component, r.procedure_key, r.revision
 def _sheet(connection: Any, record: Any, everything: list[Any], past: dict[str, list[str]]) -> str:
     """What the reviewer compares and confirms, and what the protocol asks to show beside it."""
     content = json.loads(record.content)
+    if content.get("schema") == ERASED:
+        return "\n".join([f"=== {record.kind} {record.id}", f"digest   {record.digest}",
+                          f"state    {record.state}" + (f" ({record.reason})" if record.reason else "") + f", version {record.version}",
+                          "source   erased: the right to it has ended", *(f"history  {line}" for line in past.get(record.id, ()))])
     fragments = connection.execute("SELECT kind, page, original_text FROM carvis.source_fragments WHERE id = ANY(%s::uuid[])",
                                    (content["source"]["fragment_ids"],)).fetchall()
     named = {entry["evidence_id"]: entry["role"] for entry in content["requires"]}
@@ -412,6 +427,8 @@ def replay(connection: Any, register: Register) -> str:
                                              f"stopped at {item.name}: {reason}"])) from None
                 added.append(item.name)
             continue
+        if register.is_erased(item):  # its document has ended: the update that ended it is replayed, and erases again
+            continue
         try:
             entry = _entry(register, item)
             records = [str(record.id) for record in entry.records]
@@ -425,6 +442,78 @@ def replay(connection: Any, register: Register) -> str:
         raise Refused("; ".join([*(f"added {name}" for name in added), *(f"not loaded: {note}" for note in notes)]))
     return "\n".join([*(f"added {name}" for name in added), *(f"lost before the last recovery: {item.name}" for item in lost)]
                      or ["nothing is missing"])
+
+
+def _erased_records(connection: Any) -> set[str]:
+    """The records of every document whose right has ended."""
+    return {str(row[0]) for row in connection.execute(
+        "SELECT r.id FROM carvis.evidence_records AS r JOIN carvis.document_revisions AS v ON v.id = r.revision_id "
+        "JOIN carvis.brain_ended_documents AS x ON x.document_id = v.document_id").fetchall()}
+
+
+def _still_stored(connection: Any) -> list[str]:
+    """Ended documents of which the database still holds text (none, unless something went around migration 0018). Before
+    0018 the database erases nothing, so nothing is reported."""
+    if connection.execute("SELECT pg_catalog.to_regprocedure('carvis.brain_erase(uuid)') IS NULL").fetchone()[0]:
+        return []
+    return [str(row[0]) for row in connection.execute(f"""
+        SELECT x.document_id FROM carvis.brain_ended_documents AS x WHERE
+          EXISTS (SELECT 1 FROM carvis.source_documents AS d WHERE d.id = x.document_id
+                  AND num_nonnulls(d.title, d.publisher, d.provenance) > 0)
+          OR EXISTS (SELECT 1 FROM carvis.document_revisions AS v WHERE v.document_id = x.document_id AND (v.label IS NOT NULL
+                     OR EXISTS (SELECT 1 FROM carvis.source_fragments AS f WHERE f.revision_id = v.id
+                                AND num_nonnulls(f.original_text, f.section, f.locator) > 0)
+                     OR EXISTS (SELECT 1 FROM carvis.evidence_records AS r WHERE r.revision_id = v.id
+                                AND r.content::jsonb ->> 'schema' <> '{ERASED}')))
+        ORDER BY 1""").fetchall()]
+
+
+def _backup_days() -> int:
+    import os
+
+    value = os.getenv(BACKUP_DAYS_ENV, str(BACKUP_DAYS))
+    if not value.isdigit() or not 1 <= int(value) <= 3650:
+        raise UsageError(f"{BACKUP_DAYS_ENV} must be the number of days a database backup is kept, 1 to 3650.")
+    return int(value)
+
+
+def _now():
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc)
+
+
+def _erasable(connection: Any, register: Register) -> tuple[list[Item], list[tuple[Item, Any]]]:
+    """(entry files that may go now, entry files of ended documents that must wait, with the time from which they may go).
+    A file may go when its document's right ended more than every backup's life and a day ago, and the database holds none of
+    its text."""
+    from datetime import timedelta
+
+    wait = timedelta(days=_backup_days() + 1)
+    ended = {str(document): created for document, created in connection.execute(
+        "SELECT x.document_id, u.created_at FROM carvis.brain_ended_documents AS x "
+        "JOIN carvis.brain_updates AS u ON u.number = x.update_number").fetchall()}
+    stored = set(_still_stored(connection))
+    now, ready, waiting = _now(), [], []
+    for item in register.items():
+        if item.type != "entry" or item.document not in ended or not (register.files / f"{item.sha256}.json").exists():
+            continue
+        if item.document in stored or now - ended[item.document] <= wait:
+            waiting.append((item, ended[item.document] + wait))
+        else:
+            ready.append(item)
+    return ready, waiting
+
+
+def erase(connection: Any, register: Register) -> str:
+    """Delete the files that no restore can need any more, after marking them."""
+    _in_step(connection, register)
+    ready, waiting = _erasable(connection, register)
+    for item in ready:
+        register.erase(item)
+    return "\n".join([*(f"erased {item.name}" for item in ready),
+                      *(f"waits until {when:%Y-%m-%d %H:%M} UTC: {item.name}" for item, when in waiting)]
+                     or ["nothing to erase"])
 
 
 def _there(connection: Any, records: list[str]) -> bool:
@@ -481,6 +570,32 @@ def _derived(record: Any) -> dict[str, Any]:
             "procedure_key": getattr(evidence.body, "procedure_key", None)}
 
 
+def _is_erased(content: str) -> bool:
+    try:
+        return json.loads(content).get("schema") == ERASED
+    except (ValueError, AttributeError):
+        return False
+
+
+def _erased_faults(record: Any, links: list[Any], ended: bool) -> list[str]:
+    """What can still be compared once the text is gone: the columns that find the record, and its requirements. Its digest
+    cannot, since the content it covered is gone."""
+    value = json.loads(record.content)
+    subject, fits, source = value.get("subject") or {}, value.get("applicability") or {}, value.get("source") or {}
+    wrong = [] if ended else ["document (its right has not ended)"]
+    said = {"kind": value.get("kind"), "revision_id": source.get("revision_id"),
+            **{name: subject.get(name) for name in ("component", "operation", "property", "axle", "side", "level", "depth")},
+            **{name: fits.get(name) for name in ("make", "model", "year_from", "year_to")}}
+    wrong += [name for name, want in said.items() if str(getattr(record, name)) != str(want) and not (
+        getattr(record, name) is None and want is None)]
+    if (record.procedure_key is not None) != (value.get("kind") in ("procedure", "procedure_step")) or (
+            record.procedure_key is not None and not record.procedure_key.startswith("erased:")):
+        wrong.append("procedure_key")
+    if [(str(r.get("evidence_id")), r.get("role")) for r in value.get("requires", ())] != [(str(i), role) for i, role in links]:
+        wrong.append("requirements")
+    return wrong
+
+
 def _faults(connection: Any, state: State) -> list[str]:
     """Everything that can be computed again from the rows: contents, heads, lookup columns, requirements and decisions."""
     found, previous = [], NOTHING
@@ -497,7 +612,12 @@ def _faults(connection: Any, state: State) -> list[str]:
     for row in connection.execute("SELECT record_id, requires_id, role FROM carvis.evidence_dependencies "
                                   "ORDER BY record_id, ordinal").fetchall():
         links.setdefault(row.record_id, []).append((row.requires_id, row.role))
+    ended_documents = {str(row[0]) for row in connection.execute("SELECT document_id FROM carvis.brain_ended_documents").fetchall()}
     for record in records:
+        if _is_erased(record.content):
+            wrong = _erased_faults(record, links.get(record.id, []), record.document in ended_documents)
+            found += [f"record {record.id}: {name} differs from the erased content" for name in wrong]
+            continue
         try:
             wrong = [name for name, value in _derived(record).items() if getattr(record, name) != value]
             if [(r.evidence_id, r.role) for r in parse(record.content).requires] != links.get(record.id, []):
@@ -547,13 +667,21 @@ def check(connection: Any, register: Register) -> tuple[bool, str]:
         return False, "PROBLEM the content of an update is not that of an update"
     contents, lost = None, _given_up(connection, state, register)
     for item in state.items:
-        if item in lost:
+        if item in lost or register.is_erased(item):
             continue
         try:
             register.read(item)
         except RegisterError as error:
             wrong.append(str(error))
     wrong += [f"the database lacks {item.name}" for item in state.missing]
+    if not state.missing:
+        wrong += [f"the database still holds text of document {document}, whose right has ended"
+                  for document in _still_stored(connection)]
+        try:
+            ready, _ = _erasable(connection, register)
+        except UsageError as error:
+            ready, wrong = [], [*wrong, str(error)]
+        wrong += [f"the register still holds the text of {item.name}, whose right has ended; run `erase`" for item in ready]
     try:
         contents = _contents(state, register)
     except RegisterError:
@@ -604,7 +732,7 @@ def _arguments(argv: list[str] | None) -> argparse.Namespace:
     command = commands.add_parser("prepare")
     command.add_argument("draft", type=Path)
     command.add_argument("file", type=Path)
-    for name in ("open", "pin", "check", "replay"):
+    for name in ("open", "pin", "check", "replay", "erase"):
         commands.add_parser(name)
     for name in ("apply", "load", "recover"):
         command = commands.add_parser(name)
@@ -632,6 +760,7 @@ def run(argv: list[str] | None = None) -> tuple[bool, str]:
             "load": lambda: load(connection, register, a.file),
             "replay": lambda: replay(connection, register),
             "recover": lambda: recover(connection, register, a.file),
+            "erase": lambda: erase(connection, register),
         }[a.command]()
 
 

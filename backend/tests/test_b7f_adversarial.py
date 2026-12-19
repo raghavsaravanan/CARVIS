@@ -1,3 +1,4 @@
+# ci-shard: db-9
 """M2 B7f preparation: adversarial questions through Stage S (version 2 of ``/vapi-tool``, B5d; the answer transaction, B7e).
 
 Real PostgreSQL at the Brain's revision. The confirmed car is a 2021 SimMotors Sim One, whose only published wheel nut torque

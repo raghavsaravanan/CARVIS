@@ -265,6 +265,46 @@ def load_brain_pin(environ: Mapping[str, str] | None = None) -> str | None:
         raise BrainConfigurationError(f"{BRAIN_PIN_ENV} must be unset or the 64 lowercase hexadecimal digits of a head.")
     return value
 
+IDENTITY_ADMIN_KEY_ENV = "CARVIS_IDENTITY_ADMIN_KEY"
+_KEY_CHARACTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~+/=")
+
+
+class IdentityConfigurationError(RuntimeError):
+    """The identity eraser's setting is unusable; boot is refused outside local. Names the setting only."""
+
+
+@dataclass(frozen=True)
+class IdentityEraserSettings:
+    """M2 B8c: the identity provider's admin key, for deleting the sign-in record of an account that is due, and nothing
+    else. The address is derived from the verified issuer (``<issuer>/admin/users/``), so the key can reach only it."""
+
+    admin_url: str
+    key: str = field(repr=False)
+
+
+def load_identity_eraser(environment: str, auth: AuthSettings,
+                         environ: Mapping[str, str] | None = None) -> IdentityEraserSettings | None:
+    environ = os.environ if environ is None else environ
+    key = (environ.get(IDENTITY_ADMIN_KEY_ENV) or "").strip()
+    if not key:
+        return None
+    problem = None
+    if not auth.configured:
+        problem = f"{IDENTITY_ADMIN_KEY_ENV} needs the issuer settings ({', '.join(AUTH_ENVS)})"
+    elif not set(key) <= _KEY_CHARACTERS or len(key) > 4096:
+        problem = f"{IDENTITY_ADMIN_KEY_ENV} must be one token of printable characters"
+    else:
+        issuer = urlsplit(auth.issuer)
+        allowed = ("https",) if environment != LOCAL else ("https", "http")
+        if issuer.scheme not in allowed or not issuer.hostname or issuer.username or issuer.password \
+                or issuer.query or issuer.fragment:
+            problem = f"{IDENTITY_ADMIN_KEY_ENV} needs an https:// {AUTH_ISSUER_ENV} without credentials or query"
+    if problem is not None:
+        if environment != LOCAL:
+            raise IdentityConfigurationError(problem + ".")
+        return None
+    return IdentityEraserSettings(auth.issuer.rstrip("/") + "/admin/users/", key)
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -277,6 +317,8 @@ class Settings:
     decoder: DecoderSettings = DecoderSettings("none")
     feedback_comments: bool = False
     brain_pin: str | None = None  # off
+
+    identity_eraser: IdentityEraserSettings | None = field(default=None, repr=False)  # M2 B8c
 
     @property
     def database_ready_to_probe(self) -> bool:
@@ -298,3 +340,8 @@ def load_settings() -> Settings:
     return Settings(environment=environment, database_status=status, database_url=url,
                     local_defaults=local_defaults, auth=auth, decoder=decoder, feedback_comments=feedback_comments,
                     brain_pin=brain_pin)
+
+    identity_eraser = load_identity_eraser(environment, auth)
+    return Settings(environment=environment, database_status=status, database_url=url,
+                    local_defaults=local_defaults, auth=auth, decoder=decoder, feedback_comments=feedback_comments,
+                    identity_eraser=identity_eraser)

@@ -1,3 +1,4 @@
+# ci-shard: db-5
 """M2 B4: migration 0007 (conversations, calls, turns, webhook_events) on real PostgreSQL 16, at database level.
 
 Each test names the design's test ID and invariant rows (B4 design note, sections 1 and 11). Statements run as
