@@ -411,7 +411,30 @@ struct JobTests {
 
         // MARK: Draft seam
 
-        check(JobDraft().source == .typed && JobDraft(text: "x").text == "x", "drafts are typed in M4-9a")
+        check(JobDraft().source == .typed && JobDraft(text: "x").text == "x", "a new draft is typed")
+
+        // A dictated draft (M4-9b) goes through the same read-back and confirmation; only the reviewed text is sent.
+        var dictated = JobDetailMachine(job: job("in_progress", version: 4, started: "2026-12-19T10:04:00Z"))
+        check(dictated.confirmObservation(key: "k-d") == nil, "nothing dictated is stored without the read-back")
+        check(dictated.reviewObservation(JobDraft(text: " rear pads show wear ", source: .dictated)), "dictated draft reviewed")
+        check(dictated.phase == .reviewingObservation(text: "rear pads show wear", source: .dictated),
+              "the read-back is the exact dictated text and says it was dictated")
+        check(dictated.readBack == DictationReadBack(kind: .observation, text: "rear pads show wear"),
+              "the voice window's read-back is the reviewed text")
+        check(dictated.confirmObservation(key: "k-d") == .observe(ObservationBody(text: "rear pads show wear"), key: "k-d"),
+              "the confirmed dictated text is the one write")
+        check(dictated.readBack == nil, "nothing to confirm by voice while sending")
+        var dictatedSummary = JobDetailMachine(job: job("in_progress", version: 4, started: "2026-12-19T10:04:00Z"))
+        check(dictatedSummary.reviewCompletion(JobDraft(text: "replaced pads", source: .dictated)), "dictated summary reviewed")
+        check(dictatedSummary.phase == .reviewingCompletion(summary: "replaced pads", source: .dictated), "summary read back")
+        check(dictatedSummary.readBack == DictationReadBack(kind: .completion, text: "replaced pads"), "completion read-back")
+        dictatedSummary.cancelReview()
+        check(dictatedSummary.readBack == nil, "Keep job open: nothing left to confirm by voice")
+        _ = dictatedSummary.reviewCompletion(JobDraft(text: " ", source: .dictated))
+        check(dictatedSummary.readBack == DictationReadBack(kind: .completion, text: nil), "no summary is its own read-back")
+        _ = dictatedSummary.reviewCompletion(JobDraft(text: "replaced pads", source: .dictated))
+        check(dictatedSummary.confirmCompletion() == .complete(JobCompleteBody(version: 4, summary: "replaced pads")),
+              "completion only by its explicit confirmation")
         let input = await MainActor.run { TypedDraftInput() }
         let available = await MainActor.run { input.isAvailable && input.source == .typed }
         check(available, "typing is always available")

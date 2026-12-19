@@ -108,9 +108,6 @@ final class JobDetailModel {
     private(set) var loading = false
     /// True after a 404: the job is gone for this caller.
     private(set) var gone = false
-    /// The input the draft field uses; M4-9b may replace it with one that also offers dictation.
-    @ObservationIgnored let input: DraftInput = TypedDraftInput()
-
     @ObservationIgnored private let store: JobStore
 
     init(job: V1.Job, store: JobStore) {

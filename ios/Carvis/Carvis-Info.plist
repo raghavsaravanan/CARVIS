@@ -52,9 +52,9 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Carvis uses your local network to reach your glasses and the Carvis server.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Carvis listens for Hey Carvis and your question through your Meta glasses or phone microphone.</string>
+	<string>CARVIS uses the microphone for calls you start, for Hey CARVIS, and to dictate job notes. Dictated notes are recognized on this iPhone and never leave it.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Carvis turns your spoken question into text so it can look it up in the service manual.</string>
+	<string>CARVIS turns speech into text for Hey CARVIS and for job notes you dictate. Job notes and Bay Mode are recognized on this iPhone only; no audio or transcript is sent.</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>Archivo.ttf</string>
