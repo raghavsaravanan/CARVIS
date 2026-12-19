@@ -19,6 +19,8 @@ enum DialState: Equatable {
     case speaking
     /// In a call, the technician asked CARVIS to wait; the context is kept.
     case waiting
+    /// In a call, the technician muted their microphone (M4-6b). End call stays available.
+    case muted
     /// No audio is captured; why is in the detail.
     case paused(String?)
     /// The call is being released.
@@ -39,7 +41,7 @@ enum DialState: Equatable {
     }
 
     /// The one mapping from the conversation machine (and the call transport while in a call).
-    static func from(phase: ConversationPhase, activity: CallActivity?) -> DialState {
+    static func from(phase: ConversationPhase, activity: CallActivity?, callMuted: Bool = false) -> DialState {
         switch phase {
         case .off:
             return .ready
@@ -56,6 +58,7 @@ enum DialState: Equatable {
         case .endingCall, .shuttingDown:
             return .ending
         case .inCall:
+            if callMuted { return .muted }
             switch activity {
             case .listening: return .listening
             case .checking: return .checking
@@ -70,7 +73,7 @@ enum DialState: Equatable {
     /// Dark (petrol) voice surface while a call is being set up or is live; light otherwise.
     var usesVoiceSurface: Bool {
         switch self {
-        case .activating, .listening, .checking, .speaking, .waiting, .ending: true
+        case .activating, .listening, .checking, .speaking, .waiting, .muted, .ending: true
         case .ready, .standby, .paused, .unavailable: false
         }
     }
@@ -79,7 +82,7 @@ enum DialState: Equatable {
     var microphoneLive: Bool {
         switch self {
         case .standby, .listening, .checking, .speaking, .waiting: true
-        case .ready, .activating, .paused, .ending, .unavailable: false
+        case .ready, .activating, .muted, .paused, .ending, .unavailable: false
         }
     }
 
@@ -92,6 +95,7 @@ enum DialState: Equatable {
         case .checking: "Checking"
         case .speaking: "Speaking"
         case .waiting: "Waiting"
+        case .muted: "Muted"
         case .paused: "Paused"
         case .ending: "Ending call"
         case .unavailable: "Unavailable"
@@ -107,6 +111,7 @@ enum DialState: Equatable {
         case .checking: "Looking for approved evidence"
         case .speaking: "Speak to interrupt"
         case .waiting: "Take your time"
+        case .muted: "Your microphone is off. Unmute to talk."
         case .paused(let reason): reason ?? "Microphone off"
         case .ending: "Releasing the call audio"
         case .unavailable(let reason): reason ?? "Connection interrupted"
@@ -115,7 +120,7 @@ enum DialState: Equatable {
 
     var motion: DialMotion {
         switch self {
-        case .ready, .paused, .unavailable: .still
+        case .ready, .muted, .paused, .unavailable: .still
         case .standby: .breathing
         case .activating: .expanding
         case .listening, .speaking: .audio
@@ -182,7 +187,7 @@ enum CallControls: Equatable {
         if state == .ending { return .releasing }
         if callVisible {
             switch state {
-            case .listening, .checking, .speaking, .waiting: return .inCall
+            case .listening, .checking, .speaking, .waiting, .muted: return .inCall
             default: return .endOnly
             }
         }

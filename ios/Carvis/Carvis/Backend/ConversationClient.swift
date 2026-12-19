@@ -7,11 +7,6 @@ struct ConversationHandle: Equatable, Sendable {
     let deviceToken: String
 }
 
-struct ConversationCall: Sendable {
-    let generation: Int
-    let variableValues: [String: String]
-}
-
 struct CameraCommand: Equatable, Sendable {
     let requestID: String
     let generation: Int
@@ -169,4 +164,12 @@ struct ConversationClient: Sendable {
     }
 }
 
-extension ConversationClient: VoiceSessionBackend {}
+extension ConversationClient: VoiceSessionBackend {
+    func bindCall(_ handle: ConversationHandle, call: ConversationCall, vapiCallID: String) async throws {
+        try await bindCall(handle, generation: call.generation, vapiCallID: vapiCallID)
+    }
+
+    func endCall(_ handle: ConversationHandle, call: ConversationCall, reason: String) async throws {
+        try await endCall(handle, generation: call.generation, reason: reason)
+    }
+}

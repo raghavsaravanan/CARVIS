@@ -95,8 +95,8 @@ struct DialStateTests {
               || ShellTab.tabs(role: .technician, view: .myWork).contains($0) }, "every tab reachable")
 
         // End Call is reachable whenever a phone call is visible, in every dial state but release.
-        let all: [DialState] = [.ready, .standby, .activating, .listening, .checking, .speaking, .waiting, .paused(nil),
-                                .unavailable("Headset disconnected"), .ending]
+        let all: [DialState] = [.ready, .standby, .activating, .listening, .checking, .speaking, .waiting, .muted,
+                                .paused(nil), .unavailable("Headset disconnected"), .ending]
         for state in all where state != .ending {
             check(CallControls.for(state: state, callVisible: true).includesEndCall, "end call reachable: \(state)")
         }
@@ -108,6 +108,17 @@ struct DialStateTests {
               "retry only after the call is gone")
         check(CallControls.for(state: .ready, callVisible: false) == .start(retry: false), "start")
         check(!CallControls.for(state: .ready, callVisible: false).includesEndCall, "no end call without a call")
+
+        // In-call mute (M4-6b): shown on the dial, never a live microphone, and End call stays with Unmute.
+        check(DialState.from(phase: .inCall, activity: .speaking, callMuted: true) == .muted, "muted call shows muted")
+        check(DialState.from(phase: .inCall, activity: .listening) == .listening, "mute defaults off")
+        check(DialState.from(phase: .verifyingRoute, activity: .listening, callMuted: true) == .activating,
+              "mute does not hide set-up")
+        check(DialState.from(phase: .endingCall, activity: nil, callMuted: true) == .ending, "ending wins over mute")
+        check(!DialState.muted.microphoneLive && DialState.muted.usesVoiceSurface, "muted: no live mic, still a call")
+        check(DialState.muted.title == "Muted" && DialState.muted.motion == .still, "muted is labelled and still")
+        check(CallControls.for(state: .muted, callVisible: true) == .inCall, "muted keeps Unmute and End call")
+        check(CarvisCue.forTransition(from: .listening, to: .muted) == nil, "muting plays no cue")
 
         print("\(checks) dial, cue and shell checks passed")
     }
