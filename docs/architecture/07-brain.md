@@ -105,7 +105,15 @@ An evidence record may be spoken only if **all** of the following hold:
 2. **Digest:** its content has the digest of the record and of that decision, and passes the content contract; the columns
    that found it agree with the content.
 3. **Rights:** its document's right allows storing and excerpts and has not ended. `verify`, `reapprove` and `publish` refuse
-   otherwise, and `end_rights` withdraws every record of the document for good (13 §6.1).
+   otherwise, and `end_rights` withdraws every record of the document for good (13 §6.1). Serving checks `allow_excerpt`
+   again (B7e): an answer speaks a record's body, which holds its source's words (a specification's conditions, warnings and
+   notes; the prose of procedures, steps and warnings), so the compiler refuses as `unverified` any answer that would speak a
+   record whose document's rights do not allow excerpts, or whose rights it cannot read (`Record.excerpt` is false unless
+   the database says otherwise). A record's `source` block (excerpt, header, section, table) and its fragments' text are
+   never read by the compiler, so they reach no answer; the turn's text is the only text that the history, the export and
+   the webhook's reply carry. **Any future path that gives out a source's words** (a displayed excerpt, a quoted table
+   cell, an evidence card) must check `allow_excerpt` for that source in the same transaction and fail closed; whether a
+   provider's model may receive one is `allow_external_model` (13 §9).
 4. **Evaluation:** it is applicable, everything it requires is published, nothing contradicts it, and the existing
    `evaluate_candidates` checks pass (requirement 10).
 
@@ -202,6 +210,22 @@ representation; extract typed `pending` records; resolve reviewed terminology an
 validate layout, values, applicability, revisions, conflicts and completeness; a qualified reviewer
 compares against the original; digest-bound review decision; the publisher publishes, both in an update window (13 §6);
 publish the coverage manifest; monitor gaps and supersede or withdraw.
+
+**Coverage manifest and audit report (B7e, as built).** `python -m brain.coverage [--json]` is internal and operator-only: no
+route, no screen. It connects as `brain.updates` does (`CARVIS_OPERATOR_DATABASE_URL`, a login with `carvis_reviewer` or
+`carvis_publisher`, whose row-level security lets them read every knowledge row; no new role) and reads in one
+`REPEATABLE READ` transaction of a read-only session. Per scope it reports the published, servable subjects by vehicle
+(make, model, years, variants), kind and subject; the records by the state of their latest decision (pending, verified,
+rejected, published, quarantined, suspect, withdrawn, erased); each source with its rights basis, `allow_store`,
+`allow_excerpt`, revisions and the end of its right; and the gaps it can define: subjects with records but none published,
+procedures whose steps are not exactly 1 to `step_count` (or, once published, have a step that is not), records whose
+content no longer passes the contract or its digests, and published records that cannot be spoken because they, or
+anything they require directly or not (steps, values, prerequisites, warnings), are not published, not readable, or of a
+source whose rights do not allow excerpts (a document without a rights row counts as not allowing them). Only a published
+record with none of these counts as covered. It prints no source text and no rights `reference`. A synthetic
+scope is reported as "simulated — not coverage": its subjects are listed apart and never counted as covered. A listed
+subject is not a promise that every question about it is answered; the gate decides per question (13 §4). A dashboard
+remains optional (V1 contract D-09).
 
 - Structured JSON or CSV maps directly through the validated schema (JSON since B7b-1: a draft becomes an entry
   file, which `python -m brain.entries` loads, synthetic sources only). Digital PDFs use the existing
