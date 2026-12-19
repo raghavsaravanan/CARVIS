@@ -218,8 +218,11 @@ route, no screen. It connects as `brain.updates` does (`CARVIS_OPERATOR_DATABASE
 (make, model, years, variants), kind and subject; the records by the state of their latest decision (pending, verified,
 rejected, published, quarantined, suspect, withdrawn, erased); each source with its rights basis, `allow_store`,
 `allow_excerpt`, revisions and the end of its right; and the gaps it can define: subjects with records but none published,
-procedures whose steps are not exactly 1 to `step_count` (or, once published, have a step that is not), and records whose
-content no longer passes the contract or its digests. It prints no source text and no rights `reference`. A synthetic
+procedures whose steps are not exactly 1 to `step_count` (or, once published, have a step that is not), records whose
+content no longer passes the contract or its digests, and published records that cannot be spoken because they, or
+anything they require directly or not (steps, values, prerequisites, warnings), are not published, not readable, or of a
+source whose rights do not allow excerpts (a document without a rights row counts as not allowing them). Only a published
+record with none of these counts as covered. It prints no source text and no rights `reference`. A synthetic
 scope is reported as "simulated — not coverage": its subjects are listed apart and never counted as covered. A listed
 subject is not a promise that every question about it is answered; the gate decides per question (13 §4). A dashboard
 remains optional (V1 contract D-09).

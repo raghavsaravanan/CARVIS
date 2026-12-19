@@ -22,7 +22,10 @@ For each scope:
   person, and never a source's text.
 - **gaps**, where they are defined: a subject with records that are not published and none that is (``not_published``); a
   procedure whose steps are not exactly 1 to ``step_count``, or (published) has a step that is not (``procedure_steps``); a
-  record that no reader can serve because its content does not pass the contract (``unreadable``).
+  record that no reader can serve because its content does not pass the contract (``unreadable``); a published record
+  that cannot be spoken because it, or something that it requires directly or not (step, value, prerequisite, warning), is
+  not published, not readable, or of a source whose rights do not allow excerpts (``not_servable``). Only a published
+  record with none of these counts as covered.
 
 **Stage S.** A synthetic scope is reported as "simulated — not coverage": its subjects are listed under ``simulated``, never
 under ``covered``, and never counted in ``covered_subjects`` (roadmap M3; decision D-20).
@@ -68,7 +71,7 @@ RECORDS = """SELECT r.id, r.scope_id, r.kind, r.component, r.operation, r.proper
   LEFT JOIN LATERAL (SELECT x.state, x.reason, x.digest FROM carvis.brain_decisions AS x WHERE x.record_id = r.id
                      ORDER BY x.version DESC LIMIT 1) AS b ON true
  ORDER BY r.created_at, r.id"""
-STEPS = "SELECT record_id, requires_id FROM carvis.evidence_dependencies WHERE role = 'step' ORDER BY record_id, ordinal"
+DEPENDENCIES = "SELECT record_id, requires_id, role FROM carvis.evidence_dependencies ORDER BY record_id, ordinal"
 
 
 def _state(row: Any, ended: set[Any]) -> str:
@@ -145,21 +148,43 @@ def report(connection: Any) -> dict[str, Any]:
         documents = connection.execute(DOCUMENTS).fetchall()
         revisions = connection.execute(REVISIONS).fetchall()
         records = connection.execute(RECORDS).fetchall()
-        links = connection.execute(STEPS).fetchall()
+        links = connection.execute(DEPENDENCIES).fetchall()
     ended = {d.id for d in documents if d.ended_update is not None}
     states = {r.id: _state(r, ended) for r in records}
     by_id = {r.id: r for r in records}
+    excerpt = {d.id: d.allow_excerpt is True for d in documents}  # no rights row: no excerpts
+    readable = {r.id: _readable(r) for r in records}
     steps: dict[Any, list[Any]] = {}
+    needs: dict[Any, list[tuple[Any, str]]] = {}
     for link in links:
-        if link.requires_id in by_id and by_id[link.requires_id].kind == "procedure_step":
+        needs.setdefault(link.record_id, []).append((link.requires_id, link.role))
+        if link.role == "step" and link.requires_id in by_id and by_id[link.requires_id].kind == "procedure_step":
             steps.setdefault(link.record_id, []).append(by_id[link.requires_id])
+
+    def unservable(record: Any) -> list[dict[str, Any]]:
+        """Why a published record cannot be spoken: it or anything that it requires, directly or not, is not published,
+        not readable, or of a source without the right to excerpts (what brain/evaluate.py and brain/compile.py refuse)."""
+        found, seen, todo = [], set(), [(record.id, None)]
+        while todo:
+            i, role = todo.pop(0)
+            if i in seen:
+                continue
+            seen.add(i)
+            r = by_id.get(i)
+            reason = ("missing" if r is None else f"not published ({states[i]})" if states[i] != "published"
+                      else "unreadable" if not readable[i] else "excerpts not allowed" if not excerpt.get(r.document_id)
+                      else None)
+            if reason:
+                found.append({"record": str(i), "role": role, "reason": reason})
+            todo += needs.get(i, [])
+        return found
     result = []
     for scope in scopes:
         mine = [r for r in records if r.scope_id == scope.id]
         gaps, subjects, published = [], {}, set()
         for r in mine:
             state = states[r.id]
-            if state not in ("rejected", "withdrawn", "erased") and not _readable(r):
+            if state not in ("rejected", "withdrawn", "erased") and not readable[r.id]:
                 gaps.append({"gap": "unreadable", "record": str(r.id), "state": state, "kind": r.kind})
                 continue
             if r.kind == "procedure_step":
@@ -171,7 +196,12 @@ def report(connection: Any) -> dict[str, Any]:
                     gaps.append(gap)
                     continue
             if state == "published":
-                published.add(_key(r))
+                problems = unservable(r)
+                if problems:
+                    gaps.append({"gap": "not_servable", "record": str(r.id), "vehicle": _vehicle(r), "kind": r.kind,
+                                 "subject": _subject(r), "because": problems})
+                else:
+                    published.add(_key(r))
         served = []
         for key, counts in sorted(subjects.items()):
             vehicle, kind, subject = json.loads(key)
@@ -257,6 +287,10 @@ def text(found: dict[str, Any]) -> str:
                          if g[name]] or [f"{g['linked']} of {g['step_count']} steps linked"]
                 lines.append(f"    procedure steps: {g['record']} ({g['state']}) {_vehicle_text(g['vehicle'])}: "
                              f"{_subject_text(g['kind'], g['subject'])} — steps {'; '.join(parts)}")
+            elif g["gap"] == "not_servable":
+                because = "; ".join(f"{b['role'] or 'itself'} {b['record']} {b['reason']}" for b in g["because"])
+                lines.append(f"    not servable: {g['record']} {_vehicle_text(g['vehicle'])}: "
+                             f"{_subject_text(g['kind'], g['subject'])} — {because}")
             else:
                 lines.append(f"    unreadable: {g['record']} ({g['kind']}, {g['state']})")
         if not scope["gaps"]:

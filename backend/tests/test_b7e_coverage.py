@@ -235,3 +235,85 @@ def test_without_a_database_url_it_is_a_usage_error(monkeypatch, capsys):
     monkeypatch.delenv("CARVIS_OPERATOR_DATABASE_URL", raising=False)
     assert coverage.main([]) == 2
     assert "CARVIS_OPERATOR_DATABASE_URL" in capsys.readouterr().err
+
+
+# --- covered means servable (review NB-1) and a document without a rights row (NB-3) ----------------------------------
+
+JOB = {"component": "wheel_fastener", "operation": "installation"}
+
+
+def altered(brain, statement, *params) -> None:  # noqa: F811
+    with psycopg.connect(brain.url) as conn:
+        conn.execute("SET session_replication_role = replica")
+        conn.execute(statement, params)
+
+
+def unreadable(brain, record) -> None:  # noqa: F811
+    altered(brain, "UPDATE carvis.evidence_records SET content = replace(content, '\"Wheels\"', '\"Wheel\"') WHERE id = %s",
+            record)
+
+
+def servable(operator, scope) -> tuple[list, list]:
+    """The kinds listed as (simulated) coverage, and the not_servable gaps as (record, [(requirement, role, reason)])."""
+    _, mine = operator.scope(scope)
+    return sorted(c["kind"] for c in mine["simulated"]), [
+        (g["record"], [(b["record"], b["role"], b["reason"]) for b in g["because"]])
+        for g in mine["gaps"] if g["gap"] == "not_servable"]
+
+
+@pytest.mark.parametrize("role, kind, change, reason", [
+    ("value", "specification", "quarantine", "not published (quarantined)"),
+    ("warning", "warning", "suspect", "not published (suspect)"),
+    ("prerequisite", "specification", "unreadable", "unreadable")])
+def test_a_procedure_whose_requirement_cannot_be_spoken_is_not_covered(brain, operator, role, kind, change, reason):  # noqa: F811
+    shelf = Shelf(brain)
+    step = shelf.add(kind="procedure_step")
+    needed = shelf.add(kind=kind, **({"axle": "rear"} if kind == "specification" else {}))
+    procedure = shelf.add(kind="procedure", requires=[(step, "step"), (needed, role)])
+    close(brain)
+    assert servable(operator, shelf.scope) == (sorted(["procedure", kind]), [])
+    if change == "quarantine":
+        brain.apply(REVIEWER, brain.decide("quarantine", str(needed)))
+    elif change == "suspect":
+        brain.apply(REVIEWER, brain.decide("withdraw", str(needed), reason="suspect_conflict"))
+    else:
+        unreadable(brain, needed)
+    close(brain)
+    kinds, gaps = servable(operator, shelf.scope)
+    assert "procedure" not in kinds
+    assert (str(procedure), [(str(needed), role, reason)]) in gaps
+
+
+def test_a_procedure_with_an_unreadable_published_step_is_not_covered(brain, operator):  # noqa: F811
+    shelf = Shelf(brain)
+    step = shelf.add(kind="procedure_step")
+    procedure = shelf.add(kind="procedure", requires=[(step, "step")])
+    close(brain)
+    assert servable(operator, shelf.scope) == (["procedure"], [])
+    unreadable(brain, step)
+    kinds, gaps = servable(operator, shelf.scope)
+    assert kinds == [] and gaps == [(str(procedure), [(str(step), "step", "unreadable")])]
+
+
+def test_a_published_record_whose_source_does_not_allow_excerpts_is_not_covered(brain, operator):  # noqa: F811
+    shelf = Shelf(brain)
+    record = shelf.add()
+    close(brain)
+    assert servable(operator, shelf.scope) == (["specification"], [])
+    excerpts(brain, shelf.source["document"], False)
+    assert servable(operator, shelf.scope) == ([], [(str(record), [(str(record), None, "excerpts not allowed")])])
+    assert "not servable: " in operator() and "itself " + str(record) + " excerpts not allowed" in operator()
+
+
+def test_a_document_without_a_rights_row_is_neither_spoken_nor_covered(desk, brain, operator):  # noqa: F811
+    """Unreachable through the schema (0016's deferred foreign key from a document to its rights row); forced here as a
+    superuser with triggers off, so that both readers' fallback is shown to fail closed."""
+    assert delivered(desk.run(lambda d: d.ask()))
+    shelf = desk.shelf
+    altered(brain, "DELETE FROM carvis.source_rights WHERE document_id = %s", shelf.source["document"])
+    reply = desk.run(lambda d: d.ask())
+    assert (reply.status, desk.references()) == ("unverified", [])
+    _, mine = operator.scope(shelf.scope)
+    source = next(s for s in mine["sources"] if s["document"] == shelf.source["document"])
+    assert (source["basis"], source["allow_excerpt"], mine["simulated"]) == (None, False, [])
+    assert [(g["gap"], g["record"]) for g in mine["gaps"]] == [("not_servable", str(shelf.record))]
