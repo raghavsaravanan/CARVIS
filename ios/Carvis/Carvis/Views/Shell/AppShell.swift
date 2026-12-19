@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The four-tab, role-aware shell (Figma 19:848; contract D-05, revision 1.8). Native `TabView`, so the
-/// selected trait, VoiceOver order and Dynamic Type behave as the system's.
+/// The four-tab, role-aware shell (Figma 19:848; contract D-05, revision 1.8). A `TabView` keeps each tab's
+/// state; its system bar (on iOS 26 a floating glass capsule with system type) is hidden and replaced by the
+/// design's flat bar, which keeps the selected trait, VoiceOver order and Dynamic Type.
 ///
 /// Until sign-in arrives (roadmap 15, M4-3) every user is a technician, Workspace hosts the existing
 /// local dashboard, and Garage and History say plainly that they are not available yet.
@@ -12,17 +13,31 @@ struct AppShell<Workspace: View>: View {
     var garage: (() -> AnyView)?
     @ViewBuilder var workspace: () -> Workspace
     @State private var requestedView: ShellView = .manageShop
+    /// The system bar sits under the keyboard; this one would ride above it, so it steps aside instead.
+    @State private var keyboardShown = false
 
     var body: some View {
         let view = ShellTab.effectiveView(role: role, requested: requestedView)
+        let tabs = ShellTab.tabs(role: role, view: view)
         TabView(selection: $selection) {
-            ForEach(ShellTab.tabs(role: role, view: view)) { tab in
+            ForEach(tabs) { tab in
                 content(for: tab)
-                    .tabItem { TabLabel(tab: tab) }
+                    .toolbar(.hidden, for: .tabBar)
                     .tag(tab)
             }
         }
         .tint(CarvisColor.text)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !keyboardShown {
+                CarvisTabBar(tabs: tabs, selection: $selection)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            keyboardShown = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            keyboardShown = false
+        }
     }
 
     private var localGarage: some View {
@@ -59,14 +74,50 @@ struct AppShell<Workspace: View>: View {
     }
 }
 
-private struct TabLabel: View {
-    let tab: ShellTab
+/// Figma 19:848: a flat, full-width bar on the surface colour; 24 pt icons over Inter Medium 12 labels,
+/// muted, with the selected tab in the text colour.
+private struct CarvisTabBar: View {
+    let tabs: [ShellTab]
+    @Binding var selection: ShellTab
 
     var body: some View {
+        HStack(spacing: 0) {
+            ForEach(tabs) { tab in
+                let selected = tab == selection
+                Button {
+                    selection = tab
+                } label: {
+                    VStack(spacing: 4) {
+                        icon(for: tab)
+                            .frame(width: 24, height: 24)
+                        Text(tab.title)
+                            .font(CarvisFont.ui(12, weight: .medium, relativeTo: .caption2))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .foregroundStyle(selected ? CarvisColor.text : CarvisColor.muted)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+            }
+        }
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+        .background(CarvisColor.surface.ignoresSafeArea(edges: .bottom))
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isTabBar)
+    }
+
+    @ViewBuilder
+    private func icon(for tab: ShellTab) -> some View {
         if let asset = tab.assetName {
-            Label { Text(tab.title) } icon: { Image(asset).renderingMode(.template) }
+            Image(asset).renderingMode(.template).resizable().scaledToFit()
         } else {
-            Label(tab.title, systemImage: tab.systemImage)
+            Image(systemName: tab.systemImage).font(.system(size: 20, weight: .regular))
         }
     }
 }
