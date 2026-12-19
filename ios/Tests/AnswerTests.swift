@@ -116,7 +116,10 @@ struct AnswerTests {
         check(QuestionProblem.question(.conflict(code: "vehicle_archived", details: [:])).next == .reconfirmVehicle, "archived")
         check(QuestionProblem.question(.conflict(code: "conversation_ended", details: [:])).next == .newConversation, "ended")
         check(QuestionProblem.question(.notFound).next == .newConversation, "404")
-        check(QuestionProblem.question(.conflict(code: "call_in_progress", details: [:])).next == .none, "call in progress")
+        let inCall = QuestionProblem.question(.conflict(code: "call_in_progress", details: [:]))
+        check(inCall.next == .none && inCall.message == "A call is connecting or has stopped answering. End it, then ask again.",
+              "call in progress: neutral, no retry")
+        check(!QuestionProblem.question(.conflict(code: "stale_generation", details: [:])).isRetryable, "stale generation: no retry")
         let off = QuestionProblem.question(.conflict(code: "answers_unavailable", details: [:]))
         check(off.next == .none && off.message.contains("not a problem with your question"), "answers unavailable is neutral")
         check(QuestionProblem.question(.invalid(code: "idempotency_key_reused", details: [:])).next == .none, "key reused")
@@ -166,7 +169,13 @@ struct AnswerTests {
         check(second.key != first.key, "a new question has a new key")
         machine.fail(QuestionProblem.question(.conflict(code: "answers_unavailable", details: [:])), for: second)
         check(!machine.canRetry && machine.retry() == nil && machine.failedQuestion == "rotor thickness", "not retryable")
+        // A stale generation: never the same key again; the question goes back to the field and is sent with a new key.
+        let stale = machine.submit("rotor thickness", key: "k2b")!
+        machine.fail(QuestionProblem.question(.conflict(code: "stale_generation", details: [:])), for: stale)
+        check(machine.retry() == nil && !machine.canRetry, "stale generation is not retried with its key")
+        check(machine.failedQuestion == "rotor thickness", "stale generation puts the question back")
         let third = machine.submit("rotor thickness", key: "k3")!
+        check(third.key != stale.key, "asked again with a new key")
         machine.receive(refused, for: third)
         check(machine.exchanges.count == 2 && machine.exchanges[1].reply.status == .refused(.conflict), "refusal is a reply")
         check(machine.exchanges.map(\.id) == ["k1", "k3"], "exchanges keyed by question")

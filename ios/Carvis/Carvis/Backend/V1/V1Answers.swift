@@ -277,7 +277,11 @@ nonisolated struct QuestionProblem: Equatable {
                 return QuestionProblem(message: "This vehicle is archived. Restore and confirm it in Garage.",
                                        next: .reconfirmVehicle)
             case "call_in_progress":
-                return QuestionProblem(message: "A voice call is open in this conversation. Ask by voice, or end the call to type.",
+                return QuestionProblem(message: "A call is connecting or has stopped answering. End it, then ask again.",
+                                       next: .none)
+            case "stale_generation":
+                // The key's question belongs to a call that is no longer current: never resend this key.
+                return QuestionProblem(message: "This question was asked on a call that has ended. Send it again to ask it now.",
                                        next: .none)
             case "answers_unavailable":
                 return QuestionProblem(message: "Typed answers are not available in this workspace yet. This is not a problem with your question.",
