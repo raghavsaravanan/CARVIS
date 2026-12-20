@@ -154,9 +154,9 @@ struct Utterance: Equatable {
 enum DesignLabScript {
     /// Synthetic vehicle, job and answers. Shown with "Simulated data · Not for repair".
     static let content = LiveCallContent(
-        vehicle: "SimMotors QZX",
-        vehicleDetail: "2030 · 2.0 L · FWD",
-        job: "RO 1042 · Brake service",
+        vehicle: "2021 SimMotors Sim One",
+        vehicleDetail: "2021 · 2.0 L · FWD",
+        job: "SIM-RO-1005 · Front wheel refit",
         route: "Headset",
         turns: [
             LiveCallTurn(
@@ -164,23 +164,23 @@ enum DesignLabScript {
                 question: words("What's the torque on the front wheel nuts?"),
                 topic: "Front wheel nut torque",
                 steps: [
-                    EvidenceStep(kind: .vehicle, active: "Checking vehicle", done: "Vehicle confirmed", detail: "2030 QZX"),
-                    EvidenceStep(kind: .manual, active: "Finding the section", done: "Manual section", detail: "Wheels 4.2"),
-                    EvidenceStep(kind: .value, active: "Verifying value", done: "Value verified", detail: "Exact match")
+                    EvidenceStep(kind: .vehicle, active: "Checking vehicle", done: "Vehicle confirmed", detail: "2021 Sim One"),
+                    EvidenceStep(kind: .manual, active: "Finding the section", done: "Manual section", detail: "Wheels · Page 12"),
+                    EvidenceStep(kind: .value, active: "Reading the value", done: "Value found", detail: "As written")
                 ],
-                value: "100 N·m", condition: "Star pattern · Two passes",
-                source: "Synthetic service manual", sourceDetail: "Wheels and tyres · 4.2"),
+                value: "143 N·m", condition: "Star pattern · Torque wrench",
+                source: "SimMotors Sim One service manual", sourceDetail: "Wheels · Page 12"),
             LiveCallTurn(
                 id: 1,
                 question: words("And the caliper bracket bolts?"),
                 topic: "Caliper bracket bolts",
                 steps: [
-                    EvidenceStep(kind: .vehicle, active: "Checking vehicle", done: "Same vehicle", detail: "2030 QZX"),
-                    EvidenceStep(kind: .manual, active: "Finding the section", done: "Manual section", detail: "Brakes 5.1"),
-                    EvidenceStep(kind: .value, active: "Verifying value", done: "Value verified", detail: "Exact match")
+                    EvidenceStep(kind: .vehicle, active: "Checking vehicle", done: "Same vehicle", detail: "2021 Sim One"),
+                    EvidenceStep(kind: .manual, active: "Finding the section", done: "Manual section", detail: "Brakes · Page 31"),
+                    EvidenceStep(kind: .value, active: "Reading the value", done: "Value found", detail: "As written")
                 ],
                 value: "120 N·m", condition: "New bolts · Threadlocker",
-                source: "Synthetic service manual", sourceDetail: "Front brakes · 5.1"),
+                source: "SimMotors Sim One service manual", sourceDetail: "Front brakes · Page 31"),
             LiveCallTurn(
                 id: 2,
                 question: words("That's all, thanks."),
@@ -196,9 +196,9 @@ enum DesignLabScript {
 
     private static let replies = [
         // Answer first: the value, then the condition. Nothing a technician has to wait through.
-        Reply(sentence: "One hundred newton metres. Star pattern, two passes.",
-              valueWords: 0..<4, conditionWord: 4),
-        Reply(sentence: "One hundred twenty newton metres. New bolts, with threadlocker.",
+        Reply(sentence: "One hundred forty-three newton meters. Star pattern, with a torque wrench.",
+              valueWords: 0..<5, conditionWord: 5),
+        Reply(sentence: "One hundred twenty newton meters. New bolts, with threadlocker.",
               valueWords: 0..<5, conditionWord: 5)
     ]
 

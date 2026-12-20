@@ -53,6 +53,8 @@ struct CallView: View {
                     history(scene)
                 }
                 .padding(.horizontal, CarvisMetrics.inset)
+                // Pinned to the screen's width: no card can widen the stage past the margins (XXL text).
+                .frame(width: geometry.size.width)
                 .frame(minHeight: geometry.size.height)
                 .contentShape(Rectangle())
                 .onTapGesture { fieldFocused = false }

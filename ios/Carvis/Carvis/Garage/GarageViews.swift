@@ -655,9 +655,6 @@ struct ConfirmVehicleView: View {
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        #if DEBUG
-        .task { await LabScreens.holdConfirm { Task { await confirm() } } }
-        #endif
     }
 
     private func confirm() async {
@@ -689,6 +686,13 @@ struct HoldToConfirm: View {
     @State private var holding = false
     @Environment(\.isEnabled) private var isEnabled
     static let duration = 0.55
+
+    private func press(_ pressing: Bool) {
+        if !pressing { holding = false }
+        guard !busy, !done, isEnabled else { return }
+        holding = pressing
+        withAnimation(pressing ? .linear(duration: Self.duration) : .carvisRelease) { progress = pressing ? 1 : 0 }
+    }
 
     var body: some View {
         ZStack(alignment: .leading) {
@@ -724,10 +728,11 @@ struct HoldToConfirm: View {
             guard !busy, !done else { return }
             action()
         } onPressingChanged: { pressing in
-            guard !busy, !done, isEnabled else { return }
-            holding = pressing
-            withAnimation(pressing ? .linear(duration: Self.duration) : .carvisRelease) { progress = pressing ? 1 : 0 }
+            press(pressing)
         }
+        #if DEBUG
+        .task { await LabScreens.hold(press: press, complete: { if !busy && !done { action() } }, duration: Self.duration) }
+        #endif
         .sensoryFeedback(.impact(weight: .light), trigger: holding) { _, new in new }
         .sensoryFeedback(.success, trigger: done) { _, new in new }
         .accessibilityElement(children: .ignore)

@@ -51,10 +51,15 @@ final class BayModeController {
         if UIApplication.shared.applicationState == .active { send(.foreground) }
         #if DEBUG
         if LabBay.isActive, let initial = LabBay.initial {
-            // Launch arguments run before the app is active: report the foreground the lab is about to have.
-            send(.foreground)
-            send(.enable)
-            if initial == "paused" { send(.pause) }
+            // After the lab's session has chosen its workspace (choosing one ends any earlier session, which turns
+            // Bay Mode off), report the foreground the lab has and turn Bay Mode on.
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1.6))
+                guard let self else { return }
+                self.send(.foreground)
+                self.send(.enable)
+                if initial == "paused" { self.send(.pause) }
+            }
         }
         #endif
     }

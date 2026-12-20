@@ -243,6 +243,8 @@ struct WorkHome: View {
                                 .lineLimit(1)
                             VStack(spacing: 1) {
                                 Text(vehicle.title).foregroundStyle(CarvisColor.text)
+                                    .lineLimit(3)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 if let reference {
                                     Text(reference).foregroundStyle(CarvisColor.muted)
                                         .font(CarvisFont.ui(13, weight: .semibold, relativeTo: .footnote))
@@ -251,7 +253,8 @@ struct WorkHome: View {
                             .padding(.vertical, 6)
                         }
                     } else if garage?.loaded == false {
-                        Text("Loading your vehicle").foregroundStyle(CarvisColor.muted)
+                        Text(garage?.loading == true ? "Loading your vehicle" : "Vehicle not loaded")
+                            .foregroundStyle(CarvisColor.muted)
                     } else {
                         Text("Choose a vehicle").foregroundStyle(CarvisColor.petrol)
                     }

@@ -10,17 +10,20 @@ struct SimulatedTag: View {
     var text = "Simulated data · Not for repair"
     /// "Simulated · Not for repair", for a card's corner.
     var compact = false
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        // One line at standard sizes; at accessibility sizes it wraps inside the margins instead of widening its card.
+        let wraps = typeSize.isAccessibilitySize
         Label(compact ? "Simulated · Not for repair" : text, systemImage: "flask")
             .labelStyle(TagLabel())
             .font(CarvisFont.ui(11, weight: .semibold, relativeTo: .caption2))
             .foregroundStyle(CarvisColor.muted)
-            .lineLimit(1)
+            .lineLimit(wraps ? 3 : 1)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(CarvisColor.surface2, in: Capsule())
-            .fixedSize()
+            .background(CarvisColor.surface2, in: RoundedRectangle(cornerRadius: wraps ? 10 : 20, style: .continuous))
+            .fixedSize(horizontal: !wraps, vertical: true)
             .accessibilityLabel("Simulated data, not for repair")
     }
 

@@ -163,6 +163,8 @@ struct ContentView: View {
         }
         .onChange(of: store.role) { _, _ in tab = Self.tabAfterRoleChange }
         .onChange(of: shellView) { _, _ in tab = .workspace }
+        // "Hey CARVIS" opens the call where it happens: the dial blooms, then the Call tab's stage takes over.
+        .onChange(of: bay.state == .activating) { _, waking in if waking { tab = .call } }
         .preferredColorScheme(.light)
     }
 

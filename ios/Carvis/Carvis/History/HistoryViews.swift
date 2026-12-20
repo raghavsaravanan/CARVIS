@@ -30,7 +30,7 @@ struct HistoryView: View {
         }
         #if DEBUG
         .task {
-            guard LabScreens.screen == "history-detail" else { return }
+            guard ["history-detail", "history-source"].contains(LabScreens.screen ?? "") else { return }
             for _ in 0..<50 where store.list.items.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
             try? await Task.sleep(for: .seconds(UserDefaults.standard.object(forKey: "CARVISLabOpenDelay") == nil ? 0.6
                                                 : UserDefaults.standard.double(forKey: "CARVISLabOpenDelay")))
@@ -177,6 +177,7 @@ private struct ConversationHistoryView: View {
     let summary: V1.ConversationSummary
     let store: HistoryStore
     @State private var model: HistoryDetailModel?
+    @State private var source: SourceRoute?
 
     var body: some View {
         Group {
@@ -184,6 +185,16 @@ private struct ConversationHistoryView: View {
                 ConversationHistoryScreen(summary: summary, model: model)
                     .onChange(of: model.machine.turns.map(\.id), initial: true) { _, _ in
                         store.remember(summary.id, turns: model.machine.turns.map(\.turn))
+                        #if DEBUG
+                        // `-CARVISLabScreen history-source` opens the first source, for the source detail screenshot.
+                        if let turn = model.machine.turns.first(where: { !$0.turn.evidence.isEmpty })?.turn,
+                           LabScreens.wants("history-source") {
+                            source = SourceRoute(evidence: turn.evidence[0], simulated: turn.simulated)
+                        }
+                        #endif
+                    }
+                    .navigationDestination(item: $source) { route in
+                        SourceDetailView(evidence: route.evidence, simulated: route.simulated)
                     }
             } else {
                 CarvisScreen {

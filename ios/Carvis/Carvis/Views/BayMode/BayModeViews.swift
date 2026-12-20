@@ -7,26 +7,46 @@ struct BayModeSetupSheet: View {
     @Environment(BayModeController.self) private var bay
     @Environment(\.dismiss) private var dismiss
     var simulated = false
+    @State private var enabling = false
 
     var body: some View {
         let supported = Self.supported
         CarvisScreen(simulated: simulated) {
-            CarvisScreenHeader(title: "Hands-free mode", subtitle: "Use your headset with CARVIS during this shift.")
-            CarvisCard(title: "Microphone access",
-                       detail: "Local wake-word detection in standby. No ambient audio is stored.")
-            CarvisCard(title: "Audio route", detail: Self.routeDescription,
-                       status: supported ? "Ready" : "On-device speech recognition isn't available on this iPhone",
-                       tone: supported ? .positive : .negative)
-            CarvisCard(title: "You control the microphone", detail: "Pause or turn off Bay Mode at any time.")
-            Button("Enable for this shift") {
-                bay.enable()
-                dismiss()
+            // The dial previews the state Bay Mode puts it in: standby, breathing, waiting for "Hey CARVIS".
+            CarvisDial(state: enabling ? .activating : .standby, size: 150, opensFrom: enabling ? .standby : nil)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, CarvisSpace.s)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Bay Mode")
+                    .font(CarvisFont.heading(30, relativeTo: .largeTitle))
+                    .foregroundStyle(CarvisColor.text)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Say \u{201C}Hey CARVIS\u{201D} with your hands full, for this shift.")
+                    .font(CarvisType.body)
+                    .foregroundStyle(CarvisColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            VStack(spacing: 0) {
+                CarvisRow(icon: "ear", title: "Listens on this iPhone",
+                          detail: "The wake word is detected on the device. No ambient audio is stored.")
+                CarvisRow(icon: "headphones", title: Self.routeDescription,
+                          status: supported ? "Ready" : "On-device speech recognition isn't available on this iPhone",
+                          tone: supported ? .positive : .negative)
+                CarvisRow(icon: "hand.raised", title: "You stay in control", detail: "Pause or end the shift at any time.",
+                          divider: false)
+            }
+            Button {
+                enable()
+            } label: {
+                Label("Turn on for this shift", systemImage: "ear.fill")
             }
             .buttonStyle(.carvisPrimary)
-            .disabled(!supported)
+            .disabled(!supported || enabling)
             .accessibilityIdentifier("bayModeEnable")
             Button("Not now") { dismiss() }
-                .buttonStyle(.carvisSecondary)
+                .buttonStyle(.carvisQuiet)
+                .frame(maxWidth: .infinity)
             #if DEBUG
             // Developer tooling stays out of sight unless asked for (`-CARVISDeveloper YES`).
             if UserDefaults.standard.bool(forKey: "CARVISDeveloper") {
@@ -38,6 +58,25 @@ struct BayModeSetupSheet: View {
             #endif
         }
         .navigationBarTitleDisplayMode(.inline)
+        #if DEBUG
+        .task {
+            guard UserDefaults.standard.bool(forKey: "CARVISLabEnable") else { return }
+            try? await Task.sleep(for: .seconds(2.4))
+            enable()
+        }
+        #endif
+    }
+
+    /// The dial blooms once, with the activation cue, then the sheet closes onto standby.
+    private func enable() {
+        guard !enabling else { return }
+        withAnimation(.carvisCard) { enabling = true }
+        MomentCues.play(.activation)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.7))
+            bay.enable()
+            dismiss()
+        }
     }
 
     private static var supported: Bool {

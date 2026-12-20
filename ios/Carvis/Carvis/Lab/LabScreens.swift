@@ -96,12 +96,16 @@ enum LabScreens {
         }
     }
 
-    /// `-CARVISLabHold YES` confirms by itself after the screen settles (the simulator cannot press and hold).
-    @MainActor static func holdConfirm(_ confirm: () -> Void) async {
+    /// `-CARVISLabHold YES` presses and holds the confirm control by itself after the screen settles (the simulator
+    /// cannot press and hold): the fill runs, then the action fires as a real hold would.
+    @MainActor static func hold(press: (Bool) -> Void, complete: () -> Void, duration: Double) async {
         guard UserDefaults.standard.bool(forKey: "CARVISLabHold"), !consumed.contains("hold") else { return }
         consumed.insert("hold")
         try? await Task.sleep(for: .seconds(2.4))
-        confirm()
+        press(true)
+        try? await Task.sleep(for: .seconds(duration))
+        complete()
+        press(false)
     }
 
     @MainActor static func typeCode(into code: Binding<String>) async {

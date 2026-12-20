@@ -163,15 +163,20 @@ struct StageAnswerCard: View {
     var showSimulatedTag = true
     @State private var characters = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
+            // At accessibility sizes the tag takes its own line, so the card never grows past the screen.
+            let header = typeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+            header {
                 Text(verbatim: turn.question.isEmpty ? "CARVIS" : turn.question)
                     .font(CarvisFont.ui(15, weight: .semibold, relativeTo: .subheadline))
                     .foregroundStyle(CarvisColor.muted)
-                    .lineLimit(2)
-                Spacer(minLength: 4)
+                    .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                if !typeSize.isAccessibilitySize { Spacer(minLength: 4) }
                 if turn.simulated && showSimulatedTag { SimulatedTag(compact: true) }
             }
             if let value = turn.value {
@@ -188,6 +193,8 @@ struct StageAnswerCard: View {
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
+                // Already display-sized: past xxxLarge it would only push the card past the screen.
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .padding(.top, 8)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(value.original)
