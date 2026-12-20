@@ -40,3 +40,5 @@ spacetime/.spacetime/
 # Manuals stay on disk for local ingest; not in git (use cloud Qdrant for runtime).
 *.pdf
 *.PDF
+# The manager web dashboard's local configuration (public values, but per developer).
+web/config.local.js

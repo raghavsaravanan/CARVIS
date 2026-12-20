@@ -45,6 +45,7 @@ from log_config import configure_logging, log_event, register_values
 from settings import load_settings
 from api_v1.auth import build_v1_runtime
 from api_v1.errors import install as install_v1_errors
+from web_origins import WebOriginsMiddleware
 from api_v1.routes import router as v1_router
 from api_v1.account import account_router  # noqa: E402 - after the router: it adds the shop owners' routes to it (M2 B8c)
 from brain.compile import UNAVAILABLE as BRAIN_UNAVAILABLE
@@ -1297,6 +1298,10 @@ app.add_middleware(RequestIdMiddleware)
 # The envelope handlers answer only for /v1 paths; every other path keeps FastAPI's default shapes.
 # V1HeadersMiddleware (no-store) is added after RequestIdMiddleware, so it wraps it.
 install_v1_errors(app)
+# The manager web dashboard (M4-13): CARVIS_WEB_ORIGINS, empty by default (no cross-origin header at all). Outermost, so
+# a listed origin's preflight is answered before routing; only /v1 paths are affected (web_origins). It reads the
+# setting when the middleware stack is built, before the lifespan, so an unacceptable value refuses boot.
+app.add_middleware(WebOriginsMiddleware)
 app.include_router(v1_router)
 app.include_router(account_router)  # the three account routes, which also admit an account being deleted (M2 B8c)
 
