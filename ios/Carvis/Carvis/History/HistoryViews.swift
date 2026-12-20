@@ -374,76 +374,83 @@ private struct FeedbackSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var kind: FeedbackKind?
     @State private var comment = ""
+    @FocusState private var commentFocused: Bool
 
     var body: some View {
         let machine = model.feedbackMachine(for: turn)
         CarvisScreen(simulated: model.simulatedWorkspace) {
             if let existing = machine.existing {
-                CarvisScreenHeader(title: "Feedback sent", subtitle: "Thanks. Your report is linked to this answer.")
-                CarvisCard(title: existing.kind.title, detail: existing.comment, status: "Submitted", tone: .neutral)
-                Button("Back to conversation") { dismiss() }
+                CarvisMoment(title: "Feedback sent", detail: "Linked to this answer", symbol: "flag")
+                    .padding(.top, CarvisSpace.l)
+                CarvisRowGroup {
+                    CarvisRow(icon: icon(existing.kind), title: existing.kind.title, detail: existing.comment, divider: false)
+                }
+                Button { dismiss() } label: { Label("Back to conversation", systemImage: "chevron.left") }
                     .buttonStyle(.carvisPrimary)
             } else {
                 form(machine)
             }
         }
-        .navigationTitle("Report an issue")
+        .animation(.carvisCard, value: machine.existing != nil)
         .navigationBarTitleDisplayMode(.inline)
         // Leaving while a report is being sent would hide its result.
         .navigationBarBackButtonHidden(machine.isBusy)
     }
 
+    private func icon(_ kind: FeedbackKind) -> String {
+        switch kind {
+        case .incorrect: "xmark.circle"
+        case .unhelpful: "hand.thumbsdown"
+        case .missing: "questionmark.circle"
+        case .other: "flag"
+        }
+    }
+
     @ViewBuilder
     private func form(_ machine: FeedbackMachine) -> some View {
-        CarvisScreenHeader(title: "What was wrong with this answer?")
-        ForEach(FeedbackKind.choices, id: \.rawValue) { choice in
-            Button {
-                kind = choice
-            } label: {
-                HStack {
-                    Text(choice.title)
-                    Spacer()
-                    if kind == choice { Image(systemName: "checkmark").accessibilityHidden(true) }
+        FlowHeading(title: "What was wrong?", context: "Report an issue")
+        CarvisRowGroup {
+            ForEach(Array(FeedbackKind.choices.enumerated()), id: \.element.rawValue) { index, choice in
+                Button { withAnimation(.carvisStatus) { kind = choice } } label: {
+                    CarvisRow(icon: icon(choice), title: choice.title, accessory: .selected(kind == choice),
+                              divider: index < FeedbackKind.choices.count - 1)
                 }
-            }
-            .buttonStyle(.carvisSecondary)
-            .accessibilityAddTraits(kind == choice ? [.isButton, .isSelected] : .isButton)
-            .disabled(machine.isBusy)
-        }
-        if model.commentsAllowed {
-            TextField("Add a short comment (optional)", text: $comment, axis: .vertical)
-                .font(CarvisFont.body)
-                .lineLimit(2...5)
-                .padding(12)
-                .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
+                .buttonStyle(.carvisRow)
                 .disabled(machine.isBusy)
-            Text("\(comment.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count) of \(FeedbackBody.maxComment) characters")
-                .font(CarvisFont.caption)
-                .foregroundStyle(CarvisColor.muted)
-        } else {
-            CarvisCard(title: "Comments are turned off", detail: "You can still send the category.", tone: .neutral)
+            }
         }
-        Text("Feedback is linked to this answer. It does not change repair evidence.")
-            .font(CarvisFont.detail)
+        .sensoryFeedback(.selection, trigger: kind)
+        if model.commentsAllowed {
+            CarvisTextArea(placeholder: "Add a short comment (optional)", text: $comment, limit: FeedbackBody.maxComment,
+                           minLines: 2, focus: $commentFocused)
+                .disabled(machine.isBusy)
+        } else {
+            CarvisRow(icon: "text.bubble", title: "Comments are off", detail: "You can still send the category.", divider: false)
+        }
+        Label("Linked to this answer. It changes no repair evidence.", systemImage: "link")
+            .font(CarvisType.detail)
             .foregroundStyle(CarvisColor.muted)
         if let problem = machine.problem {
-            CarvisCard(title: problem.title("Not sent"), detail: problem.message, tone: .negative)
-            if problem.next == .dropComment {
-                Button("Remove the comment") {
-                    comment = ""
-                    model.dismissFeedbackProblem(turnID: turn.id)
-                }
-                .buttonStyle(.carvisSecondary)
-            }
+            CarvisNotice(kind: .error, message: "\(problem.title("Not sent")). \(problem.message)",
+                         actionTitle: problem.next == .dropComment ? "Remove the comment" : nil,
+                         action: problem.next == .dropComment ? {
+                             comment = ""
+                             model.dismissFeedbackProblem(turnID: turn.id)
+                         } : nil)
         }
         if machine.canRetry {
-            Button("Try again") { Task { await model.retryFeedback(turnID: turn.id) } }
-                .buttonStyle(.carvisPrimary)
-                .accessibilityHint("Sends the same report again. It is stored once.")
+            Button { Task { await model.retryFeedback(turnID: turn.id) } } label: {
+                Label("Try again", systemImage: CarvisIcon.retry)
+            }
+            .buttonStyle(.carvisPrimary)
+            .accessibilityHint("Sends the same report again. It is stored once.")
         } else {
-            Button(machine.isBusy ? "Sending…" : "Send feedback") {
+            Button {
                 guard let kind else { return }
+                commentFocused = false
                 Task { await model.submitFeedback(turn: turn, kind: kind, comment: model.commentsAllowed ? comment : nil) }
+            } label: {
+                Label(machine.isBusy ? "Sending…" : "Send feedback", systemImage: "paperplane")
             }
             .buttonStyle(.carvisPrimary)
             .disabled(!canSend(machine))
