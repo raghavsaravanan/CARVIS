@@ -124,8 +124,11 @@ def tool_call_id(key: str) -> str:
     return KEY_PREFIX + hashlib.sha256(key.encode("ascii")).hexdigest()
 
 
-async def _call(request: Request, caller: Caller, conversation: uuid.UUID, key: str, question: str) -> tuple[uuid.UUID, bool]:
-    """The call the question goes on, started if there is none, and whether this key already has a turn there."""
+async def _call(request: Request, caller: Caller, conversation: uuid.UUID, key: str, question: str,
+                expected: uuid.UUID | None = None) -> tuple[uuid.UUID, bool]:
+    """The call the question goes on, started if there is none, and whether this key already has a turn there. With
+    ``expected`` (a voice session's call, VC-2) the question goes only on that call, while it is the conversation's newest
+    open call; otherwise 409 ``stale_generation``, and no call is started."""
     async with tenant(request, caller) as session:
         params = {"conversation": conversation, "u": caller.user.user_id,
                   "ws": store.DurableConversationStore._workspaces(session)}
@@ -149,6 +152,8 @@ async def _call(request: Request, caller: Caller, conversation: uuid.UUID, key: 
             raise ApiError(IDEMPOTENCY_KEY_REUSED, "idempotency_key_reused")
         found = (await session.execute(text(OPEN_CALL.format(current=store.CURRENT_CALL, open=store.OPEN_CALL)),
                                        params)).first()
+        if expected is not None and (found is None or found.id != expected):
+            raise ApiError(STALE_GENERATION, "stale_generation")
         # Asked on a call that is over: it cannot be evaluated again there, and a new turn would record it twice.
         if stored is not None and (found is None or stored.call_id != found.id):
             raise ApiError(STALE_GENERATION, "question_on_ended_call")
@@ -190,12 +195,20 @@ async def ask_question(conversation_id: str, body: QuestionAsk, request: Request
     client_key = _idempotency_key(request)
     if client_key is None:
         raise ApiError(VALIDATION_FAILED, "invalid_parameter")
+    return await answer_question(request, caller, conversation, client_key, body.text, started=started)
+
+
+async def answer_question(request: Request, caller: Caller, conversation: uuid.UUID, client_key: str, question: str, *,
+                          session_call: uuid.UUID | None = None, started: float | None = None) -> QuestionReply:
+    """The typed-question transaction for a validated question and ``Idempotency-Key``. The voice utterance route (VC-2)
+    calls it unchanged for a technical turn, with ``session_call``: the turn then goes only on that call (:func:`_call`)."""
+    started = time.monotonic() if started is None else started
     if not caller.runtime.question_limit.admit(caller.user.user_id):
         _logged("rate_limited", started)
         raise ApiError(RATE_LIMITED, "question_rate_limited")
     request.state.v1_deadline += DEADLINE_SECONDS - caller.runtime.deadline_seconds
     key = tool_call_id(client_key)
-    call, repeat = await _call(request, caller, conversation, key, body.text)
+    call, repeat = await _call(request, caller, conversation, key, question, session_call)
     answers = store.DurableConversationStore(caller.runtime.session_factory)
     try:
         async with asyncio.timeout_at(request.state.v1_deadline):
@@ -205,7 +218,7 @@ async def ask_question(conversation_id: str, body: QuestionAsk, request: Request
                 raise unavailable("call_changed")
             from brain.answer import respond
             reply = await respond(answers, caller.user, capture, pin=caller.runtime.brain_pin, tool_call_id=key,
-                                        query=body.text, repeat=repeat, deadline=request.state.v1_deadline)
+                                        query=question, repeat=repeat, deadline=request.state.v1_deadline)
     except TimeoutError:
         raise unavailable("request_deadline") from None
     except database_errors() as exc:

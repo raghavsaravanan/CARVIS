@@ -34,6 +34,11 @@ M2 B7f adds ``CARVIS_BRAIN_PIN``, the switch of the Brain's answers (protocol 13
 Unset or blank is off, the default. Otherwise it must be the 64 lowercase hexadecimal digits that ``brain.updates pin``
 shows; any other value refuses boot in every environment, so a mistyped pin never looks like a switch that is off. The pin
 alone activates nothing that is live: the Brain answers only on version 2 of ``/vapi-tool``, which needs B5e.
+
+VC-2 adds ``CARVIS_VOICE_SESSIONS``, ``on`` or ``off`` (the default): whether the voice-session routes of ADR-0013 exist
+(``/v1/conversations/{id}/voice-sessions``, ``/v1/voice-sessions/{id}/utterances`` and ``/end``). Off, they answer 404.
+Any other value refuses boot outside local and means ``off`` in local. It contacts no provider: the routes use the fixture
+intent model and the typed-question transaction.
 """
 
 from __future__ import annotations
@@ -186,6 +191,7 @@ VPIC_BASE_URL_ENV = "CARVIS_VPIC_BASE_URL"
 VAPI_INGRESS_ENV = "CARVIS_VAPI_INGRESS"
 FEEDBACK_COMMENTS_ENV = "CARVIS_FEEDBACK_COMMENTS"
 BRAIN_PIN_ENV = "CARVIS_BRAIN_PIN"
+VOICE_SESSIONS_ENV = "CARVIS_VOICE_SESSIONS"
 BRAIN_PIN = re.compile(r"[0-9a-f]{64}")
 
 
@@ -248,6 +254,19 @@ def load_feedback_comments(environment: str, environ: Mapping[str, str] | None =
     value = (environ.get(FEEDBACK_COMMENTS_ENV) or "off").strip()
     if value not in ("on", "off") and environment != LOCAL:
         raise FeedbackConfigurationError(f"{FEEDBACK_COMMENTS_ENV} must be on or off.")
+    return value == "on"
+
+
+class VoiceConfigurationError(RuntimeError):
+    """The voice-session setting is neither on nor off; boot is refused outside local."""
+
+
+def load_voice_sessions(environment: str, environ: Mapping[str, str] | None = None) -> bool:
+    """Whether the voice-session routes exist (VC-2). Off unless exactly ``on``."""
+    environ = os.environ if environ is None else environ
+    value = (environ.get(VOICE_SESSIONS_ENV) or "off").strip()
+    if value not in ("on", "off") and environment != LOCAL:
+        raise VoiceConfigurationError(f"{VOICE_SESSIONS_ENV} must be on or off.")
     return value == "on"
 
 
@@ -317,6 +336,7 @@ class Settings:
     decoder: DecoderSettings = DecoderSettings("none")
     feedback_comments: bool = False
     brain_pin: str | None = None  # off
+    voice_sessions: bool = False  # VC-2, off
 
     identity_eraser: IdentityEraserSettings | None = field(default=None, repr=False)  # M2 B8c
 
@@ -337,7 +357,8 @@ def load_settings() -> Settings:
     decoder = load_decoder_settings(environment)
     feedback_comments = load_feedback_comments(environment)
     brain_pin = load_brain_pin()
+    voice_sessions = load_voice_sessions(environment)
     identity_eraser = load_identity_eraser(environment, auth)
     return Settings(environment=environment, database_status=status, database_url=url,
                     local_defaults=local_defaults, auth=auth, decoder=decoder, feedback_comments=feedback_comments,
-                    brain_pin=brain_pin, identity_eraser=identity_eraser)
+                    brain_pin=brain_pin, voice_sessions=voice_sessions, identity_eraser=identity_eraser)

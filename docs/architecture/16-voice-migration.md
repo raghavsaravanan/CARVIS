@@ -20,10 +20,10 @@ Line counts are from the audit at `5526652`; new sizes are estimates.
 | `api_v1/questions.py` (typed path) | **Kept.** Its transaction is the core of every technical voice turn; the utterance handler wraps it, with no new transaction code | — |
 | `api_v1/conversations.py`, history, retention, `log_config.py` | **Kept** | — |
 | `conversation_store/store.py` | **Kept.** `vapi_call_id` and the lease SQL go dormant, then are dropped in the cleanup migration | VC-13 |
-| `vapi/question.py` (closed vocabulary, vehicle conflict) | **Kept**, moved to a provider-neutral module used by the resolver | VC-2 |
+| `vapi/question.py` (closed vocabulary, vehicle conflict) | **Kept**, moved to a provider-neutral module used by the resolver. Not moved in VC-2, which leaves the Vapi ingress untouched and has no resolver; the VC-2 schema and guard read the Brain's own list (`brain.questions`) | VC-4 |
 | `db/context.py` `resolve_call` | Module kept; the Vapi lookup goes dormant | VC-13 |
-| **New** `backend/voice/`: intent schema and validator, fixture intent model, resolver, router, phrase library and guard, tickets, spoken form, normalizers, action proposals, routing audit | Add (≈ +1,200 to 1,600 lines) | VC-2 to VC-5 |
-| **New** routes: voice sessions, utterances, context, actions ([05](05-api-v1.md), proposed) | Add | VC-2, VC-4, VC-5 |
+| **New** `backend/voice/`: intent schema and validator, fixture intent model, resolver, router, phrase library and guard, tickets, spoken form, normalizers, action proposals, routing audit | Add (≈ +1,200 to 1,600 lines). **Built in VC-2:** `intents.py` (M1 schema and strict validator), `fixture_model.py`, `router.py` (defaults to the Brain), `phrases.yaml` and `phrases.py` (library, slot filling, lint at load), `guard.py` (M5), `audit.py` (M8; a structured log event until a class B migration lets `carvis.audit_events` hold it) | VC-2 to VC-5 |
+| **New** routes: voice sessions, utterances, context, actions ([05](05-api-v1.md)) | Add. **Built in VC-2** (`api_v1/voice_sessions.py`), behind `CARVIS_VOICE_SESSIONS`, off by default: session start and end, and utterances (`speech.ticket` null until VC-3; the session is its call generation until VC-4). Context and actions stay proposed | VC-2, VC-4, VC-5 |
 | **New** `POST /v1/speech`, session grant | Add, production arm only, after documented zero data retention and no training for each provider | VC-11 |
 | **New** migration: `voice_sessions`, `turns.resolved_question`, `turns.delivery` | Add (class B) | VC-4 |
 | `vapi_assistant.py` + prompts | **Deleted** after cutover; persona lines seed the phrase library | VC-13 |
@@ -54,7 +54,7 @@ Line counts are from the audit at `5526652`; new sizes are estimates.
 | --- | --- |
 | Brain, store, typed path, B5a, B5b, retention, logging privacy, safety oracle, protocol 13 cases | **Untouched; the safety net** |
 | `test_b5c_call_bind.py`, `test_b5d_tool_webhook.py`, `test_vapi_assistant.py`, `test_webhook_auth.py`, `test_b10_*` | Retired at VC-13, **after porting any case not already covered** by the typed-path and B7e suites (repeats, read-back, freshness) |
-| New backend | Schema fuzzing; grounding negatives; resolver and follow-up set; router default-to-Brain; guard and phrase lint; canary leakage; adversarial leakage set (≥ 1,000); tickets (forged, altered, expired, replayed, other user, single producer); spoken form golden and round-trip; normalizer tables; action authorization set; row-level security negatives on every new route; routing audit completeness; logging allowlist |
+| New backend | **Built in VC-2** (`test_vc2_voice_policy.py`, `test_vc2_voice_sessions.py`): schema fuzzing, router default-to-Brain, guard table and phrase lint, routing audit completeness and allowlist, row-level security negatives on the three VC-2 routes. Later packages: grounding negatives; resolver and follow-up set; router default-to-Brain; guard and phrase lint; canary leakage; adversarial leakage set (≥ 1,000); tickets (forged, altered, expired, replayed, other user, single producer); spoken form golden and round-trip; normalizer tables; action authorization set; row-level security negatives on every new route; routing audit completeness; logging allowlist |
 | iOS `VoiceSessionControllerTests`, `V1CallTests`, `ConversationMachineTests`, `BayModeTests`, `CallFeedTests` | Rewritten or adapted for session and turn events; the card is built from the turn |
 | New iOS | `ApprovedSpeech` construction; duck-then-decide; segment resume and repeat only when protocol 13 §5 gives the unchanged stored text, otherwise the new refusal or `unverified` (case 29); unheard-warning notice; follow-up window and idle; audio-claim ordering; confirmation window; uplink paused while an on-device draft is open; vehicle candidates rendered for on-screen confirmation only; playback stops on End, sign-out and vehicle switch |
 
@@ -85,5 +85,5 @@ Line counts are from the audit at `5526652`; new sizes are estimates.
 ## 6. Rollback
 
 Until VC-13, the Vapi code stays dormant and the new routes sit behind a setting that is off by default outside local
-and authorized test environments. Reverting is switching it off and shipping the previous app voice switch. After
+and authorized test environments (`CARVIS_VOICE_SESSIONS`, VC-2; off by default everywhere, `on` turns them on). Reverting is switching it off and shipping the previous app voice switch. After
 VC-13, rollback restores the deleted modules from history.

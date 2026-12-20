@@ -42,6 +42,7 @@ TOOL_CALLS_PER_MINUTE = 60  # per Vapi call (M2 B5d)
 TOOL_REQUESTS_PER_SECOND = 20  # all Vapi calls together
 EXPORTS_PER_MINUTE = 2  # per user (M2 B8d)
 QUESTIONS_PER_MINUTE = 20  # per user, typed questions (M4-5)
+UTTERANCES_PER_MINUTE = 60  # per user, voice-session utterances (VC-2); a technical one is also a question
 ACCOUNT_REQUESTS_PER_MINUTE = 10  # per user: deletion, its state, restore, members and naming an owner together (M2 B8c)
 JOB_WRITES_PER_MINUTE = 60  # per user: every work-order and observation write together (M4-8a)
 GATE_STATEMENT_TIMEOUT_MS = 1500
@@ -183,6 +184,9 @@ class V1Runtime:
     # of B7f, off by default. Without it every question of a synthetic workspace is brain_unavailable (S0). It is used by
     # version 2 of /vapi-tool, which needs ``vapi`` above (B5e), and by typed questions (M4-5), which do not.
     brain_pin: str | None = None
+    # CARVIS_VOICE_SESSIONS (VC-2, ADR-0013): whether the voice-session routes exist; off, they answer 404.
+    voice_sessions: bool = False
+    utterance_limit: PerMinute = field(default_factory=lambda: PerMinute(UTTERANCES_PER_MINUTE))  # VC-2
 
     async def close(self) -> None:
         closers, self.closers = self.closers, []
@@ -203,6 +207,7 @@ def build_v1_runtime(settings) -> V1Runtime:
     runtime = V1Runtime(settings.environment, None, None, None,
                         feedback_comments=getattr(settings, "feedback_comments", False))
     runtime.brain_pin = getattr(settings, "brain_pin", None)
+    runtime.voice_sessions = getattr(settings, "voice_sessions", False)
     if settings.auth.configured:
         client = httpx.AsyncClient(trust_env=False, follow_redirects=False)
         runtime.closers.append(client.aclose)

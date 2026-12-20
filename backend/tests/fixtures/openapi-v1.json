@@ -2460,6 +2460,7 @@
         "title": "JobStart",
         "type": "object"
       },
+      "JsonValue": {},
       "KnownAttribute": {
         "additionalProperties": false,
         "properties": {
@@ -2827,6 +2828,26 @@
         "title": "ObservationPage",
         "type": "object"
       },
+      "Policy": {
+        "properties": {
+          "follow_up_window_s": {
+            "description": "Seconds the app listens without a wake word after CARVIS speaks.",
+            "title": "Follow Up Window S",
+            "type": "integer"
+          },
+          "idle_timeout_s": {
+            "description": "Seconds without a turn after which the app ends the session.",
+            "title": "Idle Timeout S",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "follow_up_window_s",
+          "idle_timeout_s"
+        ],
+        "title": "Policy",
+        "type": "object"
+      },
       "QuestionAsk": {
         "additionalProperties": false,
         "properties": {
@@ -2879,6 +2900,30 @@
           "turn"
         ],
         "title": "QuestionReply",
+        "type": "object"
+      },
+      "SessionStarted": {
+        "properties": {
+          "generation": {
+            "title": "Generation",
+            "type": "integer"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/Policy"
+          },
+          "session_id": {
+            "description": "The session; until VC-4 it is the ID of its call generation.",
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id",
+          "generation",
+          "policy"
+        ],
+        "title": "SessionStarted",
         "type": "object"
       },
       "ShopCreate": {
@@ -2957,6 +3002,33 @@
           "confirmed_at"
         ],
         "title": "Snapshot",
+        "type": "object"
+      },
+      "Speech": {
+        "properties": {
+          "spoken_text": {
+            "description": "Exactly what to speak and show: the turn's own text, or a reviewed phrase.",
+            "title": "Spoken Text",
+            "type": "string"
+          },
+          "ticket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A signed speech ticket; always null until VC-3.",
+            "title": "Ticket"
+          }
+        },
+        "required": [
+          "ticket",
+          "spoken_text"
+        ],
+        "title": "Speech",
         "type": "object"
       },
       "Turn": {
@@ -3191,6 +3263,94 @@
           "next_cursor"
         ],
         "title": "TurnPage",
+        "type": "object"
+      },
+      "UtteranceAsk": {
+        "additionalProperties": false,
+        "properties": {
+          "device_intent": {
+            "$ref": "#/components/schemas/JsonValue",
+            "description": "An on-device model's structured intent: untrusted, validated strictly; an invalid one gets a clarification."
+          },
+          "transcript": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Transcript",
+            "type": "string"
+          }
+        },
+        "required": [
+          "transcript"
+        ],
+        "title": "UtteranceAsk",
+        "type": "object"
+      },
+      "UtteranceReply": {
+        "properties": {
+          "context_version": {
+            "description": "Always 0 until session context exists (VC-4).",
+            "title": "Context Version",
+            "type": "integer"
+          },
+          "control": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For `control`: `stop`, `wait`, `repeat`, `continue` or `end`; else null.",
+            "title": "Control"
+          },
+          "kind": {
+            "description": "`answer`: the Brain's turn (answer or refusal); `clarification`: say it again; `phrase`: a reviewed conversational phrase; `control`: a control word was heard (see `control`). Clients treat unknown values as `phrase`.",
+            "enum": [
+              "answer",
+              "clarification",
+              "phrase",
+              "control"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "speech": {
+            "$ref": "#/components/schemas/Speech"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For `answer`: `answered` or the refusal, as for a typed question; else null.",
+            "title": "Status"
+          },
+          "turn": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Turn"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For `answer`: the recorded turn, as in the turn reads; else null."
+          }
+        },
+        "required": [
+          "kind",
+          "status",
+          "control",
+          "turn",
+          "speech",
+          "context_version"
+        ],
+        "title": "UtteranceReply",
         "type": "object"
       },
       "VapiVariables": {
@@ -4401,6 +4561,111 @@
           }
         ],
         "summary": "Ask a typed question in your open conversation"
+      }
+    },
+    "/v1/conversations/{conversation_id}/voice-sessions": {
+      "post": {
+        "description": "Behind CARVIS_VOICE_SESSIONS (off: 404). Starts the conversation's next call generation with no provider and supersedes its open call. Not idempotent; an Idempotency-Key is ignored.",
+        "operationId": "start_voice_session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or unacceptable credentials"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown, not yours (one response), or voice sessions are off"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The conversation has ended, or its vehicle was archived or has changed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many conversations, calls and sessions started"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Temporarily unavailable (retryable)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start a voice session in your open conversation"
       }
     },
     "/v1/coverage": {
@@ -7473,6 +7738,218 @@
           }
         ],
         "summary": "Restore an archived vehicle (same identity, new version)"
+      }
+    },
+    "/v1/voice-sessions/{session_id}/end": {
+      "post": {
+        "description": "Behind CARVIS_VOICE_SESSIONS (off: 404). Ends the session's call generation; 204 whether it was open or already over.",
+        "operationId": "end_voice_session",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or unacceptable credentials"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown, not yours (one response), or voice sessions are off"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Temporarily unavailable (retryable)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "End your voice session"
+      }
+    },
+    "/v1/voice-sessions/{session_id}/utterances": {
+      "post": {
+        "description": "Behind CARVIS_VOICE_SESSIONS (off: 404). The server classifies the utterance (or validates the app's `device_intent`) and routes it, defaulting to the Brain: a technical turn is the typed question's transaction, unchanged. Never returns model-written text; `speech.ticket` is null until VC-3.",
+        "operationId": "send_utterance",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optional retry key: 1-128 of A-Z a-z 0-9 . _ : -, bare or as a quoted string. Send at most once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^([A-Za-z0-9._:-]{1,128}|\"[A-Za-z0-9._:-]{1,128}\")$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Optional retry key: 1-128 of A-Z a-z 0-9 . _ : -, bare or as a quoted string. Send at most once.",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UtteranceAsk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UtteranceReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or unacceptable credentials"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown, not yours (one response), or voice sessions are off"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The session is over (`stale_generation`), its conversation has ended, its vehicle has changed (`snapshot_stale`), or answers are not available in this workspace (`answers_unavailable`)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid body or Idempotency-Key, or the key was used for another question"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many utterances or questions"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Temporarily unavailable, or the answer was not sent in time; retry with the same Idempotency-Key"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Send what the technician said in your voice session"
       }
     },
     "/v1/workspaces": {

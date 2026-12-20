@@ -266,6 +266,15 @@ about 30,000 records by the 4 MB size of an update.
 - Turning it off does not remove comments already stored; the retention purge sets each one to NULL at 88 days
   ([09](../architecture/09-deployment-operations.md), "Retention").
 
+## Voice sessions (VC-2, ADR-0013)
+
+- `CARVIS_VOICE_SESSIONS`: `off` (default) or `on`: whether the voice-session routes exist
+  (`POST /v1/conversations/{id}/voice-sessions`, `POST /v1/voice-sessions/{id}/utterances` and `/end`; see
+  [05](../architecture/05-api-v1.md)). While it is `off` they answer 404. Any other value refuses boot outside `local`
+  and means `off` in `local`. It contacts no provider and needs no secret: utterances are classified by the fixture
+  intent model and technical ones run the typed-question transaction, so answers still need `CARVIS_BRAIN_PIN` and a
+  synthetic workspace. Turning it off is the rollback ([16](../architecture/16-voice-migration.md) §6).
+
 ## Account purge (M2 B8c)
 
 - `CARVIS_IDENTITY_ADMIN_KEY`: optional, a secret. The identity provider's admin key, used only by the hourly account

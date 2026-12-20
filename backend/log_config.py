@@ -112,6 +112,9 @@ TYPE_NAME = _matching(_TYPE_NAME)
 REGISTERED = _registered
 FINGERPRINTED = _fingerprinted
 
+VOICE_FIELDS = ("intent", "route", "model", "model_version", "schema_result", "grounding_result", "guard_result",
+                "confidence_bucket", "phrase")
+
 FIELD_POLICY: dict[str, Rule] = {
     # Measurements, flags and counts.
     **dict.fromkeys(("bytes", "confidence", "elapsed_ms", "generation", "has_opening_question", "has_query",
@@ -130,11 +133,16 @@ FIELD_POLICY: dict[str, Rule] = {
     "changed": _list_of(lambda _name, value: _registered("vehicle_field", value)),
     # Caller-supplied identifiers: fingerprints only.
     **dict.fromkeys(("shop_id", "tool_call_id", "vapi_call_id"), FINGERPRINTED),
+    # The voice routing audit event (ADR-0013 M8, VC-2; voice.audit): closed lists only, never text.
+    **dict.fromkeys(VOICE_FIELDS, REGISTERED),
+    "inherited_slots": _list_of(_registered),
+    "fallback": MEASURE,
+    "turn": _matching(_SESSION_PREFIX),
 }
 """The only loggable field names, each with the rule its value must pass."""
 
 _VOCABULARY_FIELDS = frozenset({"component", "operation", "spec_type", "tool", "reason", "vehicle_field",
-                                "shop_id"})
+                                "shop_id", *VOICE_FIELDS, "inherited_slots"})
 
 
 def register_values(field: str, values: Iterable[str]) -> None:
