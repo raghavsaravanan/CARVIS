@@ -20,11 +20,13 @@ enum DesignLab {
 
     /// The dial states the script does not reach on its own, shown on request.
     fileprivate static let showcase: [(key: String, override: LiveCallStage.Override, cue: CarvisCue?)] = [
-        ("standby", .init(dial: .standby, title: "Standby", detail: "Say “Hey CARVIS”"), nil),
+        // The same words as the Call tab and Home use for each state (fix pass A).
+        ("standby", .init(dial: .standby, title: "Say “Hey CARVIS”", detail: "or tap the dial"), nil),
         ("waiting", .init(dial: .waiting, title: "Waiting", detail: "Take your time"), nil),
         ("muted", .init(dial: .muted, title: "Muted", detail: "Microphone off"), nil),
-        ("paused", .init(dial: .paused(nil), title: "Paused", detail: "Microphone off"), nil),
-        ("unavailable", .init(dial: .unavailable(nil), title: "Unavailable", detail: "Connection lost"), .connectionLost)
+        ("paused", .init(dial: .paused(nil), title: "Bay Mode paused", detail: "Microphone off"), nil),
+        ("unavailable", .init(dial: .unavailable(nil), title: "Connection lost", detail: nil), .connectionLost),
+        ("error", .init(dial: .error(nil), title: "CARVIS can't be reached", detail: nil), .connectionLost)
     ]
 }
 

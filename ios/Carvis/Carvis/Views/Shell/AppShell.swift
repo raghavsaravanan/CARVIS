@@ -40,6 +40,8 @@ struct AppShell<Workspace: View>: View {
     /// Re-tapping the selected tab bumps its token; the tab's screens pop to the root (`TabRootReach`).
     @State private var reselects: [ShellTab: Int] = [:]
     @State private var barHeight: CGFloat = 60
+    /// The one Dial that flies from the Home hero into the call stage.
+    @State private var flight = DialFlight()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -53,6 +55,7 @@ struct AppShell<Workspace: View>: View {
                     // Plus the Call disc's rise above the bar, so nothing on a page sits under it.
                     .environment(\.carvisBarInset, keyboardShown ? 0 : barHeight + CallTabDisc.rise)
                     .environment(\.carvisTabReselect, reselects[tab, default: 0])
+                    .environment(\.carvisDialFlight, flight)
                     .toolbar(.hidden, for: .tabBar)
                     .tag(tab)
             }
@@ -74,6 +77,7 @@ struct AppShell<Workspace: View>: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
             }
         }
+        .overlay { DialFlightOverlay(flight: flight) }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardShown = true
         }

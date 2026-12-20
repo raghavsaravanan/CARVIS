@@ -325,6 +325,7 @@ struct CallView: View {
                        pondering: scene.form == .thinking)
                 .scaleEffect(scene.dialSize / CarvisMetrics.dial)
                 .frame(width: scene.dialSize, height: scene.dialSize)
+                .dialFlightSlot(.stage)
         }
         .buttonStyle(DialPressStyle())
         .disabled(!dialStartsCall)

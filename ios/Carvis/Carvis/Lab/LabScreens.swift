@@ -139,7 +139,8 @@ enum LabTour {
     @MainActor static func tapDial(talk: () -> Void) async {
         guard UserDefaults.standard.string(forKey: "CARVISLabTour") == "call", !dialTapped else { return }
         dialTapped = true
-        try? await Task.sleep(for: .seconds(2.6))
+        let delay = UserDefaults.standard.double(forKey: "CARVISLabTourDelay")
+        try? await Task.sleep(for: .seconds(delay > 0 ? delay : 2.6))
         talk()
     }
 

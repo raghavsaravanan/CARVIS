@@ -124,6 +124,20 @@ struct CallFeedTests {
         check(HomeReach.offline.title == "Offline" && HomeReach.fault.title == "CARVIS can't be reached", "short titles")
         check(TypedPacing.lockDelay(sentAt: 0, arrived: 4) == 0, "slow reply locks at once")
 
+        // The Dial's flight from Home to the call stage.
+        let screen = CGRect(x: 0, y: 0, width: 400, height: 800)
+        check(DialFlightMath.coverDiameter(from: CGPoint(x: 0, y: 0), in: screen) == 2 * hypot(400, 800),
+              "from a corner the iris reaches the far corner")
+        check(abs(DialFlightMath.coverDiameter(from: CGPoint(x: 200, y: 400), in: screen) - hypot(400, 800)) < 0.001,
+              "from the centre half that")
+        let hero = CGRect(x: 100, y: 100, width: 200, height: 200)
+        let stage = CGRect(x: 80, y: 200, width: 240, height: 240)
+        check(DialFlightMath.waypoint(from: hero, to: stage, at: 0) == hero, "starts on the hero")
+        check(DialFlightMath.waypoint(from: hero, to: stage, at: 1) == stage, "lands on the stage")
+        check(DialFlightMath.waypoint(from: hero, to: stage, at: 0.5) == CGRect(x: 90, y: 150, width: 220, height: 220),
+              "position and size move together")
+        check(DialFlightMath.waypoint(from: hero, to: stage, at: 2) == stage, "never overshoots")
+
         // MARK: Work context
 
         func job(_ id: String, _ vehicle: String, _ status: String, _ ref: String?, assignee: String? = "me",

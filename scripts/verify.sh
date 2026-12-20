@@ -183,6 +183,7 @@ swiftc -module-cache-path /tmp/carvis-callfeed-swift-cache \
   ios/Carvis/Carvis/Assistant/ConversationMachine.swift \
   ios/Carvis/Carvis/Design/DialState.swift \
   ios/Carvis/Carvis/Views/Home/WorkContext.swift \
+  ios/Carvis/Carvis/Views/Shell/DialFlightMath.swift \
   ios/Tests/CallFeedTests.swift \
   -o /tmp/carvis-callfeed-tests
 /tmp/carvis-callfeed-tests

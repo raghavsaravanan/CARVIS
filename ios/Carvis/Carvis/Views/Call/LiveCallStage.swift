@@ -159,7 +159,13 @@ struct LiveCallStage: View {
                 .contentTransition(.opacity)
         }
         .font(CarvisFont.ui(13, weight: .medium, relativeTo: .footnote))
-        .opacity(stage == .ended ? 0 : 0.85)
+        // A route only means something on a live line: hidden when ended, lost, or in Bay Mode standby or paused.
+        .opacity(stage == .ended || [DialState.standby, .unavailable(nil), .error(nil), .paused(nil)].contains(where: {
+            if case .unavailable = dialState, case .unavailable = $0 { return true }
+            if case .error = dialState, case .error = $0 { return true }
+            if case .paused = dialState, case .paused = $0 { return true }
+            return dialState == $0
+        }) ? 0 : 0.85)
         .animation(.carvisStep, value: muted)
         .animation(.carvisStep, value: route)
     }
@@ -171,6 +177,7 @@ struct LiveCallStage: View {
                    levelSource: levelSource, opensFrom: continuesFromLaunch ? .ready : .ending, pondering: pondering)
             .scaleEffect(dialSize / CarvisMetrics.dial * (arrived ? 1 : Choreography.launchMarkScale))
             .frame(width: dialSize, height: dialSize)
+            .dialFlightSlot(.stage)
             .background {
                 GeometryReader { geometry in
                     Color.clear.onAppear {

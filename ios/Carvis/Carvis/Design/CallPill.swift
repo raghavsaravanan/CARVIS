@@ -58,10 +58,12 @@ struct CallPillLabel: View {
                 .accessibilityHidden(true)
             Text(title)
                 .font(CarvisFont.ui(13, weight: .semibold, relativeTo: .footnote))
-                // At accessibility sizes a two-word title ("Bay Mode") takes two lines rather than truncating.
-                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                // Three pills share one row: the title stays on one line and caps at xxxLarge, so the
+                // pill keeps its capsule shape at accessibility sizes.
+                .lineLimit(1)
                 .multilineTextAlignment(.center)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(typeSize.isAccessibilitySize ? 0.6 : 0.8)
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .contentTransition(.opacity)
         }
         .foregroundStyle(foreground)

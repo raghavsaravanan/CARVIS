@@ -22,6 +22,7 @@ struct WorkHome: View {
     @Environment(BayModeController.self) private var bay
     @Environment(CarvisConversationCoordinator.self) private var assistant
     @Environment(\.carvisTalk) private var talk
+    @Environment(\.carvisDialFlight) private var flight
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showPicker = false
@@ -114,6 +115,7 @@ struct WorkHome: View {
                            disc: CarvisColor.accentSoft.opacity(0.55))
                     .scaleEffect(dialSize / CarvisMetrics.dial)
                     .frame(width: dialSize, height: dialSize)
+                    .dialFlightSlot(.hero)
                     .padding(.vertical, 8)
                     .contentShape(Circle())
             }
@@ -175,6 +177,15 @@ struct WorkHome: View {
         // The dial blooms where it is, the activation cue plays, then the Call tab takes over.
         MomentCues.play(.activation)
         withAnimation(.carvisStep) { blooming = true }
+        if let flight, !reduceMotion, !bay.isOn {
+            // One Dial: it flies from here into the call stage under a petrol iris (`DialFlight`).
+            flight.launch { talk() }
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(1.4))
+                blooming = false
+            }
+            return
+        }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(reduceMotion ? 0.05 : 0.32))
             talk()
@@ -213,8 +224,7 @@ struct WorkHome: View {
                     .accessibilityHint("Hands-free for this shift: say Hey CARVIS to start a call.")
                     .accessibilityIdentifier("bayModeOpenSetup")
             case .standby:
-                HomeChip(title: "Bay Mode on", icon: "ear.fill", tone: .on) {}
-                    .disabled(true)
+                // The Dial shows it is listening (halo and sonar); one control is enough (H5).
                 HomeChip(title: "Pause", icon: "pause.fill", action: bay.pause)
                     .accessibilityIdentifier("bayModePause")
             case .activating:
