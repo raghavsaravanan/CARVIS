@@ -63,28 +63,70 @@ final class AnswerStore {
         await follow(error.problem.next)
     }
 
+    // MARK: Spoken turns (ADR-0013, VC-1)
+
+    /// The confirmed snapshot a voice session is pinned to; nil sends the technician to Garage.
+    var confirmedSnapshotID: String? {
+        guard let active = garage.active, let vehicle = garage.activeVehicle, active.vehicleID == vehicle.id else { return nil }
+        return active.snapshotID
+    }
+
+    /// A spoken turn's text through the same typed-question transaction, with a fresh key and no automatic retry.
+    /// It is refused unless the confirmed snapshot is still the one the voice session started with (`snapshotID`), so
+    /// no technical answer is asked for another vehicle or without a confirmed one. The typed screen's own state is
+    /// not touched; an accepted reply is added to it with `recordSpoken`.
+    func askByVoice(_ text: String, snapshotID: String) async -> VoiceAnswer {
+        guard let body = QuestionBody(text) else {
+            return .problem(QuestionProblem(message: "That was too long to send. Ask a shorter question.", next: .none))
+        }
+        guard confirmedSnapshotID == snapshotID else { return .problem(Self.noVehicle) }
+        let answer = await transact(body, key: QuestionBody.newKey(), snapshotID: snapshotID)
+        if case .problem(let problem) = answer { await follow(problem.next) }
+        // The vehicle changed while the question was in flight: its reply is never returned for the new one.
+        guard confirmedSnapshotID == snapshotID else { return .problem(Self.noVehicle) }
+        return answer
+    }
+
+    /// A spoken turn the voice session presented as current: kept with this screen's replies, oldest first.
+    func recordSpoken(_ exchange: VoiceExchange) {
+        guard let reply = exchange.reply else { return }
+        machine.recordSpoken(question: exchange.question, reply: reply, id: "voice-\(exchange.ticket)")
+    }
+
     // MARK: Private
 
+    private static let noVehicle = QuestionProblem(message: "Choose and confirm the vehicle in Garage first.",
+                                                   next: .reconfirmVehicle)
+
     private func send(_ pending: TypedQuestionMachine.Pending) async {
-        guard let active = garage.active, let vehicle = garage.activeVehicle, active.vehicleID == vehicle.id else {
-            machine.fail(QuestionProblem(message: "Choose and confirm the vehicle in Garage first.", next: .reconfirmVehicle),
-                         for: pending)
+        guard let snapshotID = confirmedSnapshotID else {
+            machine.fail(Self.noVehicle, for: pending)
             return
         }
+        switch await transact(pending.body, key: pending.key, snapshotID: snapshotID) {
+        case .reply(let reply):
+            machine.receive(reply, for: pending)
+        case .problem(let problem):
+            machine.fail(problem, for: pending)
+            await follow(problem.next)
+        }
+    }
+
+    /// One question on the open conversation of `snapshotID` (the confirmed one, checked by the caller). The caller
+    /// follows a failure's consequence (sign-out, a new conversation, the Garage).
+    private func transact(_ body: QuestionBody, key: String, snapshotID: String) async -> VoiceAnswer {
         let conversationID: String
         do {
-            conversationID = try await openConversation(snapshotID: active.snapshotID)
+            conversationID = try await openConversation(snapshotID: snapshotID)
         } catch {
-            await fail(QuestionProblem.conversation(error as? V1.Failure ?? .transport), pending)
-            return
+            return .problem(QuestionProblem.conversation(error as? V1.Failure ?? .transport))
         }
         do {
-            let reply = try await session.client.ask(conversationID: conversationID, body: pending.body, key: pending.key)
-            machine.receive(reply, for: pending)
+            return .reply(try await session.client.ask(conversationID: conversationID, body: body, key: key))
         } catch is CancellationError {
-            machine.fail(QuestionProblem(message: "The question was interrupted. Try again.", next: .retry), for: pending)
+            return .problem(QuestionProblem(message: "The question was interrupted. Try again.", next: .retry))
         } catch {
-            await fail(QuestionProblem.question(error as? V1.Failure ?? .transport), pending)
+            return .problem(QuestionProblem.question(error as? V1.Failure ?? .transport))
         }
     }
 
@@ -109,11 +151,6 @@ final class AnswerStore {
             idempotencyKey: QuestionBody.newKey())
         conversation = created
         return created.id
-    }
-
-    private func fail(_ problem: QuestionProblem, _ pending: TypedQuestionMachine.Pending) async {
-        machine.fail(problem, for: pending)
-        await follow(problem.next)
     }
 
     private func follow(_ next: QuestionProblem.Next) async {

@@ -1,191 +1,112 @@
 import Foundation
 
-/// The provider owns one live call. Callbacks are installed for each attempt so late events
-/// from an earlier attempt cannot change the current conversation.
+/// The session's hold on the shared audio engine (`VoiceAudioEngine`, claim `.session`), as the controller sees it.
+/// The real adapter is `AppleSessionAudio`; tests use a fake.
 @MainActor
-protocol VoiceCallProvider: AnyObject {
-    var onConnected: (() -> Void)? { get set }
-    var onEnded: ((String?) -> Void)? { get set }
-    func start(metadata: [String: Any], overrides: [String: Any]) async throws -> String
-    func end()
-    func setMicrophoneMuted(_ muted: Bool) async
-    func deliver(question: String)
-}
-
-enum VoiceRouteStatus: Equatable {
-    case ready
-    case unavailable(String)
-}
-
-/// A route owns audio only from acquisition through release. Device policy lives in its adapter.
-@MainActor
-protocol VoiceAudioRoute: AnyObject {
-    func acquire() async throws
+protocol VoiceSessionAudio: AnyObject {
+    /// Microphone permission, the shared `.playAndRecord` / `.voiceChat` session, voice processing, and the tap for the
+    /// session. `onInterrupted` reports an audio interruption (the capture has already stopped); `onRouteChange` any
+    /// route change while held.
+    func acquire(onInterrupted: @escaping @MainActor (String) -> Void,
+                 onRouteChange: @escaping @MainActor () -> Void) async throws
     func status() -> VoiceRouteStatus
-    func prefer() async
-    func observeChanges(_ action: @escaping @MainActor () -> Void)
+    /// Stops the capture and gives the audio back. Safe to call more than once.
     func release() async
 }
 
-protocol VoiceSessionBackend: Sendable {
-    func createSession(ownerName: String, vehicle: Vehicle) async throws -> ConversationHandle
-    func updateVehicle(_ handle: ConversationHandle, vehicle: Vehicle) async throws
-    /// Never retried here: a `/v1` start is not idempotent.
-    func startCall(_ handle: ConversationHandle, openingQuestion: String?) async throws -> ConversationCall
-    func bindCall(_ handle: ConversationHandle, call: ConversationCall, vapiCallID: String) async throws
-    func endCall(_ handle: ConversationHandle, call: ConversationCall, reason: String) async throws
-    func state(_ handle: ConversationHandle) async throws -> ConversationState
-}
-
-enum VoiceSessionEvent: Equatable {
-    case connected
-    case ended(String?)
-    case startFailed(String)
-    case routeReady
-    case routeLost(String)
-    case shutdownComplete
-}
-
-/// Coordinates Vapi, the server session, and an injected audio route. It has no wake,
-/// wearable, camera, or SwiftUI dependency. ConversationMachine remains the transition rulebook.
+/// One vendor-free voice session (ADR-0013, roadmap 15 VC-1): no provider call, no bind, no audio egress. A
+/// `VoiceTurnEngine` runs its turns; this type owns the session's audio claim and lifecycle and reports it as
+/// `VoiceSessionEvent`s, which the coordinator feeds to `ConversationMachine` exactly as it does for the dormant Vapi
+/// path (`VapiCallController`).
+///
+/// Capture is released on End, on sign-out and on an audio interruption: each closes the engine (dropping any reply
+/// still in flight, gate A13) and ends in `shutdown()`, which releases the claim.
 @MainActor
 final class VoiceSessionController {
     var onEvent: ((VoiceSessionEvent) -> Void)?
-    var onCallStarted: ((ConversationHandle, Int) -> Void)?
-    var onState: ((ConversationState) -> Void)?
+    /// The live session's turn phase, for `ConversationMachine.turn`.
+    var onTurn: ((VoiceTurnPhase) -> Void)?
 
-    private let provider: any VoiceCallProvider
-    private var route: any VoiceAudioRoute
-    private var handle: ConversationHandle?
-    private var handleVehicle: Vehicle?
-    private var activeCall: (handle: ConversationHandle, call: ConversationCall)?
-    private var backend: (any VoiceSessionBackend)?
-    private var warmupTask: Task<Void, Never>?
+    let engine: VoiceTurnEngine
+    private let audio: any VoiceSessionAudio
+    private var attempt = 0
     private var startTask: Task<Void, Never>?
     private var routeTask: Task<Void, Never>?
-    private var attempt = 0
+    private var acquired = false
     private var routeReady = false
     private var shuttingDown = false
-    private var pendingActivation: (backend: (any VoiceSessionBackend)?, ownerName: String, vehicle: Vehicle?)?
-    /// A `/v1` call binds only after Vapi connects: the attempt that connected, and the start waiting for it.
-    private var connectedAttempt: Int?
-    private var awaitingConnection: (attempt: Int, continuation: CheckedContinuation<Void, Error>)?
+    /// Set between `.connected` and the session's close, so exactly one `.ended` is reported.
+    private var live = false
 
-    init(provider: any VoiceCallProvider, route: any VoiceAudioRoute) {
-        self.provider = provider
-        self.route = route
+    /// Starts that were abandoned (End, sign-out, a vehicle switch or shutdown while acquiring) and whose acquire has
+    /// not returned yet. Each releases whatever its acquire took when it returns, so no capture outlives its session.
+    private var abandonedStarts = 0
+
+    /// True from a start until its shutdown completes, and until every abandoned start has released its audio.
+    var isBusy: Bool { startTask != nil || acquired || shuttingDown || abandonedStarts > 0 }
+
+    init(audio: any VoiceSessionAudio, engine: VoiceTurnEngine) {
+        self.audio = audio
+        self.engine = engine
+        engine.onPhase = { [weak self] phase in self?.onTurn?(phase) }
+        engine.onClosed = { [weak self] reason in self?.engineClosed(reason) }
     }
 
-    /// Switch only between calls, after the previous route has released its resources.
-    @discardableResult
-    func selectRoute(_ next: any VoiceAudioRoute) -> Bool {
-        guard activeCall == nil, startTask == nil, !shuttingDown else { return false }
-        route = next
-        routeReady = false
-        return true
-    }
-
-    func activate(backend: (any VoiceSessionBackend)?, ownerName: String, vehicle: Vehicle?) {
-        if activeCall != nil || startTask != nil || shuttingDown {
-            pendingActivation = (backend, ownerName, vehicle)
-            return
-        }
+    /// Takes the session's audio. Reports `.connected` once the capture is acquired, or `.startFailed`.
+    func start() {
+        guard !isBusy else { return }
         attempt += 1
-        warmupTask?.cancel()
-        handle = nil
-        handleVehicle = nil
-        self.backend = backend
-        guard let backend, let vehicle else { return }
         let token = attempt
-        warmupTask = Task { [weak self] in
-            _ = try? await self?.ensureSession(backend: backend, ownerName: ownerName, vehicle: vehicle, token: token)
-        }
-    }
-
-    func start(backend: (any VoiceSessionBackend)?, ownerName: String, vehicle: Vehicle?, openingQuestion: String?) {
-        guard startTask == nil, activeCall == nil, !shuttingDown else { return }
-        let token = attempt
-        self.backend = backend
         startTask = Task { [weak self] in
             guard let self else { return }
             do {
-                guard let backend, let vehicle else {
-                    throw ConversationSetupError.message("Carvis needs a server address and your car's details first.")
-                }
-                await warmupTask?.value
-                try current(token)
-                let handle = try await ensureSession(backend: backend, ownerName: ownerName, vehicle: vehicle, token: token)
-                try current(token)
-                // Start both without making route acquisition the sole owner of the server result.
-                let serverCall = Task { try await backend.startCall(handle, openingQuestion: openingQuestion) }
-                do {
-                    try await route.acquire()
-                } catch {
-                    if let call = try? await serverCall.value { activeCall = (handle, call) }
-                    throw error
-                }
-                let call = try await serverCall.value
-                activeCall = (handle, call)
-                try current(token)
-                // A /v1 call is started with exactly the server's variables: no metadata, no other override.
-                let bindsAfterConnect = call.binding != nil
-                var metadata: [String: Any] = [:]
-                var overrides: [String: Any] = ["variableValues": call.variableValues]
-                if !bindsAfterConnect {
-                    metadata["carvis_session_id"] = handle.sessionID
-                    if openingQuestion != nil { overrides["firstMessageMode"] = "assistant-waits-for-user" }
-                }
-                connectedAttempt = nil
-                provider.onConnected = { [weak self] in self?.providerConnected(token, holdForBind: bindsAfterConnect) }
-                provider.onEnded = { [weak self] error in self?.providerEnded(token, error: error) }
-                let callID = try await provider.start(metadata: metadata, overrides: overrides)
+                try await audio.acquire(
+                    onInterrupted: { [weak self] reason in self?.interrupted(token, reason: reason) },
+                    onRouteChange: { [weak self] in self?.routeChanged(token) })
                 guard token == attempt, !Task.isCancelled else {
-                    provider.end()
+                    // Abandoned while acquiring: the acquire still completed, so give the audio straight back.
+                    await audio.release()
+                    abandonedStarts -= 1
                     return
                 }
-                if bindsAfterConnect { try await waitForConnection(token) }
-                try await backend.bindCall(handle, call: call, vapiCallID: callID)
-                guard token == attempt, !Task.isCancelled else { return }
-                // Bound: only now does the conversation see the call connected and the route checked.
-                if bindsAfterConnect { onEvent?(.connected) }
-                route.observeChanges { [weak self] in self?.routeChanged(token) }
-                onCallStarted?(handle, call.generation)
+                acquired = true
                 startTask = nil
-            } catch is CancellationError {
-                if token == attempt { onEvent?(.ended(nil)) }
-            } catch is VoiceSessionCancelled {
-                if token == attempt { onEvent?(.ended(nil)) }
+                live = true
+                onEvent?(.connected)
             } catch {
-                guard token == attempt else { return }
-                if let apiError = error as? ConversationAPIError, apiError.status == 401 || apiError.status == 404 {
-                    handle = nil
-                    handleVehicle = nil
+                guard token == attempt, !Task.isCancelled else {
+                    abandonedStarts -= 1
+                    return
                 }
-                let reason = error.localizedDescription
-                onEvent?(.startFailed(reason))
-                // A provider can report connected before its start promise fails. In that case
-                // ConversationMachine has already left startingCall and needs an end event.
-                if activeCall != nil { onEvent?(.ended(reason)) }
+                startTask = nil
+                onEvent?(.startFailed(error.localizedDescription))
             }
         }
     }
 
+    /// Gives up the start in progress without waiting for its acquire: the task is cancelled (the real acquire checks
+    /// cancellation before it claims the tap) and releases the audio itself if the acquire completes anyway.
+    private func abandonStart() {
+        guard let starting = startTask else { return }
+        startTask = nil
+        attempt += 1
+        abandonedStarts += 1
+        starting.cancel()
+    }
+
+    /// Checks the route; the first good route opens the session's first turn.
     func verifyRoute() {
         routeTask?.cancel()
         let token = attempt
         routeTask = Task { [weak self] in
             guard let self else { return }
-            var tries = 0
-            while !Task.isCancelled, token == attempt {
-                if tries % 10 == 0 { await route.prefer() }
-                guard !Task.isCancelled, token == attempt else { return }
-                switch route.status() {
+            for tries in 1...40 {
+                guard !Task.isCancelled, token == attempt, live else { return }
+                switch audio.status() {
                 case .ready:
-                    routeReady = true
-                    onEvent?(.routeReady)
+                    routeBecameReady()
                     return
                 case .unavailable(let reason):
-                    tries += 1
                     if tries == 40 { onEvent?(.routeLost(reason)) }
                 }
                 try? await Task.sleep(for: .milliseconds(100))
@@ -193,142 +114,92 @@ final class VoiceSessionController {
         }
     }
 
-    func refreshRoute() { routeChanged(attempt) }
+    func setMicrophoneMuted(_ muted: Bool) { engine.setMuted(muted) }
 
-    func setMicrophoneMuted(_ muted: Bool) {
-        let token = attempt
-        Task { [weak self] in
-            guard let self, token == self.attempt else { return }
-            await self.provider.setMicrophoneMuted(muted)
+    /// Tap to talk (or to interrupt CARVIS) inside the session.
+    func tap() { if live { engine.tap() } }
+
+    /// End, from the technician (or sign-out): closes the session; `.ended` follows once.
+    func end() { close(.ended) }
+
+    /// Closes the session for a reason (sign-out, vehicle switch). A start still acquiring is abandoned.
+    func close(_ reason: VoiceSessionCloseReason) {
+        if live, engine.isOpen {
+            engine.close(reason)
+            return
+        }
+        if live {
+            live = false
+            onEvent?(.ended(Self.message(reason)))
+            return
+        }
+        if startTask != nil {
+            abandonStart()
+            onEvent?(.ended(Self.message(reason)))
         }
     }
 
-    func deliver(question: String) { provider.deliver(question: question) }
-
-    func end() {
-        let wasStarting = startTask != nil
-        startTask?.cancel()
-        resumeConnectionWaiter(throwing: VoiceSessionCancelled())
-        provider.end()
-        // If no provider was started, there will be no provider end callback.
-        if wasStarting { onEvent?(.ended(nil)) }
-    }
-
+    /// Releases the capture and reports `.shutdownComplete`. Any reply still in flight is dropped (the engine is closed).
     func shutdown() {
         guard !shuttingDown else { return }
         shuttingDown = true
+        abandonStart()
         attempt += 1
-        warmupTask?.cancel()
-        let starting = startTask
-        startTask = nil
-        starting?.cancel()
         routeTask?.cancel()
+        routeTask = nil
         routeReady = false
-        connectedAttempt = nil
-        resumeConnectionWaiter(throwing: VoiceSessionCancelled())
-        provider.onConnected = nil
-        provider.onEnded = nil
-        provider.end()
-        route.observeChanges({})
-        let backend = backend
+        live = false
+        if engine.isOpen { engine.close(.ended) }
         Task { [weak self] in
             guard let self else { return }
-            await starting?.value
-            let finished = activeCall
-            activeCall = nil
-            if let finished, let backend {
-                try? await backend.endCall(finished.handle, call: finished.call, reason: "app")
-                if let state = try? await backend.state(finished.handle) { onState?(state) }
-            }
-            await route.release()
+            await audio.release()
+            acquired = false
             shuttingDown = false
-            if let pending = pendingActivation {
-                pendingActivation = nil
-                activate(backend: pending.backend, ownerName: pending.ownerName, vehicle: pending.vehicle)
-            }
             onEvent?(.shutdownComplete)
         }
     }
 
-    private func ensureSession(backend: any VoiceSessionBackend, ownerName: String, vehicle: Vehicle, token: Int) async throws -> ConversationHandle {
-        if let handle {
-            if handleVehicle != vehicle {
-                try await backend.updateVehicle(handle, vehicle: vehicle)
-                try current(token)
-                handleVehicle = vehicle
-            }
-            return handle
-        }
-        let created = try await backend.createSession(ownerName: ownerName, vehicle: vehicle)
-        try current(token)
-        handle = created
-        handleVehicle = vehicle
-        return created
-    }
+    // MARK: Private
 
-    private func current(_ token: Int) throws {
-        guard token == attempt, !Task.isCancelled else { throw VoiceSessionCancelled() }
-    }
-
-    private func providerConnected(_ token: Int, holdForBind: Bool) {
-        guard token == attempt else { return }
-        guard holdForBind else {
-            onEvent?(.connected)
-            return
-        }
-        // The start reports connected once the bind succeeds.
-        connectedAttempt = token
-        if awaitingConnection?.attempt == token { resumeConnectionWaiter(throwing: nil) }
-    }
-
-    /// Suspends the start until Vapi connects this attempt. End, shutdown and cancellation resume it with an error.
-    private func waitForConnection(_ token: Int) async throws {
-        if connectedAttempt == token { return }
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                if connectedAttempt == token {
-                    continuation.resume()
-                } else if token != attempt || Task.isCancelled {
-                    continuation.resume(throwing: VoiceSessionCancelled())
-                } else {
-                    resumeConnectionWaiter(throwing: VoiceSessionCancelled())
-                    awaitingConnection = (token, continuation)
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in self?.resumeConnectionWaiter(throwing: VoiceSessionCancelled(), only: token) }
-        }
-    }
-
-    private func resumeConnectionWaiter(throwing error: Error?, only token: Int? = nil) {
-        guard let waiting = awaitingConnection, token == nil || waiting.attempt == token else { return }
-        awaitingConnection = nil
-        if let error { waiting.continuation.resume(throwing: error) } else { waiting.continuation.resume() }
-    }
-
-    private func providerEnded(_ token: Int, error: String?) {
-        guard token == attempt else { return }
-        onEvent?(.ended(error))
+    private func routeBecameReady() {
+        guard !routeReady else { return }
+        routeReady = true
+        if !engine.isOpen { engine.open() }
+        onEvent?(.routeReady)
     }
 
     private func routeChanged(_ token: Int) {
-        guard token == attempt, activeCall != nil else { return }
-        switch route.status() {
+        guard token == attempt, live else { return }
+        switch audio.status() {
         case .ready:
-            if !routeReady { routeReady = true; onEvent?(.routeReady) }
+            routeBecameReady()
         case .unavailable(let reason):
-            if routeReady { routeReady = false; onEvent?(.routeLost(reason)) }
+            guard routeReady else { return }
+            routeReady = false
+            onEvent?(.routeLost(reason))
         }
     }
-}
 
-private struct VoiceSessionCancelled: Error {}
+    /// ADR-0013: an audio interruption closes the session. The engine has already stopped the capture.
+    private func interrupted(_ token: Int, reason: String) {
+        guard token == attempt else { return }
+        close(.interrupted)
+    }
 
-enum ConversationSetupError: LocalizedError {
-    case message(String)
-    var errorDescription: String? {
-        switch self {
-        case .message(let text): text
+    private func engineClosed(_ reason: VoiceSessionCloseReason) {
+        guard live else { return }
+        live = false
+        routeTask?.cancel()
+        onEvent?(.ended(Self.message(reason)))
+    }
+
+    /// What the call screen says about the close; nil for an ordinary end.
+    static func message(_ reason: VoiceSessionCloseReason) -> String? {
+        switch reason {
+        case .ended, .signedOut, .idleTimeout: nil
+        case .vehicleSwitched: "The vehicle changed. Start a new session for the confirmed vehicle."
+        case .interrupted: "Audio was interrupted, so the session ended."
+        case .failed(let reason): reason
         }
     }
 }

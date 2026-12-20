@@ -411,6 +411,13 @@ nonisolated struct TypedQuestionMachine: Equatable {
         phase = .failed(pending, problem)
     }
 
+    /// A spoken turn the voice session presented as current (ADR-0013, VC-1): listed with the replies, without
+    /// changing a typed question in flight. Its `id` is unique per turn; a repeat of the same id is ignored.
+    mutating func recordSpoken(question: String, reply: V1.QuestionReply, id: String) {
+        guard !exchanges.contains(where: { $0.id == id }) else { return }
+        exchanges.append(Exchange(id: id, question: question, reply: reply))
+    }
+
     /// The failed question's text, to put back in the field when it cannot be retried as is.
     var failedQuestion: String? {
         if case .failed(let pending, let problem) = phase, !problem.isRetryable { pending.body.text } else { nil }

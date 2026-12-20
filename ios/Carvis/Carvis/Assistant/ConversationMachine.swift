@@ -3,6 +3,11 @@ import Foundation
 /// The rules of a hands-free conversation, with no audio, network, or SDK in it, so they can
 /// be tested on their own (ios/Tests/ConversationMachineTests.swift). The coordinator tells
 /// this what happened and carries out the effects it returns.
+///
+/// ADR-0013 (VC-1): the phases are kept for both transports. With the vendor-free Apple loop a "call" is a voice
+/// session: `startCall` opens it on the shared audio engine, `callConnected` means its capture is acquired,
+/// `callEnded` means it closed. Inside `.inCall` the session's turn phase (`VoiceTurnPhase`) says what the turn is
+/// doing; the dial reads it through `DialState.CallActivity.from(turn:)`, and the dial mapping itself is unchanged.
 enum ConversationPhase: Equatable {
     case off
     case muted
@@ -19,6 +24,26 @@ enum ConversationPhase: Equatable {
     case routeLost(String)
     case endingCall
     case shuttingDown
+}
+
+/// What the current turn of a live voice session is doing (ADR-0013 §4, VC-1). Only meaningful in `.inCall`.
+nonisolated enum VoiceTurnPhase: Equatable, Sendable {
+    /// The session is open with its context, but the next turn needs the wake phrase or a tap.
+    case idle
+    /// A turn is open and nothing has been said yet.
+    case listening
+    /// The technician is speaking; the turn is collecting words until the end of turn.
+    case heard
+    /// The finished turn went to the typed-question transaction; waiting for its reply.
+    case thinking
+    /// CARVIS is speaking an approved line.
+    case speaking
+    /// Speech onset while CARVIS speaks: playback is ducked until the onset is judged.
+    case ducked
+    /// Playback was stopped by the technician; a new turn follows.
+    case stopped
+    /// After CARVIS spoke: listening for a follow-up without the wake phrase.
+    case followUp
 }
 
 enum ConversationEvent: Equatable {
@@ -44,6 +69,8 @@ enum ConversationEvent: Equatable {
     /// The call is over, for any reason, including an error.
     case callEnded(error: String?)
     case shutdownComplete
+    /// The live session's turn moved (Apple loop). Ignored outside `.inCall`.
+    case turn(VoiceTurnPhase)
 }
 
 enum ConversationEffect: Equatable {
@@ -65,6 +92,8 @@ struct ConversationMachine {
     private var isMuted = false
     /// The technician's in-call mute. Legal only while connected; cleared whenever the call ends or fails.
     private(set) var callMuted = false
+    /// The live session's turn; `.idle` whenever no session is live.
+    private(set) var turn: VoiceTurnPhase = .idle
     /// The words said with the wake phrase. Taken exactly once, when it's delivered.
     private var pendingQuestion: String?
 
@@ -194,6 +223,7 @@ struct ConversationMachine {
             }
             guard isInCallPhase, phase != .endingCall else { return [] }
             callMuted = false
+            turn = .idle
             phase = .endingCall
             return [.endCall]
 
@@ -214,8 +244,15 @@ struct ConversationMachine {
             lastError = error
             pendingQuestion = nil
             callMuted = false
+            turn = .idle
             phase = .shuttingDown
             return [.shutdownCall]
+
+        case .turn(let next):
+            // Only a live session has turns; a late turn report after End or a failure changes nothing.
+            guard phase == .inCall else { return [] }
+            turn = next
+            return []
 
         case .shutdownComplete:
             guard phase == .shuttingDown else { return [] }
@@ -249,6 +286,7 @@ struct ConversationMachine {
     private mutating func stop() -> [ConversationEffect] {
         pendingQuestion = nil
         callMuted = false
+        turn = .idle
         switch phase {
         case .startingCall, .verifyingRoute, .inCall, .routeLost:
             phase = .endingCall

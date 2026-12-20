@@ -3,6 +3,10 @@ import Speech
 
 /// Bay Mode's local wake-word listener on the iPhone microphone or a connected headset (HFP).
 ///
+/// Since VC-1 (ADR-0013) it listens on the shared audio engine's tap (`VoiceAudioEngine`, claim `.wake`) instead of
+/// its own engine and session, so wake, dictation and the voice session share one engine; the voice session's claim
+/// preempts it, and Bay Mode's hand-off releases it before the session takes the microphone.
+///
 /// Privacy (roadmap 15; Figma 52:1052): on-device recognition only, failing closed where the iPhone does
 /// not support it. Audio buffers go straight from the microphone tap to the recognizer and are never kept.
 /// Each recognizer result is checked for the wake phrase (`BayWakeGate`) and dropped: no transcript is
@@ -47,7 +51,7 @@ final class BayWakeListener {
     private(set) var inputDescription = "Not started"
 
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
-    private let engine = AVAudioEngine()
+    private let audio = VoiceAudioEngine.shared
     private let box = BayRequestBox()
     private var task: SFSpeechRecognitionTask?
     private var taskID = 0
@@ -55,7 +59,6 @@ final class BayWakeListener {
     private let starter = CaptureStarter()
     private var restartTimer: Task<Void, Never>?
     private var silenceTimer: Task<Void, Never>?
-    private var observers: [any NSObjectProtocol] = []
     private let clock = ContinuousClock()
     private let origin = ContinuousClock.now
 
@@ -83,88 +86,76 @@ final class BayWakeListener {
                     guard recognizer.supportsOnDeviceRecognition else { throw Failure.onDeviceUnsupported }
                     guard recognizer.isAvailable else { throw Failure.recognizerUnavailable }
                 },
-                {
+                { [self] in
                     // A call may have taken the audio while permissions were pending.
                     guard !AudioOwnership.conversationOwnsAudio else { throw Failure.audioBusy }
-                    do {
-                        input = try await AudioSessionQueue.run {
-                            let session = AVAudioSession.sharedInstance()
-                            try session.setCategory(.playAndRecord, mode: .measurement,
-                                                    options: [.allowBluetoothHFP, .defaultToSpeaker])
-                            try session.setActive(true)
-                            return Self.describe(session.currentRoute.inputs.first?.portType)
-                        }
-                    } catch {
-                        throw Failure.audio(error.localizedDescription)
-                    }
+                    try await self.claimTap()
+                    input = self.audio.inputDescription
                 },
-                { [self] in try self.startEngine() },
             ])
         } catch Failure.alreadyRunning {
             return
         } catch {
             teardown()
-            releaseSession()
             throw error
         }
         guard completed else {
             // Stopped while starting: whatever the attempt set up is released again.
             teardown()
-            releaseSession()
             throw Failure.stopped
         }
         inputDescription = input
         isRunning = true
-        observe()
         beginRecognition()
     }
 
-    private func startEngine() throws {
+    /// The shared engine's tap, for the wake listener. Its buffers go straight to the current recognition request.
+    private func claimTap() async throws {
+        let box = box
+        var callbacks = VoiceAudioEngine.Callbacks(buffer: { buffer in box.append(buffer) })
+        callbacks.interruption = { [weak self] began, reason, shouldResume in
+            guard let self, self.isRunning else { return }
+            self.onInterruption?(began, reason, shouldResume)
+        }
+        callbacks.routeChange = { [weak self] reason, input, changed in
+            guard let self, self.isRunning else { return }
+            self.inputDescription = input
+            self.onRouteChange?(reason, input, changed)
+        }
+        callbacks.ended = { [weak self] reason in self?.endWithReason(reason) }
+        // The voice session took the tap: a quiet stop (Bay Mode sees the session as a call and leaves standby).
+        callbacks.preempted = { [weak self] in self?.teardown(releasing: false) }
         do {
-            let node = engine.inputNode
-            let format = node.outputFormat(forBus: 0)
-            guard format.sampleRate > 0 else { throw Failure.noMicrophone }
-            Self.installTap(on: node, format: format, box: box)
-            engine.prepare()
-            try engine.start()
+            try await audio.acquire(.wake, callbacks: callbacks)
+        } catch VoiceAudioEngine.Failure.audioBusy, VoiceAudioEngine.Failure.refused {
+            throw Failure.audioBusy
+        } catch VoiceAudioEngine.Failure.microphonePermission {
+            throw Failure.microphonePermission
+        } catch VoiceAudioEngine.Failure.noMicrophone {
+            throw Failure.noMicrophone
         } catch {
-            teardown()
-            throw (error as? Failure) ?? Failure.audio(error.localizedDescription)
+            throw Failure.audio(error.localizedDescription)
         }
     }
 
-    /// Stops listening (and abandons a start in progress). The session is left for whoever uses audio next.
+    /// Stops listening (and abandons a start in progress). The shared engine deactivates the session unless a call
+    /// owns the audio or the other local capture holds the microphone (as `VoiceListener.stop()` does).
     func stop() {
         starter.invalidate()
         teardown()
-        releaseSession()
     }
 
     /// Stops listening and returns once iOS has released the microphone, so a call can take it.
     func stopAndRelease() async {
         starter.invalidate()
-        teardown()
-        guard !AudioOwnership.conversationOwnsAudio, LocalMicrophone.claims.mayDeactivateSession(.bayMode) else { return }
-        _ = try? await AudioSessionQueue.run {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        }
+        teardown(releasing: false)
+        await audio.releaseAndWait(.wake)
     }
 
-    /// Deactivates the shared session, unless a call owns the audio or the other local capture holds the
-    /// microphone (its claim was refused, or it claimed after this stop) (as `VoiceListener.stop()` does).
-    private func releaseSession() {
-        guard !AudioOwnership.conversationOwnsAudio, LocalMicrophone.claims.mayDeactivateSession(.bayMode) else { return }
-        AudioSessionQueue.runDetached {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        }
-    }
-
-    private func teardown() {
+    /// Ends recognition and gives the shared tap back (`releasing`), synchronously.
+    private func teardown(releasing: Bool = true) {
         endRecognition()
-        if engine.isRunning { engine.stop() }
-        engine.inputNode.removeTap(onBus: 0)
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers = []
+        if releasing { audio.release(.wake) }
         isRunning = false
         gate = BayWakeGate()
     }
@@ -212,7 +203,7 @@ final class BayWakeListener {
             return
         }
         if ended {
-            guard engine.isRunning else {
+            guard audio.isRunning, audio.claims.holder == .wake else {
                 endWithReason("the microphone stopped")
                 return
             }
@@ -247,45 +238,6 @@ final class BayWakeListener {
     private func seconds() -> Double {
         let elapsed = origin.duration(to: clock.now).components
         return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
-    }
-
-    // MARK: System notifications while running
-
-    private func observe() {
-        let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil,
-                                            queue: .main) { [weak self] note in
-            let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-            let reason = raw.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
-            let input = Self.describe(AVAudioSession.sharedInstance().currentRoute.inputs.first?.portType)
-            MainActor.assumeIsolated {
-                guard let self, self.isRunning else { return }
-                self.inputDescription = input
-                let changed = reason == .newDeviceAvailable || reason == .oldDeviceUnavailable
-                self.onRouteChange?(Self.describe(reason), input, changed)
-            }
-        })
-        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil,
-                                            queue: .main) { [weak self] note in
-            let info = note.userInfo ?? [:]
-            let type = (info[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap(AVAudioSession.InterruptionType.init)
-            let reason = (info[AVAudioSessionInterruptionReasonKey] as? UInt)
-                .flatMap(AVAudioSession.InterruptionReason.init(rawValue:))
-            let options = (info[AVAudioSessionInterruptionOptionKey] as? UInt)
-                .map(AVAudioSession.InterruptionOptions.init(rawValue:))
-            MainActor.assumeIsolated {
-                guard let self, let type else { return }
-                self.onInterruption?(type == .began, Self.describe(reason), options?.contains(.shouldResume) == true)
-            }
-        })
-        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
-                                            queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.endWithReason("audio configuration changed") }
-        })
-        observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil,
-                                            queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.endWithReason("media services were reset") }
-        })
     }
 
     // MARK: Descriptions (types only, no device names)
@@ -327,12 +279,6 @@ final class BayWakeListener {
 
     // MARK: Off the main actor (audio and speech threads)
 
-    private nonisolated static func installTap(on input: AVAudioInputNode, format: AVAudioFormat, box: BayRequestBox) {
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            box.append(buffer)   // straight to the recognizer; never copied or kept
-        }
-    }
-
     private nonisolated static func startTask(
         recognizer: SFSpeechRecognizer,
         request: SFSpeechAudioBufferRecognitionRequest,
@@ -351,7 +297,7 @@ final class BayWakeListener {
 }
 
 /// Hands microphone buffers from the audio thread to the current recognition request.
-private final class BayRequestBox: @unchecked Sendable {
+private nonisolated final class BayRequestBox: @unchecked Sendable {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
 

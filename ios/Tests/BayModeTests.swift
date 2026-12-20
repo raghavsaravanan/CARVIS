@@ -278,29 +278,36 @@ struct BayModeTests {
         check(listener.contains("supportsOnDeviceRecognition"), "unsupported on-device recognition fails closed")
         check(!listener.contains("print("), "the listener logs nothing it hears")
         // Releasing the shared session never happens while a call owns the audio (as VoiceListener.stop()), nor while
-        // the other local capture holds the microphone claim (dictation's recognizer follows the same rule).
+        // the other local capture holds the microphone claim. Since VC-1 the listener and dictation's recognizer give
+        // the shared engine's tap back (`VoiceAudioEngine`), and the engine applies the rule for each local claim
+        // before it deactivates the session.
         let recognizer = (try? String(contentsOfFile: "ios/Carvis/Carvis/Jobs/DictationRecognizer.swift",
                                       encoding: .utf8)) ?? ""
-        for (name, source, function, user) in [
-            ("listener", listener, "private func releaseSession()", "bayMode"),
-            ("listener", listener, "func stopAndRelease() async", "bayMode"),
-            ("recognizer", recognizer, "private func releaseSession()", "dictation"),
-        ] {
-            guard let range = source.range(of: function) else {
-                check(false, "\(name) has \(function)")
-                continue
-            }
-            let body = source[range.upperBound...].prefix(400)
-            let guardAt = body.range(of: "guard !AudioOwnership.conversationOwnsAudio, "
-                + "LocalMicrophone.claims.mayDeactivateSession(.\(user)) else { return }")
+        let engine = (try? String(contentsOfFile: "ios/Carvis/Carvis/Voice/VoiceAudioEngine.swift", encoding: .utf8)) ?? ""
+        if let range = engine.range(of: "private func deactivateSession(after who: AudioClaimant) {") {
+            let body = engine[range.upperBound...].prefix(900)
             let deactivateAt = body.range(of: "setActive(false")
-            check(guardAt != nil && deactivateAt != nil && guardAt!.lowerBound < deactivateAt!.lowerBound,
-                  "\(name) \(function) checks call ownership and the claim before deactivating the session")
+            for user in ["bayMode", "dictation"] {
+                let guardAt = body.range(of: "guard !AudioOwnership.conversationOwnsAudio, "
+                    + "LocalMicrophone.claims.mayDeactivateSession(.\(user)) else { return }")
+                check(guardAt != nil && deactivateAt != nil && guardAt!.lowerBound < deactivateAt!.lowerBound,
+                      "the shared engine checks call ownership and the \(user) claim before deactivating the session")
+            }
+            check(body.range(of: "guard claims.holder == nil else { return }").map { $0.lowerBound < deactivateAt!.lowerBound }
+                  == true, "never while another claimant holds the tap")
+        } else {
+            check(false, "the shared engine has deactivateSession(after:)")
         }
-        check(recognizer.components(separatedBy: "setActive(false").count - 1 == 1,
-              "the recognizer deactivates the session only in its guarded place")
-        check(listener.components(separatedBy: "setActive(false").count - 1 == 2,
-              "the session is deactivated only in the two guarded places")
+        check(engine.components(separatedBy: "setActive(false").count - 1 == 1,
+              "the shared engine deactivates the session only in its guarded place")
+        for (name, source, claim) in [("listener", listener, "wake"), ("recognizer", recognizer, "dictation")] {
+            check(!source.contains("setActive(") && !source.contains("AVAudioEngine()"),
+                  "the \(name) has no session or engine of its own (VC-1: the shared engine's tap)")
+            check(source.contains("audio.acquire(.\(claim)") && source.contains("audio.release(.\(claim))"),
+                  "the \(name) claims and releases the \(claim) tap")
+            check(source.contains("requiresOnDeviceRecognition = true"), "the \(name) recognizes on the device only")
+        }
+        check(listener.contains("audio.releaseAndWait(.wake)"), "Bay Mode's hand-off waits for the release")
         let harness = (try? String(contentsOfFile: "\(directory)/WakeFeasibilityHarness.swift", encoding: .utf8)) ?? ""
         check(!harness.contains("isIdleTimerDisabled") && !controller.contains("isIdleTimerDisabled = machine"),
               "only ScreenAwake writes the idle timer")

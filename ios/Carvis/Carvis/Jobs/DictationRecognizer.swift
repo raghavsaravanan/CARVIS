@@ -7,6 +7,10 @@ import Speech
 /// the recognizer never starts, and there is no server fallback. Microphone buffers go straight from the tap to the
 /// recognizer and are never kept. Recognized text is handed to `DictationController`, which only puts it in the draft
 /// field on screen (or checks it for the confirm phrase); it is not stored, logged or sent.
+///
+/// Since VC-1 (ADR-0013) it listens on the shared audio engine's tap (`VoiceAudioEngine`, claim `.dictation`) instead of
+/// its own engine and session: wake, dictation and the voice session share one engine through claims. The voice
+/// session's claim preempts dictation (a call always wins); Bay Mode's wake claim and dictation never preempt each other.
 @MainActor
 final class DictationRecognizer {
     enum Failure: Error {
@@ -25,7 +29,7 @@ final class DictationRecognizer {
     private(set) var isRunning = false
 
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
-    private let engine = AVAudioEngine()
+    private let audio = VoiceAudioEngine.shared
     private let box = DictationRequestBox()
     private let starter = CaptureStarter()
     private var task: SFSpeechRecognitionTask?
@@ -37,7 +41,6 @@ final class DictationRecognizer {
     private var finishing = false
     private var settleTimer: Task<Void, Never>?
     private var finishTimer: Task<Void, Never>?
-    private var observers: [any NSObjectProtocol] = []
 
     /// Whether this iPhone can dictate at all (on-device recognition for en-US).
     static var onDeviceSupported: Bool {
@@ -72,32 +75,20 @@ final class DictationRecognizer {
                 { guard await Self.speechAuthorization() == .authorized else { throw Failure.speechPermission } },
                 { guard await AVAudioApplication.requestRecordPermission() else { throw Failure.microphonePermission } },
                 { guard recognizer?.isAvailable == true else { throw Failure.recognizerUnavailable } },
-                {
+                { [self] in
                     // A call may have taken the audio while permissions were pending.
                     guard !AudioOwnership.conversationOwnsAudio else { throw Failure.audioBusy }
-                    do {
-                        try await AudioSessionQueue.run {
-                            let session = AVAudioSession.sharedInstance()
-                            try session.setCategory(.playAndRecord, mode: .measurement,
-                                                    options: [.allowBluetoothHFP, .defaultToSpeaker])
-                            try session.setActive(true)
-                        }
-                    } catch {
-                        throw Failure.audio(error.localizedDescription)
-                    }
+                    try await self.claimTap()
                 },
-                { [self] in try self.startEngine() },
             ])
         } catch Failure.alreadyRunning {
             throw Failure.alreadyRunning
         } catch {
             teardown()
-            releaseSession()
             throw error
         }
         guard completed else {
             teardown()
-            releaseSession()
             throw Failure.stopped
         }
         self.confirmMode = confirmMode
@@ -105,29 +96,35 @@ final class DictationRecognizer {
         current = ""
         finishing = false
         isRunning = true
-        observe()
         beginRecognition()
     }
 
-    private func startEngine() throws {
+    /// The shared engine's tap, for dictation. Its buffers go straight to the current recognition request. An
+    /// interruption, a configuration change, a media-services reset or the voice session's claim ends the capture.
+    private func claimTap() async throws {
+        let box = box
+        var callbacks = VoiceAudioEngine.Callbacks(buffer: { buffer in box.append(buffer) })
+        callbacks.interruption = { [weak self] began, _, _ in if began { self?.end() } }
+        callbacks.ended = { [weak self] _ in self?.end() }
+        callbacks.preempted = { [weak self] in self?.end() }
         do {
-            let node = engine.inputNode
-            let format = node.outputFormat(forBus: 0)
-            guard format.sampleRate > 0 else { throw Failure.noMicrophone }
-            Self.installTap(on: node, format: format, box: box)
-            engine.prepare()
-            try engine.start()
+            try await audio.acquire(.dictation, callbacks: callbacks)
+        } catch VoiceAudioEngine.Failure.audioBusy, VoiceAudioEngine.Failure.refused {
+            throw Failure.audioBusy
+        } catch VoiceAudioEngine.Failure.microphonePermission {
+            throw Failure.microphonePermission
+        } catch VoiceAudioEngine.Failure.noMicrophone {
+            throw Failure.noMicrophone
         } catch {
-            teardown()
-            throw (error as? Failure) ?? Failure.audio(error.localizedDescription)
+            throw Failure.audio(error.localizedDescription)
         }
     }
 
-    /// Stops at once: recognition is cancelled, the microphone stopped and the session released. Abandons a start.
+    /// Stops at once: recognition is cancelled and the shared tap given back (the engine deactivates the session
+    /// unless a call owns the audio or Bay Mode holds the microphone). Abandons a start.
     func stop() {
         starter.invalidate()
         teardown()
-        releaseSession()
     }
 
     /// Stops the microphone now and releases it; the recognizer still delivers its last words, then `onEnded`.
@@ -135,7 +132,6 @@ final class DictationRecognizer {
         guard isRunning, !finishing else { return }
         finishing = true
         stopMicrophone()
-        releaseSession()
         box.set(nil)?.endAudio()
         finishTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
@@ -151,8 +147,7 @@ final class DictationRecognizer {
     }
 
     private func stopMicrophone() {
-        if engine.isRunning { engine.stop() }
-        engine.inputNode.removeTap(onBus: 0)
+        audio.release(.dictation)
     }
 
     private func teardown() {
@@ -163,21 +158,10 @@ final class DictationRecognizer {
         task?.cancel()
         task = nil
         stopMicrophone()
-        observers.forEach(NotificationCenter.default.removeObserver)
-        observers = []
         isRunning = false
         finishing = false
         committed = ""
         current = ""
-    }
-
-    /// Deactivates the shared session, unless a call owns the audio or the other local capture holds the
-    /// microphone (its claim was refused, or it claimed after this stop).
-    private func releaseSession() {
-        guard !AudioOwnership.conversationOwnsAudio, LocalMicrophone.claims.mayDeactivateSession(.dictation) else { return }
-        AudioSessionQueue.runDetached {
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        }
     }
 
     // MARK: Recognition
@@ -212,7 +196,7 @@ final class DictationRecognizer {
         }
         if isFinal || failed {
             onText?(whole, true)
-            guard engine.isRunning else {
+            guard audio.isRunning, audio.claims.holder == .dictation else {
                 end()
                 return
             }
@@ -244,26 +228,7 @@ final class DictationRecognizer {
         }
     }
 
-    private func observe() {
-        let center = NotificationCenter.default
-        let ended: @Sendable (Notification) -> Void = { [weak self] _ in
-            MainActor.assumeIsolated { self?.end() }
-        }
-        observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil,
-                                            queue: .main, using: ended))
-        observers.append(center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
-                                            queue: .main, using: ended))
-        observers.append(center.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil,
-                                            queue: .main, using: ended))
-    }
-
     // MARK: Off the main actor (audio and speech threads)
-
-    private nonisolated static func installTap(on input: AVAudioInputNode, format: AVAudioFormat, box: DictationRequestBox) {
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-            box.append(buffer)   // straight to the recognizer; never copied or kept
-        }
-    }
 
     private nonisolated static func startTask(
         recognizer: SFSpeechRecognizer,
@@ -283,7 +248,7 @@ final class DictationRecognizer {
 }
 
 /// Hands microphone buffers from the audio thread to the current recognition request.
-private final class DictationRequestBox: @unchecked Sendable {
+private nonisolated final class DictationRequestBox: @unchecked Sendable {
     private let lock = NSLock()
     private var request: SFSpeechAudioBufferRecognitionRequest?
 

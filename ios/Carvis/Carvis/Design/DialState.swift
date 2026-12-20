@@ -38,6 +38,17 @@ enum DialState: Equatable {
         /// Only when the conversation asked to wait.
         case waiting
         case failed(String)
+
+        /// The Apple voice loop's turn (ADR-0013, VC-1) as call activity, so `from(phase:activity:)` is unchanged.
+        /// `checking` only while a finished turn is really in the typed-question transaction.
+        static func from(turn: VoiceTurnPhase) -> CallActivity {
+            switch turn {
+            case .listening, .heard, .stopped, .followUp: .listening
+            case .thinking: .checking
+            case .speaking, .ducked: .speaking
+            case .idle: .waiting
+            }
+        }
     }
 
     /// The one mapping from the conversation machine (and the call transport while in a call).
