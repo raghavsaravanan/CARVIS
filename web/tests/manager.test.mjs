@@ -29,6 +29,8 @@ test("only an owner or admin of a shop gets the dashboard; anyone else sees Not 
     assert.equal(a.available, false);
     assert.match(a.message, /^Not available\./);
   }
+  assert.match(M.dashboardAvailability(personal).message, /personal workspace/, "a personal workspace says why");
+  assert.match(M.dashboardAvailability(shop("member")).message, /Only an owner or manager/, "a technician is told why");
 });
 
 test("access from the role alone", () => {
