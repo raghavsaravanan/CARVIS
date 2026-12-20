@@ -70,6 +70,7 @@ swiftc -D DEBUG -module-cache-path /tmp/carvis-lab-swift-cache \
   ios/Carvis/Carvis/Design/DialState.swift \
   ios/Carvis/Carvis/Design/DialGeometry.swift \
   ios/Carvis/Carvis/Design/DialPose.swift \
+  ios/Carvis/Carvis/Design/DialBars.swift \
   ios/Carvis/Carvis/Design/CallChoreography.swift \
   ios/Carvis/Carvis/Design/CarvisCue.swift \
   ios/Carvis/Carvis/Design/CueSynthesis.swift \

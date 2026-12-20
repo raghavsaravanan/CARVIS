@@ -116,6 +116,104 @@ struct DesignLabTests {
               && close(DialField.convergence(sinceComplete: 5), 1, 1e-6), "convergence is one inward breath")
         check(DialField.trail(behind: 10, at: 350) == 20 && DialField.trail(behind: 350, at: 10) == 340, "trail wraps")
 
+        // MARK: Bars: per-bar springs, noise and the voice spectrum
+
+        // A bar springs to its target with one overshoot, then settles; frames of any length stay stable.
+        var single = DialBars(count: 100, length: 10)
+        let goal = [Double](repeating: 20, count: 100)
+        var peakLength = 0.0
+        for _ in 0..<120 {
+            single.step(towards: goal, elapsed: 1.0 / 120)
+            peakLength = max(peakLength, single.length[0])
+        }
+        check(peakLength > 20.2, "springs overshoot: \(peakLength)")
+        check(abs(single.length[0] - 20) < 0.3 && abs(single.velocity[0]) < 2, "springs settle within a second")
+        var coarse = DialBars(count: 100, length: 10)
+        for _ in 0..<40 { coarse.step(towards: goal, elapsed: 0.25) }
+        check(coarse.length.allSatisfy { $0.isFinite && abs($0 - 20) < 0.5 }, "long frames are split and stay stable")
+        var nan = DialBars(count: 100, length: 10)
+        nan.step(towards: goal, elapsed: .nan)
+        check(nan.length.allSatisfy { $0 == 10 }, "a NaN frame does nothing")
+        // Bars have their own stiffness, so a shared target never moves them in lock-step.
+        var halfway = DialBars(count: 100, length: 10)
+        for _ in 0..<12 { halfway.step(towards: goal, elapsed: 1.0 / 120) }
+        check(Set(halfway.length.map { ($0 * 1000).rounded() }).count > 50, "bars move independently")
+        check((0..<100).map(DialBars.stiffness(of:)).allSatisfy { (0.75...1.25).contains($0) }, "stiffness range")
+        // A kick bursts a region and ripples outwards to neighbours through the coupling, wrapping round.
+        var burst = DialBars(lengths: [Double](repeating: 10, count: 100))
+        burst.kick(at: 0, width: 4, speed: 200)
+        check(burst.velocity[0] == 200 && burst.velocity[99] > 100 && burst.velocity[50] < 1e-6, "kick wraps the ring")
+        let flat = [Double](repeating: 10, count: 100)
+        var far = 0.0
+        for _ in 0..<60 {
+            burst.step(towards: flat, elapsed: 1.0 / 120)
+            far = max(far, abs(burst.length[14] - 10))
+        }
+        check(far > 0.01, "coupling carries some energy beyond the kick: \(far)")
+        // Bursts: speaking flows away from the centre, listening gathers in onto it.
+        let out = DialBurst(start: 0, center: 50, strength: 1, direction: 1)
+        let gather = DialBurst(start: 0, center: 50, strength: 1, direction: -1)
+        check(out.energy(at: 50, count: 100, time: 0) > out.energy(at: 62, count: 100, time: 0)
+              && out.energy(at: 62, count: 100, time: 0.25) > out.energy(at: 50, count: 100, time: 0.25), "speaking flows outwards")
+        check(gather.energy(at: 74, count: 100, time: 0) > gather.energy(at: 50, count: 100, time: 0)
+              && gather.energy(at: 50, count: 100, time: 0.5) > gather.energy(at: 74, count: 100, time: 0.5), "listening gathers in")
+        check(out.energy(at: 2, count: 100, time: 0) == out.energy(at: 98, count: 100, time: 0), "bursts are symmetric")
+        check(out.energy(at: 50, count: 100, time: -0.1) == 0 && out.energy(at: 50, count: 100, time: 2) == 0, "bursts live briefly")
+        for _ in 0..<480 { burst.step(towards: flat, elapsed: 1.0 / 120) }
+        check(burst.length.allSatisfy { abs($0 - 10) < 0.05 }, "a burst settles")
+        var resting = DialBars(count: 100, length: 3)
+        resting.settle(on: goal)
+        check(resting.length == goal && resting.velocity.allSatisfy { $0 == 0 }, "settle puts bars on target at rest")
+
+        // Noise: deterministic, in range, smooth in time, and seamless around the ring.
+        var lastNoise = DialNoise.ring(7, count: 100, time: 0, cells: 9, rate: 1.4, seed: 5)
+        for step in 1...400 {
+            let value = DialNoise.ring(7, count: 100, time: Double(step) / 120, cells: 9, rate: 1.4, seed: 5)
+            check(abs(value) <= 1 && abs(value - lastNoise) < 0.08, "noise is smooth in time")
+            lastNoise = value
+        }
+        check(DialNoise.periodic(0, 0.3, period: 9) == DialNoise.periodic(9, 0.3, period: 9), "noise wraps the ring")
+        check(DialNoise.ring(3, count: 100, time: 1.2, cells: 9, rate: 1, seed: 1)
+              == DialNoise.ring(3, count: 100, time: 1.2, cells: 9, rate: 1, seed: 1), "noise is deterministic")
+        check((0..<1000).map(DialNoise.hash).allSatisfy { (0..<1).contains($0) }, "hash range")
+
+        // Voice bands: sustained energy keeps the 70/180 ms envelope; onsets fire on rises, once.
+        var analyzer = VoiceAnalyzer()
+        check(analyzer.update(level: 0, elapsed: 1.0 / 120, time: 0) == nil, "silence fires nothing")
+        var fired = 0
+        for frame in 1...36 {
+            if analyzer.update(level: min(Double(frame) / 12, 1), elapsed: 1.0 / 120, time: Double(frame) / 120) != nil {
+                fired += 1
+            }
+        }
+        check(fired == 1, "one onset per rise: \(fired)")
+        check(analyzer.bands.sustain > 0.9 && analyzer.bands.onset > 0, "sustain follows quickly; onset band set")
+        for frame in 0..<60 { _ = analyzer.update(level: 0, elapsed: 1.0 / 120, time: 1 + Double(frame) / 120) }
+        check(analyzer.bands.sustain < 0.1 && analyzer.bands.onset < 0.05, "release and onset decay")
+        check(analyzer.onsets == 1, "onset count")
+
+        // Locks cascade across a segment, bar by bar: early bars lock first.
+        let cascade = still(.checking)
+        let firstBar = DialGeometry.rays.indices.first { DialThinking.segment(ofDegrees: Double($0) * 3.6, steps: 3) == 0
+            && DialField.sample(index: $0, pose: cascade, time: 0, level: 0, thinking: thinking, lockAges: [5, nil, nil]).opacity > 0.5 }!
+        let early = DialField.target(index: 78, pose: cascade, time: 0, voice: VoiceBands(), thinking: thinking, lockAges: [0.05, nil, nil])
+        let late = DialField.target(index: 25, pose: cascade, time: 0, voice: VoiceBands(), thinking: thinking, lockAges: [0.05, nil, nil])
+        check(early.length == DialField.lockedLength && late.length != DialField.lockedLength, "lock sweeps clockwise")
+        check(firstBar >= 0, "segment has bars")
+        // Voice extension points inwards while listening and outwards while speaking.
+        let inward = DialField.shape(index: 5, pose: still(.listening).with(listen: 1), length: 30, rest: 10, opacity: 1, time: 0)
+        let outward = DialField.shape(index: 5, pose: still(.speaking).with(speak: 1), length: 30, rest: 10, opacity: 1, time: 0)
+        check(inward.inner < DialGeometry.inner && outward.inner > DialGeometry.inner, "listening pulls in, speaking flows out")
+        check(abs((inward.outer - inward.inner) - 30) < 1e-9 && abs((outward.outer - outward.inner) - 30) < 1e-9,
+              "shape keeps the spring's length")
+        // Idle states drift per bar, but paused and unavailable only faintly.
+        let idle = DialGeometry.rays.indices.map { DialField.target(index: $0, pose: .pose(for: .waiting), time: 2, voice: VoiceBands()) }
+        let idleLater = DialGeometry.rays.indices.map { DialField.target(index: $0, pose: .pose(for: .waiting), time: 2.5, voice: VoiceBands()) }
+        let moved = zip(idle, idleLater).map { abs($0.length - $1.length) }
+        check(Set(moved.map { ($0 * 100).rounded() }).count > 20, "waiting bars drift on their own")
+        check(DialPose.pose(for: .paused(nil)).drift > 0 && DialPose.pose(for: .paused(nil)).drift < 0.05
+              && !DialPose.pose(for: .paused(nil)).isStatic, "paused is nearly still, not frozen")
+
         // MARK: Choreography
 
         for spring in [Choreography.stage, Choreography.card, Choreography.step, Choreography.word, Choreography.press,

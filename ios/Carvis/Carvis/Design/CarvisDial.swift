@@ -49,6 +49,7 @@ struct CarvisDial: View {
                 .animation(.easeOut(duration: DialMotion.radialDuration), value: state == .ending)
         }
         .onAppear {
+            animator.still = reduceMotion
             let opening = opensFrom.map { DialTransition.between($0, state, reduceMotion: reduceMotion) }
             animator.begin(pose: target, tint: tint, thinking: thinking,
                            from: opensFrom.map { DialPose.pose(for: $0, reduceMotion: reduceMotion) }, transition: opening)
@@ -59,7 +60,8 @@ struct CarvisDial: View {
             animator.retarget(to: target, transition: transition)
             settle(after: transition.duration)
         }
-        .onChange(of: reduceMotion) { _, _ in
+        .onChange(of: reduceMotion) { _, new in
+            animator.still = new
             animator.retarget(to: target, transition: .morph)
             settle(after: DialTransition.morph.duration)
         }
@@ -88,7 +90,7 @@ struct CarvisDial: View {
         let generation = settleGeneration
         guard target.isStatic else { return }
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(seconds + 0.15))
+            try? await Task.sleep(for: .seconds(seconds + 0.8))
             if generation == settleGeneration && target.isStatic { drawing = false }
         }
     }
@@ -106,8 +108,12 @@ final class DialAnimator {
     private var thinking: DialThinking?
     private var lockedAt: [Date?] = []
     private var completedAt: Date?
-    private var envelope = AudioEnvelope()
+    private var voice = VoiceAnalyzer()
+    private var bars = DialBars(count: 0)
+    private var bursts: [DialBurst] = []
     private var lastFrame: Date?
+    /// Reduce Motion: bars sit exactly on their targets, no springs.
+    var still = false
     private let epoch = Date()
 
     func begin(pose: DialPose, tint: Color, thinking: DialThinking?, from start: DialPose?, transition opening: DialTransition?) {
@@ -171,21 +177,53 @@ final class DialAnimator {
         let tint = currentTint(at: now)
         let elapsed = lastFrame.map { now.timeIntervalSince($0) } ?? 0
         lastFrame = now
-        let voiced = max(pose.listen, pose.speak)
-        let level = envelope.update(target: voiced > 0.01 ? raw : 0, elapsed: elapsed)
         let t = now.timeIntervalSince(epoch)
+        let gain = pose.listen + pose.speak
+        let onset = voice.update(level: gain > 0.01 ? raw : 0, elapsed: elapsed, time: t)
+        let bands = voice.bands
+        if let onset, gain > 0.05, !still {
+            let n = voice.onsets
+            bursts.append(DialBurst(start: t, center: Int(DialNoise.hash(n &* 977) * Double(DialGeometry.rays.count)),
+                                    strength: onset * min(gain, 1), direction: pose.speak >= pose.listen ? 1 : -1))
+        }
+        bursts.removeAll { t - $0.start > DialBurst.lifetime }
 
         let scale = min(canvas.width, canvas.height) / DialGeometry.box
         let center = CGPoint(x: canvas.width / 2, y: canvas.height / 2)
-        let squeeze = DialField.convergence(sinceComplete: completedAt.map { now.timeIntervalSince($0) })
+        let completeAge = completedAt.map { now.timeIntervalSince($0) }
         let rotation = DialField.rotation(pose: pose, time: t) * .pi / 180
         let thinking = self.thinking ?? (pose.scan > 0 || pose.segments > 0 ? DialThinking(steps: 1, resolved: 0) : nil)
         let ages = lockedAt.map { $0.map { now.timeIntervalSince($0) } }
 
+        // Where every bar wants to be, then the springs: each bar follows with its own lag.
+        let count = DialGeometry.rays.count
+        var rests = [Double](repeating: 0, count: count)
+        var targets = [Double](repeating: 0, count: count)
+        var opacities = [Double](repeating: 0, count: count)
+        for index in 0..<count {
+            let target = DialField.target(index: index, pose: pose, time: t, voice: bands, thinking: thinking,
+                                          lockAges: ages, bursts: bursts)
+            rests[index] = target.rest
+            targets[index] = target.length
+            opacities[index] = target.opacity
+        }
+        if still || bars.count != count {
+            if bars.count != count { bars = DialBars(lengths: targets) }
+            bars.settle(on: targets)
+        } else {
+            if let onset, gain > 0.05 {
+                // A syllable onset bursts a region of bars; coupling ripples it outwards and it settles.
+                // The burst's centre gets a velocity punch; the wavefront carries the rest.
+                let middle = bursts.last?.center ?? 0
+                bars.kick(at: middle, width: 3, speed: 120 * onset * min(gain, 1))
+            }
+            bars.step(towards: targets, elapsed: elapsed)
+        }
+
         // A soft halo that swells with the voice.
         if pose.glow > 0.01 {
             let radius = 114 * scale * pose.scale
-            let strength = pose.glow * (0.04 + 0.16 * level)
+            let strength = pose.glow * (0.04 + 0.16 * bands.sustain)
             let gradient = Gradient(stops: [
                 .init(color: tint.color(opacity: strength), location: 0.5),
                 .init(color: tint.color(opacity: 0), location: 1)
@@ -195,23 +233,28 @@ final class DialAnimator {
         }
 
         // CARVIS's voice leaves echo rings travelling outwards.
-        if pose.speak > 0.01 && level > 0.02 {
+        if pose.speak > 0.01 && bands.sustain > 0.02 {
             for k in 0..<2 {
                 let phase = (t / 1.1 + Double(k) * 0.5).truncatingRemainder(dividingBy: 1)
                 let radius = (DialGeometry.inner + 8 + phase * 40) * scale * pose.scale
-                let alpha = (1 - phase) * 0.22 * pose.speak * level
+                let alpha = (1 - phase) * 0.22 * pose.speak * bands.sustain
                 context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
                                                       width: radius * 2, height: radius * 2)),
                                with: .color(tint.color(opacity: alpha)), lineWidth: 1 * scale)
             }
         }
 
-        // Rays, batched by opacity so a frame is a couple of dozen strokes, not a hundred.
+        // Bars, batched by opacity so a frame is a couple of dozen strokes, not a hundred.
         let buckets = 24
         var paths = [Path](repeating: Path(), count: buckets + 1)
-        for index in DialGeometry.rays.indices {
-            let ray = DialField.sample(index: index, pose: pose, time: t, level: level, thinking: thinking, lockAges: ages)
+        for index in 0..<count {
+            let length = bars.length[index]
+            // A bar brightens as it stretches beyond its rest, so motion reads from a distance.
+            let stretch = max(length - rests[index], 0) / max(rests[index], 4)
+            let ray = DialField.shape(index: index, pose: pose, length: length, rest: rests[index],
+                                      opacity: opacities[index] * (1 + 0.3 * min(stretch, 1.5)), time: t)
             guard ray.opacity > 0.004 else { continue }
+            let squeeze = DialField.convergence(sinceComplete: completeAge, delay: Double(index) * 0.003)
             let angle = Double(index) * DialGeometry.stepDegrees * .pi / 180 + rotation
             let inner = ray.inner * scale * squeeze
             let outer = ray.outer * scale * squeeze

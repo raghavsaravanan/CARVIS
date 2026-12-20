@@ -50,25 +50,25 @@ struct DialPose: Equatable {
         case .ready:
             pose = DialPose()
         case .standby:
-            pose = DialPose(brightness: 0.9, breath: 0.025, breathPeriod: DialMotion.breathPeriod, drift: 0.04)
+            pose = DialPose(brightness: 0.9, breath: 0.025, breathPeriod: DialMotion.breathPeriod, drift: 0.11)
         case .activating:
-            pose = DialPose(reach: 1, brightness: 0.95, drift: 0.05, orbit: 1, glow: 0.25)
+            pose = DialPose(reach: 1, brightness: 0.95, drift: 0.14, orbit: 1, glow: 0.25)
         case .listening:
-            pose = DialPose(reach: 0.92, drift: 0.08, listen: 1, glow: 0.45)
+            pose = DialPose(reach: 0.92, drift: 0.12, listen: 1, glow: 0.45)
         case .checking:
-            pose = DialPose(reach: 0.78, brightness: 0.92, drift: 0.03, scan: 1, segments: 1, glow: 0.2)
+            pose = DialPose(reach: 0.78, brightness: 0.92, drift: 0.08, scan: 1, segments: 1, glow: 0.2)
         case .speaking:
-            pose = DialPose(reach: 0.9, drift: 0.04, speak: 1, glow: 0.6)
+            pose = DialPose(reach: 0.9, drift: 0.1, speak: 1, glow: 0.6)
         case .waiting:
-            pose = DialPose(reach: 0.62, brightness: 0.8, breath: 0.03, breathPeriod: 4.2, drift: 0.06, spin: 5)
+            pose = DialPose(reach: 0.62, brightness: 0.8, breath: 0.03, breathPeriod: 4.2, drift: 0.14, spin: 5)
         case .muted:
-            pose = DialPose(scale: 0.96, uniform: 1, tick: 9, brightness: 0.62, breath: 0.012, breathPeriod: 4.2)
+            pose = DialPose(scale: 0.96, uniform: 1, tick: 9, brightness: 0.62, breath: 0.012, breathPeriod: 4.2, drift: 0.06)
         case .paused:
-            pose = DialPose(scale: 0.94, uniform: 1, tick: 5, brightness: 0.42)
+            pose = DialPose(scale: 0.94, uniform: 1, tick: 5, brightness: 0.42, drift: 0.035)
         case .ending:
             pose = DialPose.dormant
         case .unavailable:
-            pose = DialPose(reach: 0.62, brightness: 0.85, gap: 1)
+            pose = DialPose(reach: 0.62, brightness: 0.85, drift: 0.04, gap: 1)
         }
         return reduceMotion ? pose.stilled : pose
     }
@@ -177,42 +177,43 @@ struct RaySample: Equatable {
     var opacity: Double
 }
 
-/// The per-frame field: pure, so its rules are tested. `lockAges[j]` is how long ago segment j
-/// locked (nil while open). `level` is the enveloped 0...1 voice level.
-enum DialField {
-    static func sample(index i: Int, pose p: DialPose, time t: Double, level: Double,
-                       thinking: DialThinking? = nil, lockAges: [Double?] = []) -> RaySample {
-        let ray = DialGeometry.rays[i]
-        let degrees = Double(i) * DialGeometry.stepDegrees
-        let level = min(max(level.isFinite ? level : 0, 0), 1)
-        let base = ray.outer - DialGeometry.inner
-        let di = Double(i)
+/// Where one bar wants to be this frame. `rest` is its length without any voice, so the voice's
+/// extension can be pointed inwards (listening) or outwards (speaking).
+struct RayTarget: Equatable {
+    var rest: Double
+    var length: Double
+    var opacity: Double
+}
 
-        var length = base * p.reach
+/// The per-frame field: where every bar wants to be. Pure, so its rules are tested; the springs in
+/// `DialBars` follow these targets with their own lag and overshoot. `lockAges[j]` is how long ago
+/// segment j locked (nil while open).
+enum DialField {
+    /// How long a lock takes to sweep across its segment, bar by bar, seconds.
+    static let lockCascade: Double = 0.22
+    static let lockedLength: Double = 17
+
+    static func target(index i: Int, pose p: DialPose, time t: Double, voice: VoiceBands,
+                       thinking: DialThinking? = nil, lockAges: [Double?] = [], bursts: [DialBurst] = []) -> RayTarget {
+        let ray = DialGeometry.rays[i]
+        let count = DialGeometry.rays.count
+        let degrees = Double(i) * DialGeometry.stepDegrees
+        let di = Double(i)
+        let sustain = clamp(voice.sustain), sibilance = clamp(voice.sibilance)
+
+        var length = (ray.outer - DialGeometry.inner) * p.reach
         length += (p.tick - length) * p.uniform
-        var inner = DialGeometry.inner
         var opacity = ray.opacity * p.brightness
 
-        // Organic shimmer: two slow incommensurate waves, different per ray.
+        // Idle life: each bar drifts on its own (layered noise plus its own slow sine).
         if p.drift > 0 {
-            let wave = 0.5 * sin(0.8 * t + di * 0.61) + 0.5 * sin(1.3 * t + di * 1.37)
-            length *= 1 + p.drift * wave
+            let field = DialNoise.ring(i, count: count, time: t, cells: 14, rate: 0.35, seed: 3)
+            let own = sin(t * (0.45 + 0.5 * DialNoise.hash(i)) * 2 * .pi + DialNoise.hash(i + 101) * 6.28)
+            length *= 1 + p.drift * (0.7 * field + 0.3 * own)
         }
-
-        // The technician's voice: an uneven field that reaches inwards, as if the dial is taking it in.
-        if p.listen > 0 && level > 0 {
-            let field = 0.5 + 0.5 * sin(3.1 * t + di * 0.9) * cos(1.7 * t - di * 0.23)
-            length *= 1 + p.listen * level * (0.3 + 1.15 * field)
-            inner *= 1 - 0.045 * p.listen * level
-            opacity *= 1 + 0.45 * p.listen * level
-        }
-
-        // CARVIS's voice: an even pulse outwards.
-        if p.speak > 0 && level > 0 {
-            let even = 0.82 + 0.18 * sin(di * 0.5 + 2 * t)
-            length *= 1 + p.speak * level * 0.75 * even
-            inner *= 1 + 0.03 * p.speak * level
-            opacity *= 1 + 0.3 * p.speak * level
+        // Breathing travels around the ring instead of scaling it.
+        if p.breath > 0 && p.breathPeriod > 0 {
+            length *= 1 + p.breath * 4 * sin(2 * .pi * (t / p.breathPeriod - di / Double(count) * 0.5))
         }
 
         // Connecting: one wide highlight orbiting once every 1.6 s.
@@ -220,58 +221,95 @@ enum DialField {
             let head = (t / 1.6).truncatingRemainder(dividingBy: 1) * 360
             let near = exp(-trail(behind: head, at: degrees) / 90)
             opacity *= (1 - 0.4 * p.orbit) + 0.75 * p.orbit * near
-            length *= 1 + 0.18 * p.orbit * near
+            length *= 1 + 0.25 * p.orbit * near
         }
 
-        // Checking: segments, a searching comet in the open segment, and locks.
+        // Checking: segments, a searching comet with shimmering bars in the open segment, and locks
+        // that cascade across their segment bar by bar.
         if let thinking, thinking.steps > 0, p.segments > 0 || p.scan > 0 {
             let steps = thinking.steps
             let segment = DialThinking.segment(ofDegrees: degrees, steps: steps)
             let span = 360 / Double(steps)
             let fromTop = (degrees + 90).truncatingRemainder(dividingBy: 360)
-            let withinSegment = fromTop - Double(segment) * span
-            // Two rays dim at each boundary so the ring reads as segments.
-            let edge = min(withinSegment, span - withinSegment)
-            if edge < DialGeometry.stepDegrees * 1.5 {
+            let within = fromTop - Double(segment) * span
+            if min(within, span - within) < DialGeometry.stepDegrees * 1.5 {
                 opacity *= 1 - 0.85 * p.segments
             }
-            let age = segment < lockAges.count ? lockAges[segment] : nil
-            if let age {
-                // Locked: rays settle to one clean length with a springy overshoot and a brief flash.
-                let settle = 1 - exp(-age * 9) * cos(age * 14)
-                let lockedLength = 17.0
-                length += (lockedLength - length) * min(max(settle, 0), 1.25) * p.segments
+            let age = (segment < lockAges.count ? lockAges[segment] : nil).map { $0 - within / span * lockCascade }
+            if let age, age >= 0 {
+                length += (lockedLength - length) * p.segments
                 opacity += (0.95 * p.brightness - opacity) * p.segments
                 opacity *= 1 + 0.6 * exp(-age * 4)
             } else {
-                // Open: the comet sweeps every 1.1 s; the active segment shimmers.
                 let head = (t / 1.1).truncatingRemainder(dividingBy: 1) * 360 - 90
                 let near = exp(-trail(behind: head, at: degrees) / 38)
                 let active = segment == thinking.resolved
                 let gain = active ? 1.0 : 0.35
                 opacity *= (1 - 0.45 * p.scan) + p.scan * gain * 0.95 * near
-                length *= 1 + p.scan * gain * 0.4 * near
+                length *= 1 + p.scan * gain * 0.45 * near
                 if active {
-                    opacity *= 1 + 0.25 * p.scan * (0.5 + 0.5 * sin(9 * t + di))
+                    let shimmer = DialNoise.ring(i, count: count, time: t, cells: 40, rate: 3.2, seed: 11)
+                    length *= 1 + 0.4 * p.scan * shimmer
+                    opacity *= 1 + 0.25 * p.scan * (0.5 + 0.5 * shimmer)
                 }
             }
         }
 
-        // Unavailable: a broken ring.
-        if p.gap > 0 && i % 2 == 1 {
-            opacity *= 1 - p.gap
+        let rest = max(length, 0)
+
+        // The voice as a pseudo-spectrum mapped around the ring: sustained energy over a moving
+        // noise field, a travelling wave (clockwise while CARVIS speaks, anticlockwise while
+        // listening), and a fast sibilance jitter on scattered bars. Onsets arrive as kicks.
+        let gain = p.listen + p.speak
+        if gain > 0 && (sustain > 0 || sibilance > 0) {
+            let field = 0.5 + 0.5 * DialNoise.ring(i, count: count, time: t, cells: 9, rate: 1.4, seed: 5)
+            let direction = p.speak >= p.listen ? -1.0 : 1.0
+            let travel = 0.5 + 0.5 * sin(2 * .pi * 3 * di / Double(count) + direction * 5.5 * t)
+            let scatter = DialNoise.hash(i &* 31 &+ Int(t * 22)) > 0.72 ? 1.0 : 0
+            let energy = sustain * (0.3 + 0.75 * field + 0.35 * travel) + sibilance * scatter * 0.45
+            length += rest * gain * energy * 1.25
+            opacity *= 1 + 0.35 * gain * energy
+        }
+        if gain > 0 && !bursts.isEmpty {
+            let burst = min(bursts.reduce(0) { $0 + $1.energy(at: i, count: count, time: t) }, 1.5)
+            length += max(rest, 8) * gain * burst * 1.3
+            opacity *= 1 + 0.4 * gain * burst
         }
 
-        // Breathing and whole-dial scale.
+        // Unavailable: a broken ring.
+        if p.gap > 0 && i % 2 == 1 { opacity *= 1 - p.gap }
+
+        return RayTarget(rest: rest, length: max(length, 0), opacity: min(max(opacity, 0), 1))
+    }
+
+    /// Places a bar of the given (spring) length: the voice's extension reaches inwards while
+    /// listening and pushes outwards while speaking. The whole dial is scaled by the pose.
+    static func shape(index i: Int, pose p: DialPose, length: Double, rest: Double, opacity: Double,
+                      time t: Double) -> RaySample {
+        let extension_ = max(length - rest, 0)
+        let gain = p.listen + p.speak
+        let inwardShare = gain > 0 ? p.listen / gain * 0.6 : 0
+        var inner = DialGeometry.inner
+        inner -= min(extension_ * inwardShare, 22)
+        inner += extension_ * (gain > 0 ? p.speak / gain : 0) * 0.12
         var scale = p.scale
         if p.breath > 0 && p.breathPeriod > 0 {
-            scale *= 1 + p.breath * sin(2 * .pi * t / p.breathPeriod)
+            scale *= 1 + p.breath * 0.3 * sin(2 * .pi * t / p.breathPeriod)
         }
-        if p.speak > 0 { scale *= 1 + 0.035 * p.speak * level }
-
         let outer = inner + max(length, 0)
         return RaySample(inner: inner * scale, outer: outer * scale, opacity: min(max(opacity, 0), 1))
     }
+
+    /// One bar without springs: the target placed directly (Reduce Motion, tests, first frame).
+    static func sample(index i: Int, pose p: DialPose, time t: Double, level: Double,
+                       thinking: DialThinking? = nil, lockAges: [Double?] = []) -> RaySample {
+        let level = clamp(level)
+        let target = self.target(index: i, pose: p, time: t, voice: VoiceBands(sustain: level), thinking: thinking,
+                                 lockAges: lockAges)
+        return shape(index: i, pose: p, length: target.length, rest: target.rest, opacity: target.opacity, time: t)
+    }
+
+    private static func clamp(_ value: Double) -> Double { min(max(value.isFinite ? value : 0, 0), 1) }
 
     /// Degrees from `degrees` back to `head`, going against the direction of travel (0..<360).
     static func trail(behind head: Double, at degrees: Double) -> Double {
@@ -284,9 +322,12 @@ enum DialField {
         (pose.spin * time).truncatingRemainder(dividingBy: 360)
     }
 
-    /// Convergence squeeze once every step has locked: a single inward breath, 0 afterwards.
-    static func convergence(sinceComplete age: Double?) -> Double {
-        guard let age, age >= 0 else { return 1 }
-        return 1 - 0.05 * exp(-age * 5) * sin(min(age * 10, .pi))
+    /// Convergence once every step has locked: one inward breath that travels around the ring
+    /// (`delay` per bar), 1 before and after.
+    static func convergence(sinceComplete age: Double?, delay: Double = 0) -> Double {
+        guard let age else { return 1 }
+        let local = age - delay
+        guard local >= 0 else { return 1 }
+        return 1 - 0.05 * exp(-local * 5) * sin(min(local * 10, .pi))
     }
 }
