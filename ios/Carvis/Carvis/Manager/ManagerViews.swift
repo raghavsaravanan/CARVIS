@@ -370,10 +370,16 @@ struct ManagerJobRow: View {
                     .foregroundStyle(CarvisColor.text)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                Text([job.roLabel, store.vehicle(job)?.title, assignee].compactMap { $0 }.joined(separator: " · "))
+                Text([job.roLabel, assignee].compactMap { $0 }.joined(separator: " · "))
                     .font(CarvisType.detail)
                     .foregroundStyle(CarvisColor.muted)
                     .lineLimit(2)
+                if let vehicle = store.vehicle(job)?.title {
+                    Label(vehicle, systemImage: CarvisIcon.vehicle)
+                        .font(CarvisType.detail)
+                        .foregroundStyle(CarvisColor.muted)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: CarvisSpace.xs)
             if pending > 0 {
@@ -614,9 +620,7 @@ struct ManagerJobDetailView: View {
             Button(role: .destructive) { confirmCancel = true } label: {
                 Label("Cancel job", systemImage: "xmark.circle")
             }
-            .buttonStyle(CarvisButtonStyle(kind: .quiet))
-            .foregroundStyle(CarvisColor.red)
-            .tint(CarvisColor.red)
+            .buttonStyle(.carvisQuietDestructive)
             .disabled(model.gate.isSending)
             .frame(maxWidth: .infinity)
             .padding(.top, CarvisSpace.l)

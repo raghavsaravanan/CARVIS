@@ -327,8 +327,14 @@ struct CarvisAvatar: View {
     var size: CGFloat = 44
 
     var body: some View {
-        Text(PersonName.initials(name))
-            .font(CarvisFont.ui(size * 0.36, weight: .semibold, relativeTo: .headline))
+        let initials = PersonName.initials(name)
+        Group {
+            if initials == "·" {
+                Image(systemName: "person.fill").font(.system(size: size * 0.4, weight: .medium))
+            } else {
+                Text(initials).font(CarvisFont.ui(size * 0.36, weight: .semibold, relativeTo: .headline))
+            }
+        }
             .foregroundStyle(CarvisColor.text)
             .frame(width: size, height: size)
             .background(CarvisColor.surface2, in: Circle())
@@ -341,7 +347,8 @@ struct CarvisAvatar: View {
 /// Primary (petrol pill), secondary (filled surface pill), quiet (text with icon) and destructive. Each presses in
 /// with a light haptic on touch-down; titles may carry an icon through `Label`.
 struct CarvisButtonStyle: ButtonStyle {
-    enum Kind { case primary, secondary, quiet, destructive, onVoice }
+    enum Kind { case primary, secondary, quiet, quietDestructive, destructive, onVoice }
+    private var quiet: Bool { kind == .quiet || kind == .quietDestructive }
     var kind: Kind = .primary
     /// Full width (the default for primary and secondary); quiet buttons hug their content.
     var expands: Bool?
@@ -351,22 +358,22 @@ struct CarvisButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let pressed = configuration.isPressed
-        let wide = expands ?? (kind != .quiet)
+        let wide = expands ?? (!quiet)
         return configuration.label
             .labelStyle(CarvisButtonLabelStyle())
-            .font(kind == .quiet ? CarvisType.label : CarvisType.button)
+            .font(quiet ? CarvisType.label : CarvisType.button)
             .multilineTextAlignment(.center)
             .foregroundStyle(foreground)
-            .frame(maxWidth: wide ? .infinity : nil, minHeight: kind == .quiet ? 44 : CarvisMetrics.control)
-            .padding(.horizontal, kind == .quiet ? 4 : 20)
+            .frame(maxWidth: wide ? .infinity : nil, minHeight: quiet ? 44 : CarvisMetrics.control)
+            .padding(.horizontal, quiet ? 4 : 20)
             .background {
-                if kind != .quiet {
+                if !quiet {
                     Capsule().fill(background)
                 }
             }
             .contentShape(Capsule())
-            .scaleEffect(pressed && !reduceMotion && kind != .quiet ? Choreography.pressedButtonScale : 1)
-            .opacity(isEnabled ? (pressed ? (kind == .quiet ? 0.5 : 0.88) : 1) : 0.4)
+            .scaleEffect(pressed && !reduceMotion && !quiet ? Choreography.pressedButtonScale : 1)
+            .opacity(isEnabled ? (pressed ? (quiet ? 0.5 : 0.88) : 1) : 0.4)
             .animation(pressed ? .carvisPress : .carvisRelease, value: pressed)
             .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.55), trigger: pressed) { _, new in new }
     }
@@ -376,6 +383,7 @@ struct CarvisButtonStyle: ButtonStyle {
         case .primary, .destructive: CarvisColor.white
         case .secondary: CarvisColor.text
         case .quiet: CarvisColor.muted
+        case .quietDestructive: CarvisColor.red
         case .onVoice: CarvisColor.petrol
         }
     }
@@ -384,7 +392,7 @@ struct CarvisButtonStyle: ButtonStyle {
         switch kind {
         case .primary: CarvisColor.petrol
         case .secondary: CarvisColor.surface2
-        case .quiet: .clear
+        case .quiet, .quietDestructive: .clear
         case .destructive: CarvisColor.red
         case .onVoice: CarvisColor.surface
         }
@@ -408,6 +416,8 @@ extension ButtonStyle where Self == CarvisButtonStyle {
     static var carvisSecondary: CarvisButtonStyle { CarvisButtonStyle(kind: .secondary) }
     static var carvisQuiet: CarvisButtonStyle { CarvisButtonStyle(kind: .quiet) }
     static var carvisDestructive: CarvisButtonStyle { CarvisButtonStyle(kind: .destructive) }
+    /// A text-only destructive action, set apart at the end of a screen; it always asks first.
+    static var carvisQuietDestructive: CarvisButtonStyle { CarvisButtonStyle(kind: .quietDestructive) }
     /// A light pill on the petrol voice surface.
     static var carvisOnVoice: CarvisButtonStyle { CarvisButtonStyle(kind: .onVoice) }
 }
