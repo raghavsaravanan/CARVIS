@@ -127,3 +127,19 @@ test("shop data: X's jobs never replace Y's", async () => {
   await loading;
   assert.deepEqual(p.state.jobs, []);
 });
+
+test("loading states: a view's skeleton gives way only when its own read lands; a stale reply records nothing", async () => {
+  const route = { current: { screen: "team" } };
+  const p = page(route);
+  const loading = p.loader.loadScreen();
+  assert.notEqual(p.state.landed, p.state.view, "loading: not landed");
+  p.switchToY();
+  await p.reply(`/v1/workspaces/${X}/invitations`, { items: [invitation(X)], next_cursor: null });
+  await loading;
+  assert.notEqual(p.state.landed, p.state.view, "X's late reply does not end Y's loading");
+  const loadingY = p.loader.loadScreen();
+  await p.fail(`/v1/workspaces/${Y}/invitations`);
+  await loadingY;
+  assert.equal(p.state.landed, p.state.view, "a failure lands too, so the error shows instead of a skeleton");
+  assert.equal(p.state.failed, p.state.view, "and it is recorded as this view's failed read");
+});

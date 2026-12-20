@@ -16,15 +16,33 @@ dependency, no CDN script.
 | W05 Integrations | The fixed list; nothing claims a connection or a sync | `GET /v1/workspaces/{id}/integrations` |
 | W06 Mobile handoff | "Continue on your iPhone": the job's app link and dashboard link to copy | none |
 
-**Visual system** (UI-W): the Figma frames' exact values (sidebar 222 wide, content 32 from it and 40 from the top,
-18 between blocks, Figma's table columns and row strips, cards with radius 14, buttons 50 high with radius 12) and the
-"CARVIS / Website light" colours. The wordmark is Figma's own vector (`assets/`). Fonts are self-hosted in `fonts/`
-(the OFL files the iPhone app bundles, with their licences): Archivo Medium for headings, Inter for the interface, IBM
-Plex Mono only where characters must line up (an invitation code, a VIN). The page's policy allows them with
-`font-src 'self'`; nothing is loaded from another origin. Times are shown in the browser's locale and time zone
-(`src/time.js`), never as the server's ISO text. W03's "Job activity" is built from the job's own times and its
-observations (`jobTimeline` in `src/manager.js`, as the iPhone app's `JobActivity.timeline`), with no API change. The
-sign-in screen has no Figma frame; it uses the same system with pill buttons.
+**Visual system.** The "CARVIS / Website light" colours, Archivo for headings, Inter for the interface and IBM Plex
+Mono only where characters must line up (a code, a VIN), all self-hosted in `fonts/` (OFL) and allowed by
+`font-src 'self'`. The layout follows the design program's voice-first direction rather than Figma 07's boxes: open
+lists with hairlines instead of table strips, cards only where something is tappable (observations to review, the
+created invitation), line icons drawn in `src/icons.js` (24-unit grid, 1.6 stroke, built with `createElementNS`), status
+chips, initials avatars, and pill buttons. People are shown by display name, or the email's local part tidied
+(`memberName`), never by address. "Simulated data · Not for repair" is the quiet foot of every screen of a simulated
+shop; the shop's label stays in the sidebar and per-row "Simulated" tags stay. The CARVIS dial (`src/dial.js`) is a
+decorative SVG ray ring: large on the sign-in screen (it answers typing, sweeps while CARVIS checks, locks on
+success, contracts on an error) and small in the sidebar (it sweeps while a screen loads or a write is sending).
+W03's "Job activity" is built from the job's own times and its observations (`jobTimeline`), with no API change.
+
+**Motion** (`src/motion.js`, `src/fx.js`): view transitions between screens where the browser has them (a slide
+forward into a job and back out of it, the row's title becoming the job's title, the sidebar pill moving, the sign-in
+dial becoming the sidebar mark), arrival staggers once per view, rolling numbers on the overview, skeletons while a
+screen's data loads (`state.landed` in `src/loader.js`), hover and press states. Writes ask in a modal `<dialog>`
+instead of `window.confirm` (same rules: the safe choice is focused, Escape keeps), and a short toast confirms a
+finished write only after the server answered. With `prefers-reduced-motion` only cross-fades remain and the dial holds
+a still pose per state. Nothing is set through a style attribute: styles change through the CSSOM and the Web
+Animations API, so `style-src 'self'` holds.
+
+**Sign-in.** A two-step screen: the email, then the code, which is the hero. Six digit boxes over one real
+`one-time-code` input (paste and autofill work), growing to eight for 8-digit projects; a pasted or 8-digit code is
+sent at once, a 6- or 7-digit typed code after 650 ms without another digit (`src/codeentry.js`). A refused code shakes
+the boxes and clears them; "Resend code" appears after a 60-second countdown. A short "You're in" plays while the
+account loads. States designed: loading, empty, offline (`navigator.onLine`), a failed read with "Try again", no shop
+to manage, and not available.
 
 Changed from the design on purpose: "Send link to my phone" is left out (CARVIS sends nothing; the manager copies the
 link), "Configure provider" is left out (no provider can be configured in this version), the bay number is not shown
@@ -110,5 +128,5 @@ node --test web/tests/*.test.mjs
 ```
 
 Node's built-in runner, no packages: configuration checks, the page's policy, request building, sign-in requests and session storage,
-refresh and sign-out, error mapping, role gates, labels, the write gate, the link builder, the job activity and the time formatting. `scripts/verify.sh` and
+refresh and sign-out, error mapping, role gates, labels, the write gate, the link builder, the job activity, the time formatting, the code entry, the dial's field, the motion values, names and initials, and the job filters. `scripts/verify.sh` and
 CI's Hygiene job run them. `src/loader.js` holds the reads and drops a reply for a view that is no longer current (another shop, screen or a sign-out); its tests replay both races. `app.js` (the DOM) has no unit tests; it holds no rule of its own.

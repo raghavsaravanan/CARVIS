@@ -54,14 +54,14 @@ test("access from the role alone", () => {
 test("assignee choices: an owner picks members; an admin only itself or nobody", () => {
   const members = [{ user_id: "u1", display_name: "George", email: "g@x" }, { user_id: "u2", display_name: null, email: "t@x" }];
   assert.deepEqual(M.assigneeChoices(M.access("u1", "owner", "real"), members).map((c) => [c.id, c.title]),
-    [[null, "Unassigned"], ["u1", "You"], ["u2", "t@x"]]);
+    [[null, "Unassigned"], ["u1", "You"], ["u2", "T"]]);
   assert.deepEqual(M.assigneeChoices(M.access("u1", "admin", "real"), null).map((c) => c.id), [null, "u1"]);
   assert.deepEqual(M.assigneeChoices(M.access("u1", "admin", "real"), members).map((c) => c.id), [null, "u1"]);
   assert.match(M.assigneeLimitNote(M.access("u1", "admin", "real")), /Only an owner/);
   assert.equal(M.assigneeLimitNote(M.access("u1", "owner", "real")), null);
   assert.equal(M.assigneeText(null, "u1", members), "Unassigned");
   assert.equal(M.assigneeText("u1", "u1", members), "You");
-  assert.equal(M.assigneeText("u2", "u1", members), "t@x");
+  assert.equal(M.assigneeText("u2", "u1", members), "T", "no display name: the email's local part, tidied");
   assert.equal(M.assigneeText("u9", "u1", null), "A technician");
 });
 

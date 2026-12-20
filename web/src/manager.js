@@ -102,8 +102,31 @@ export function assigneeLimitNote(acc) {
     : null;
 }
 
+/** A person's name for the page: the display name, or the email's local part tidied ("tyler.brooks" → "Tyler Brooks"). */
 export function memberName(member) {
-  return member.display_name || member.email || "A technician";
+  return member.display_name || nameFromEmail(member.email) || "A technician";
+}
+
+/**
+ * The local part of an email address, tidied for display: separators become spaces and each word is capitalised. It is
+ * the address, readably, never an invented name; null when there is no usable local part.
+ */
+export function nameFromEmail(email) {
+  if (typeof email !== "string") return null;
+  const at = email.indexOf("@");
+  const local = (at === -1 ? email : email.slice(0, at)).replace(/\+.*$/, "");
+  const words = local.split(/[._\-\s]+/).filter((w) => /[A-Za-z0-9]/.test(w));
+  if (!words.length) return null;
+  return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ");
+}
+
+/** One or two initials for an avatar, from a name ("Tyler Brooks" → "TB", "George" → "G"); "?" when there is none. */
+export function initials(name) {
+  const words = String(name ?? "").trim().split(/\s+/).filter((w) => /[A-Za-z0-9]/.test(w));
+  if (!words.length) return "?";
+  const first = [...words[0]].find((c) => /[A-Za-z0-9]/.test(c)) ?? "";
+  const last = words.length > 1 ? [...words[words.length - 1]].find((c) => /[A-Za-z0-9]/.test(c)) ?? "" : "";
+  return (first + last).toUpperCase() || "?";
 }
 
 /** Who a job is assigned to, in words; never guesses a name it cannot read. */
@@ -136,6 +159,34 @@ export function jobGroups(jobs) {
     completed: jobs.filter((j) => j.status === "completed"),
     cancelled: jobs.filter((j) => !["in_progress", "scheduled", "completed"].includes(j.status)),
   };
+}
+
+/** The Jobs screen's filters, in order, with what each shows. */
+export const JOB_FILTERS = Object.freeze([
+  { id: "all", title: "All" },
+  { id: "inProgress", title: "In progress" },
+  { id: "upcoming", title: "Upcoming" },
+  { id: "completed", title: "Completed" },
+  { id: "cancelled", title: "Cancelled" },
+]);
+
+/** The jobs a filter shows, in the screen's order (in progress, upcoming, completed, cancelled). */
+export function filteredJobs(jobs, filter) {
+  const g = jobGroups(jobs);
+  if (filter in g) return g[filter];
+  return [...g.inProgress, ...g.upcoming, ...g.completed, ...g.cancelled];
+}
+
+/** How many jobs each filter shows. */
+export function filterCounts(jobs) {
+  const g = jobGroups(jobs);
+  return { all: jobs.length, inProgress: g.inProgress.length, upcoming: g.upcoming.length, completed: g.completed.length,
+    cancelled: g.cancelled.length };
+}
+
+/** The colour family of a status chip: live (in progress), waiting (upcoming), done (completed), off (anything else). */
+export function statusTone(status) {
+  return { in_progress: "live", scheduled: "waiting", completed: "done" }[status] ?? "off";
 }
 
 /** Jobs whose observations the overview reads: open ones, at most `limit`, so a big shop is not a request per job. */

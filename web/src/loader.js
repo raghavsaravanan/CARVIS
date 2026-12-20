@@ -3,6 +3,10 @@
 // its first request and drops its reply, success or failure, when it no longer matches. So a slow reply from shop X
 // never lands on shop Y's screen (with Y's controls acting on X's data), and a slow job read never switches the shop
 // back after the manager chose another. Dependencies are injected so the rule is tested without a DOM.
+//
+// For the page's loading states, a read that finishes for the current view records it: `state.landed` is the view whose
+// screen data has arrived (or failed), and `state.failed` the view whose read failed. Until `landed` equals `view` the
+// screen shows its skeleton; a stale reply records nothing.
 
 import { ApiFailure, Paths } from "./api.js";
 import * as M from "./manager.js";
@@ -38,6 +42,12 @@ export function createLoader({ state, call, render, selectWorkspace, currentRout
     if (error.kind === "unauthorized") return; // already signed out, with its message
     state.problem = M.problemFrom(error, operation);
     state.retry = retry;
+    state.failed = state.view;
+  }
+
+  /** The current view's data has arrived (or failed): its skeleton gives way. */
+  function land(view) {
+    if (view === state.view) state.landed = view;
   }
 
   /** The shop's jobs, vehicles (for their names) and, for an owner, members; then the current screen's data. */
@@ -60,6 +70,7 @@ export function createLoader({ state, call, render, selectWorkspace, currentRout
     } catch (error) {
       if (view !== state.view) return;
       show(error, "listJobs", () => loadShop());
+      land(view);
       return render();
     }
     await loadScreen();
@@ -92,6 +103,7 @@ export function createLoader({ state, call, render, selectWorkspace, currentRout
       const operation = { overview: "observations", team: "invitations", integrations: "integrations" }[route.screen];
       show(error, operation ?? "listJobs", () => loadScreen());
     }
+    land(view);
     render();
   }
 
@@ -106,6 +118,8 @@ export function createLoader({ state, call, render, selectWorkspace, currentRout
         if (other && M.dashboardAvailability(other).available) return selectWorkspace(other);
         state.job = null;
         state.problem = { message: "This job is not in a shop you manage here. Open it in the CARVIS iPhone app.", next: "none" };
+        state.failed = view;
+        land(view);
         return render();
       }
       const observations = (await allPages({ path: Paths.observations(job.id) })).items;
@@ -117,6 +131,7 @@ export function createLoader({ state, call, render, selectWorkspace, currentRout
       state.job = null;
       show(error, "readJob", () => openJob(jobID));
     }
+    land(view);
     render();
   }
 

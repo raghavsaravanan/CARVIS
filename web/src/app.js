@@ -1,14 +1,21 @@
 // The dashboard's page: state, rendering and the requests it sends. The rules live in the tested modules (auth,
-// session, api, manager, links, time); this file wires them to the DOM. Text is always set with textContent, never parsed
-// as HTML. Nothing here logs a request, a response or a token.
+// session, api, manager, links, time, codeentry, motion, dial); this file wires them to the DOM. Text is always set
+// with textContent, never parsed as HTML. Nothing here logs a request, a response or a token. Motion is presentation
+// only (fx.js, dial.js): no request waits on an animation except the short "You're in" moment after sign-in, which
+// runs while the account loads.
 
 import defaults from "../config.js";
 import { ApiFailure, Paths, send } from "./api.js";
 import { AuthFailure, isPlausibleEmail, normalizedCode, signInText } from "./auth.js";
+import * as Code from "./codeentry.js";
 import { connectSourcesProblem, resolveConfig } from "./config.js";
+import { DialMark } from "./dial.js";
+import { arrive, confirmDialog, reducedMotion, rollNumbers, toast, transition } from "./fx.js";
+import { icon } from "./icons.js";
 import { appJobLink, parseRoute, routeHash, webJobLink } from "./links.js";
 import * as M from "./manager.js";
 import { MAX_PAGES, PAGE_LIMIT, createLoader } from "./loader.js";
+import { Motion, navDirection, viewKey } from "./motion.js";
 import { Session, SessionEnded } from "./session.js";
 import { dateTimeText, weekdayText, whenText } from "./time.js";
 
@@ -17,8 +24,13 @@ const WORKSPACE_KEY = "carvis.web.workspace";
 const state = {
   config: null,
   session: null,
-  phase: "loading", // loading | signedOut | awaitingCode | busy | choose | ready | unavailable | configProblem
+  // loading | signedOut | awaitingCode | busy | welcome | choose | ready | unavailable | configProblem
+  phase: "loading",
+  signInStep: "email", // email | code: which step the sign-in screen shows (also while busy)
   signInMessage: null,
+  codeSentAt: null, // when the last code was requested (for the resend countdown); in memory only
+  codeRejected: false, // the last code was refused: the boxes shake once
+  resending: false,
   email: "",
   me: null,
   workspaces: [],
@@ -28,16 +40,21 @@ const state = {
   vehicles: new Map(),
   jobs: [],
   jobsTruncated: false,
+  jobFilter: "all",
   observations: {},
   invitations: null,
   integrations: null,
   job: null,
   jobObservations: null,
+  assigneeDraft: null, // {jobID, value}: the assignee picked but not yet saved
   created: null, // a just-created invitation: held in memory until dismissed, never stored
   problem: null,
   retry: null,
   gate: new M.WriteGate(),
   view: 0, // the current view's generation (loader.js): a reply for an older view is dropped
+  landed: -1, // the view whose screen data has arrived (loader.js)
+  failed: -1, // the view whose read failed (loader.js)
+  online: typeof navigator === "undefined" ? true : navigator.onLine !== false,
 };
 
 const root = document.getElementById("app");
@@ -46,7 +63,12 @@ const loader = createLoader({
   state, call: (request) => call(request), render: () => render(),
   selectWorkspace: (workspace) => selectWorkspace(workspace), currentRoute: () => parseRoute(location.hash),
 });
-const { allPages, show, loadShop, loadScreen, openJob } = loader;
+const { allPages, loadShop, loadScreen, openJob } = loader;
+
+// The dial marks: one instance each, moved between renders so their motion never restarts.
+const heroDial = new DialMark({ rays: 96, inner: 35.5, reach: 13.5, stroke: 0.9, className: "dial hero-dial" });
+const brandDial = new DialMark({ rays: 40, inner: 27, reach: 21, stroke: 3.4, className: "dial brand-dial" });
+const loadDial = new DialMark({ rays: 48, inner: 28, reach: 19, stroke: 2.6, className: "dial load-dial" });
 
 // --- elements --------------------------------------------------------------------------------------------------------
 
@@ -58,39 +80,70 @@ function h(tag, props = {}, ...children) {
     else if (name === "class") node.className = value;
     else node.setAttribute(name, value === true ? "" : String(value));
   }
-  for (const child of children.flat()) {
+  for (const child of children.flat(Infinity)) {
     if (child === null || child === undefined || child === false) continue;
     node.append(child instanceof Node ? child : document.createTextNode(String(child)));
   }
   return node;
 }
 
-function button(label, onClick, { kind = "secondary", disabled = false } = {}) {
-  return h("button", { type: "button", class: `button ${kind}`, onClick, disabled: disabled || state.gate.isSending },
-    label);
+/** A button. `iconName` puts a line icon before the label (or after it, for an arrow). */
+function button(label, onClick, { kind = "secondary", disabled = false, iconName = null, trailing = false, fk = null } = {}) {
+  const glyph = iconName ? icon(iconName, { size: 18 }) : null;
+  return h("button", { type: "button", class: `button ${kind}`, onClick, disabled: disabled || state.gate.isSending,
+    "data-fk": fk ?? label }, trailing ? null : glyph, h("span", {}, label), trailing ? glyph : null);
 }
 
-function card(title, ...lines) {
-  return h("section", { class: "card" }, h("h3", {}, title), ...lines);
-}
-
-/** A Figma-style table: a header strip and one strip per row; `kind` picks the column widths (styles.css). */
-function table(headers, rows, kind = "ro-table") {
-  return h("table", { class: kind }, h("colgroup", {}, headers.map(() => h("col", {}))),
-    h("thead", {}, h("tr", {}, headers.map((t) => h("th", { scope: "col" }, t)))), h("tbody", {}, rows));
-}
-
-/** The CARVIS wordmark: Figma's own vector (assets/), white on the sidebar, petrol on the light panels. */
+/** The CARVIS wordmark: Figma's own vector (assets/), white on petrol, petrol on paper. */
 function wordmark(tone = "white") {
   return h("span", { class: "wordmark" },
     h("img", { src: `assets/wordmark-${tone}.svg`, alt: "CARVIS", width: "124.621", height: "15.6317" }));
 }
 
+function avatar(name, { size = "m" } = {}) {
+  return h("span", { class: `avatar ${size}`, "aria-hidden": "true" }, M.initials(name));
+}
+
+function statusChip(status) {
+  return h("span", { class: `chip ${M.statusTone(status)}` }, h("i", { class: "dot", "aria-hidden": "true" }), M.statusTitle(status));
+}
+
+function skeleton(kind = "line") {
+  return h("span", { class: `skeleton ${kind}`, "aria-hidden": "true" });
+}
+
+function pageHead(title, { eyebrow = null, meta = null, actions = null, titleName = null } = {}) {
+  const h1 = h("h1", { tabindex: "-1", class: titleName ? "vt-title" : null }, title);
+  return h("header", { class: "page-head" },
+    h("div", { class: "page-titles" }, eyebrow ? h("p", { class: "eyebrow" }, eyebrow) : null, h1,
+      meta ? h("div", { class: "page-meta" }, meta) : null),
+    actions ? h("div", { class: "page-actions" }, actions) : null);
+}
+
+function section(title, children, { count = null, action = null, className = "" } = {}) {
+  return h("section", { class: `block ${className}` },
+    h("div", { class: "block-head" }, h("h2", {}, title, count !== null ? h("span", { class: "count" }, String(count)) : null), action),
+    children);
+}
+
+/** A designed state (empty, offline, error, unauthorized): an icon, one title, one line, at most one action. */
+function emptyState(iconName, title, line, action = null, tone = "") {
+  return h("div", { class: `state ${tone}`, role: tone === "problem" ? "alert" : null },
+    h("span", { class: "state-icon" }, icon(iconName, { size: 26 })),
+    h("h3", {}, title), line ? h("p", {}, line) : null, action);
+}
+
 function problemBanner() {
-  if (!state.problem) return null;
-  if (state.problem.tone === "notice") return h("p", { class: "notice", role: "status" }, state.problem.message);
-  const retry = state.retry && state.problem.next === "retry" ? button("Try again", state.retry) : null;
-  return h("div", { class: "problem", role: "alert" }, h("p", {}, state.problem.message), retry);
+  if (!state.problem || state.failed === state.view) return null;
+  if (state.problem.tone === "notice") return h("p", { class: "notice", role: "status" }, icon("checkCircle"), state.problem.message);
+  const retry = state.retry && state.problem.next === "retry"
+    ? button("Try again", state.retry, { kind: "secondary small", iconName: "refresh" }) : null;
+  return h("div", { class: "problem", role: "alert" }, icon("alert", { size: 20 }), h("p", {}, state.problem.message), retry);
+}
+
+function offlineBanner() {
+  return state.online ? null : h("p", { class: "offline", role: "status" }, icon("wifiOff"),
+    "You're offline. Nothing is sent until you're back.");
 }
 
 // --- requests --------------------------------------------------------------------------------------------------------
@@ -119,22 +172,33 @@ async function call(request) {
 
 // --- sign-in ---------------------------------------------------------------------------------------------------------
 
-async function sendCode(email) {
+async function sendCode(email, { resend = false } = {}) {
   if (!isPlausibleEmail(email)) {
+    state.email = String(email ?? ""); // kept in the field, to correct
     state.signInMessage = "Enter the email address of your CARVIS account.";
+    heroDial.mode = "error";
     return render();
   }
   state.email = email.trim();
-  state.phase = "busy";
+  if (resend) state.resending = true;
+  else state.phase = "busy";
+  state.signInMessage = null;
+  heroDial.mode = "busy";
   render();
   try {
     await state.session.sendCode(state.email);
     state.phase = "awaitingCode";
-    state.signInMessage = null;
+    state.signInStep = "code";
+    state.codeSentAt = Date.now();
+    state.codeRejected = false;
+    heroDial.mode = "idle";
+    if (resend) toast("New code sent");
   } catch (failure) {
-    state.phase = "signedOut";
+    state.phase = resend ? "awaitingCode" : "signedOut";
     state.signInMessage = signInText(failure instanceof AuthFailure ? failure : null, true);
+    heroDial.mode = "error";
   }
+  state.resending = false;
   render();
 }
 
@@ -145,45 +209,64 @@ async function verify(text) {
     return render();
   }
   state.phase = "busy";
+  state.signInMessage = null;
+  pendingDigits = code;
+  heroDial.mode = "busy";
   render();
   try {
     await state.session.verify(state.email, code);
   } catch (failure) {
     state.phase = "awaitingCode";
+    state.codeRejected = true;
     state.signInMessage = signInText(failure instanceof AuthFailure ? failure : null, false);
+    heroDial.mode = "error";
     return render();
   }
   state.signInMessage = null;
-  await loadAccount();
+  state.codeRejected = false;
+  state.phase = "welcome";
+  heroDial.mode = "success";
+  render();
+  await loadAccount({ welcome: true });
 }
 
 async function signOut(message = null) {
   loader.bump();
   state.gate.reset();
   Object.assign(state, {
-    phase: "signedOut", signInMessage: message, email: "", me: null, workspaces: [], workspace: null, acc: null,
-    members: null, vehicles: new Map(), jobs: [], observations: {}, invitations: null, integrations: null, job: null,
-    jobObservations: null, created: null, problem: null, retry: null,
+    phase: "signedOut", signInStep: "email", signInMessage: message, email: "", codeSentAt: null, codeRejected: false,
+    me: null, workspaces: [], workspace: null, acc: null, members: null, vehicles: new Map(), jobs: [], observations: {},
+    invitations: null, integrations: null, job: null, jobObservations: null, created: null, problem: null, retry: null,
+    assigneeDraft: null, jobFilter: "all",
   });
+  heroDial.mode = "idle";
   await state.session.signOut();
   render();
 }
 
 // --- account and shop ------------------------------------------------------------------------------------------------
 
-async function loadAccount() {
-  state.phase = "loading";
-  render();
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function loadAccount({ welcome = false } = {}) {
+  if (!welcome) {
+    state.phase = "loading";
+    render();
+  }
+  const moment = welcome ? pause(reducedMotion() ? Motion.welcomeReduced : Motion.welcome) : null;
   try {
     state.me = await call({ path: Paths.me() });
     state.workspaces = (await allPages({ path: Paths.workspaces() })).items;
   } catch (error) {
     if (state.phase === "signedOut") return;
     state.phase = "signedOut";
+    state.signInStep = "email";
     state.signInMessage = "CARVIS is unavailable right now. Try again shortly.";
     await state.session.signOut();
     return render();
   }
+  if (moment) await moment;
+  if (state.phase === "signedOut") return;
   const saved = sessionStorage.getItem(WORKSPACE_KEY);
   const available = state.workspaces.filter((w) => M.dashboardAvailability(w).available);
   const chosen = available.find((w) => w.id === saved) ?? (available.length === 1 ? available[0] : null);
@@ -197,7 +280,7 @@ async function selectWorkspace(workspace) {
   loader.bump();
   state.gate.reset();
   Object.assign(state, { workspace, created: null, problem: null, retry: null, job: null, jobObservations: null,
-    invitations: null, integrations: null, members: null, observations: {} });
+    invitations: null, integrations: null, members: null, observations: {}, assigneeDraft: null, jobFilter: "all" });
   if (!availability.available) {
     state.phase = "unavailable";
     return render();
@@ -219,8 +302,8 @@ function chooseShop() {
 
 // --- writes (one at a time, never resent by themselves) --------------------------------------------------------------
 
-async function write(name, operation, request, { confirmText, onDone, onReload }) {
-  if (confirmText && !window.confirm(confirmText)) return;
+async function write(name, operation, request, { confirm, onDone, onReload, done }) {
+  if (confirm && !(await confirmDialog(confirm))) return;
   if (!state.gate.begin(name)) return;
   state.problem = null;
   state.retry = null;
@@ -229,15 +312,19 @@ async function write(name, operation, request, { confirmText, onDone, onReload }
     const result = await call(request);
     if (!state.gate.succeed(name)) return;
     await onDone(result);
+    if (done) toast(done);
   } catch (error) {
     if (error instanceof ApiFailure && error.kind === "unauthorized") return;
     const problem = M.problemFrom(error instanceof ApiFailure ? error : new ApiFailure({ kind: "malformed" }), operation);
     if (!state.gate.fail(name, problem)) return;
     state.problem = problem;
     // "Try again" sends the same request once more, on the manager's press, without asking again.
-    state.retry = state.gate.canRetry(name) ? () => write(name, operation, request, { onDone, onReload }) : null;
+    state.retry = state.gate.canRetry(name) ? () => write(name, operation, request, { onDone, onReload, done }) : null;
     if (problem.next === "reload" && onReload) await onReload();
-    if (problem.next === "leave") location.hash = "#/jobs";
+    if (problem.next === "leave") {
+      toast(problem.message, "problem"); // the next screen clears the banner, so the reason stays visible here
+      location.hash = "#/jobs";
+    }
   }
   render();
 }
@@ -251,30 +338,40 @@ function assign(job, assigneeID) {
   const name = assigneeID ? M.assigneeText(assigneeID, state.acc.userID, state.members) : "nobody";
   write(`job:${job.id}`, "assign", { method: "PATCH", path: Paths.job(job.id),
     body: { version: job.version, assignee_user_id: assigneeID } }, {
-    confirmText: assigneeID ? `Assign “${job.title}” to ${name}?` : `Unassign “${job.title}”?`,
-    onDone: async (updated) => replaceJob(updated),
+    confirm: assigneeID
+      ? { title: `Assign to ${name}?`, body: [M.jobTitle(job)], action: "Assign" }
+      : { title: "Unassign this job?", body: [M.jobTitle(job)], action: "Unassign" },
+    onDone: async (updated) => {
+      replaceJob(updated);
+      state.assigneeDraft = null;
+    },
     onReload: () => openJob(job.id),
+    done: assigneeID ? `Assigned to ${name}` : "Unassigned",
   });
 }
 
 function cancelJob(job) {
   write(`job:${job.id}`, "cancel", { method: "PATCH", path: Paths.job(job.id),
     body: { version: job.version, status: "cancelled" } }, {
-    confirmText: `Cancel “${job.title}”? A cancelled job cannot be started or completed.`,
+    confirm: { title: "Cancel this job?", body: [M.jobTitle(job), "A cancelled job cannot be started or completed."],
+      action: "Cancel job", tone: "danger" },
     onDone: async (updated) => replaceJob(updated),
     onReload: () => openJob(job.id),
+    done: "Job cancelled",
   });
 }
 
 function acknowledge(observation) {
   write(`observation:${observation.id}`, "acknowledge", { method: "POST", path: Paths.acknowledge(observation.id) }, {
-    confirmText: `Acknowledge this observation?\n\n${M.AUTHORIZATION_NOTE}`,
+    confirm: { title: "Acknowledge this observation?", body: [M.observationText(observation), M.AUTHORIZATION_NOTE],
+      action: "Acknowledge" },
     onDone: async (updated) => {
       const swap = (list) => list?.map((o) => (o.id === updated.id ? updated : o));
       state.jobObservations = swap(state.jobObservations);
       for (const id of Object.keys(state.observations)) state.observations[id] = swap(state.observations[id]);
     },
     onReload: () => loadScreen(),
+    done: "Acknowledged",
   });
 }
 
@@ -282,7 +379,8 @@ function createInvitation() {
   const ws = state.workspace;
   // No Idempotency-Key exists for this route, so it is never resent: an unanswered create may have made one.
   write(`invite:${ws.id}`, "invite", { method: "POST", path: Paths.invitations(ws.id) }, {
-    confirmText: `Create an invitation to ${ws.name}?\n\n${M.invitationScope(state.acc.kind, ws.name)}`,
+    confirm: { title: `Invite a technician to ${ws.name}?`, body: [M.invitationScope(state.acc.kind, ws.name)],
+      action: "Create invitation" },
     onDone: async (created) => {
       state.created = created;
       state.invitations = [created, ...(state.invitations ?? []).filter((i) => i.id !== created.id)];
@@ -299,280 +397,567 @@ function createInvitation() {
 
 function revoke(invitation) {
   write(`invitation:${invitation.id}`, "revoke", { method: "DELETE", path: Paths.invitation(invitation.id) }, {
-    confirmText: "Revoke this invitation? It will stop working at once.",
+    confirm: { title: "Revoke this invitation?", body: ["It will stop working at once."], action: "Revoke",
+      tone: "danger" },
     onDone: async (updated) => {
       state.invitations = state.invitations.map((i) => (i.id === updated.id ? updated : i));
     },
     onReload: () => loadScreen(),
+    done: "Invitation revoked",
   });
 }
 
-// --- screens ---------------------------------------------------------------------------------------------------------
+function copy(text, what) {
+  if (!navigator.clipboard?.writeText) {
+    toast("Copying isn't available here. Select the link and copy it.", "problem");
+    return;
+  }
+  navigator.clipboard.writeText(text).then(() => toast(`${what} copied`),
+    () => toast("Copying isn't available here. Select the link and copy it.", "problem"));
+}
+
+// --- sign-in screens -------------------------------------------------------------------------------------------------
+
+let codeTimer = null;
+let countdownTimer = null;
+let pendingDigits = ""; // the code being checked, so its boxes stay filled while CARVIS checks it
+
+function clearSignInTimers() {
+  clearTimeout(codeTimer);
+  clearInterval(countdownTimer);
+  codeTimer = null;
+  countdownTimer = null;
+}
+
+/** The hero side of the sign-in screens: petrol, the big dial with the wordmark inside it. */
+function authStage(caption) {
+  return h("section", { class: "auth-stage", "aria-hidden": "true" },
+    h("div", { class: "hero" }, heroDial.attach(), h("span", { class: "hero-mark" }, wordmark("white"))),
+    h("p", { class: "stage-caption" }, caption));
+}
+
+function signInMessage() {
+  return state.signInMessage
+    ? h("p", { class: "field-problem", role: "alert" }, icon("alert", { size: 16 }), state.signInMessage) : null;
+}
+
+function emailStep() {
+  const busy = state.phase === "busy";
+  const input = h("input", { id: "email", name: "email", type: "email", autocomplete: "email", required: true,
+    value: state.email, placeholder: "you@shop.com", "aria-invalid": state.signInMessage ? "true" : null,
+    "aria-describedby": state.signInMessage ? "signin-problem" : null, disabled: busy,
+    onInput: () => { heroDial.mode = "listen"; heroDial.pulse(0.45); },
+    onFocus: () => { if (heroDial.mode !== "busy") heroDial.mode = "listen"; },
+    onBlur: () => { if (heroDial.mode === "listen") heroDial.mode = "idle"; } });
+  const message = signInMessage();
+  if (message) message.id = "signin-problem";
+  return h("form", { class: "auth-form", novalidate: true, onSubmit: (event) => {
+    event.preventDefault();
+    if (!busy) sendCode(input.value);
+  } },
+  h("h1", { tabindex: "-1" }, "Sign in"),
+  h("p", { class: "lede" }, "We'll email you a sign-in code."),
+  h("label", { for: "email" }, "Work email"),
+  h("div", { class: "field" }, icon("mail", { size: 18 }), input),
+  message,
+  h("button", { type: "submit", class: `button primary full ${busy ? "is-busy" : ""}`, disabled: busy, "data-fk": "send" },
+    busy ? h("span", { class: "spinner", "aria-hidden": "true" }) : null,
+    h("span", {}, busy ? "Sending…" : "Email me a code"), busy ? null : icon("arrowRight", { size: 18 })),
+  h("p", { class: "fine" }, "Your shop owner sets up your account."));
+}
+
+function codeStep() {
+  const busy = state.phase === "busy";
+  let digits = busy ? pendingDigits : "";
+  const boxes = h("div", { class: "code-boxes", "aria-hidden": "true" });
+  const input = h("input", { id: "code", name: "code", class: "code-input", inputmode: "numeric", autocomplete: "one-time-code",
+    maxlength: String(Code.MAX_DIGITS), pattern: "[0-9]*", disabled: busy, value: digits, "aria-describedby": "code-help",
+    "aria-invalid": state.codeRejected ? "true" : null });
+  const paint = (focused = document.activeElement === input) => {
+    const count = Code.boxCount(digits);
+    const caret = Code.caretBox(digits);
+    const cells = [];
+    for (let i = 0; i < count; i += 1) {
+      const filled = i < digits.length;
+      cells.push(h("span", { class: `box${filled ? " filled" : ""}${focused && !busy && i === caret && digits.length < Code.MAX_DIGITS && !(filled && i === count - 1) ? " caret" : ""}` },
+        filled ? digits[i] : ""));
+    }
+    boxes.replaceChildren(...cells);
+  };
+  let pasted = false;
+  input.addEventListener("paste", () => { pasted = true; });
+  input.addEventListener("input", (event) => {
+    const before = digits;
+    digits = Code.digitsIn(input.value);
+    input.value = digits;
+    const jumped = digits.length - before.length > 1;
+    const fromPaste = pasted || jumped || event.inputType === "insertFromPaste";
+    pasted = false;
+    heroDial.mode = "listen";
+    heroDial.pulse(fromPaste ? 1 : 0.5);
+    if (state.signInMessage) {
+      state.signInMessage = null;
+      const old = document.querySelector(".auth-form .field-problem");
+      if (old) old.remove();
+    }
+    paint(true);
+    clearTimeout(codeTimer);
+    const delay = Code.submitDelay(digits, { pasted: fromPaste });
+    if (delay !== null) codeTimer = setTimeout(() => verify(digits), delay);
+  });
+  input.addEventListener("focus", () => paint(true));
+  input.addEventListener("blur", () => paint(false));
+  paint(false);
+
+  const resend = h("p", { class: "resend", id: "resend" });
+  const paintResend = () => {
+    const left = Code.resendLeft(state.codeSentAt, Date.now());
+    if (left > 0 || state.resending) {
+      resend.replaceChildren(state.resending ? "Sending a new code…" : `Resend code in ${Code.countdownText(left)}`);
+      return;
+    }
+    clearInterval(countdownTimer);
+    resend.replaceChildren(h("button", { type: "button", class: "link-button", "data-fk": "resend",
+      onClick: () => sendCode(state.email, { resend: true }) }, icon("refresh", { size: 16 }), "Resend code"));
+  };
+  paintResend();
+  countdownTimer = setInterval(paintResend, 1000);
+
+  return h("form", { class: `auth-form${state.codeRejected ? " rejected" : ""}`, novalidate: true, onSubmit: (event) => {
+    event.preventDefault();
+    clearTimeout(codeTimer);
+    if (!busy) verify(digits);
+  } },
+  h("button", { type: "button", class: "link-button back", "data-fk": "change-email", onClick: () => {
+    clearSignInTimers();
+    Object.assign(state, { phase: "signedOut", signInStep: "email", signInMessage: null, codeRejected: false });
+    heroDial.mode = "idle";
+    render();
+  } }, icon("arrowLeft", { size: 16 }), "Change email"),
+  h("h1", { tabindex: "-1" }, "Enter your code"),
+  h("p", { class: "lede" }, "Sent to ", h("strong", {}, Code.maskedEmail(state.email))),
+  h("label", { for: "code", class: "visually-hidden" }, "Sign-in code from the email"),
+  h("div", { class: `code${busy ? " checking" : ""}` }, boxes, input),
+  busy ? h("p", { class: "checking-line", role: "status" }, h("span", { class: "spinner", "aria-hidden": "true" }), "Checking…")
+    : signInMessage(),
+  resend,
+  h("p", { class: "fine", id: "code-help" }, "The link in the email opens the CARVIS iPhone app."));
+}
 
 function signInScreen() {
-  const awaiting = state.phase === "awaitingCode";
-  const busy = state.phase === "busy";
-  const input = awaiting
-    ? h("input", { id: "code", name: "code", inputmode: "numeric", autocomplete: "one-time-code", required: true })
-    : h("input", { id: "email", name: "email", type: "email", autocomplete: "email", required: true, value: state.email });
-  const form = h("form", {
-    class: "signin",
-    onSubmit: (event) => {
-      event.preventDefault();
-      if (busy) return;
-      if (awaiting) verify(input.value);
-      else sendCode(input.value);
-    },
-  },
-  h("label", { for: input.id }, awaiting ? "Code from the email" : "Email address"), input,
-  h("button", { type: "submit", class: "button primary", disabled: busy }, busy ? "Please wait…" : awaiting ? "Sign in" : "Email me a code"));
-  return h("main", { class: "centered" },
-    h("div", { class: "panel" },
-      wordmark("petrol"),
-      h("h1", {}, "Manager dashboard"),
-      h("p", { class: "muted" }, awaiting
-        ? `Type the code from the email CARVIS sent to ${state.email}. The link in that email is for the CARVIS iPhone app, not this page.`
-        : "Sign in with the email address of your CARVIS account. CARVIS emails you a code to type here. Accounts are set up for you; this page creates none."),
-      state.signInMessage ? h("p", { class: "problem", role: "alert" }, state.signInMessage) : null,
-      form,
-      awaiting ? button("Use another address", () => { state.phase = "signedOut"; state.signInMessage = null; render(); }) : null));
+  const code = state.signInStep === "code";
+  return h("main", { class: "auth" },
+    authStage("Manager dashboard"),
+    h("section", { class: "auth-panel" },
+      h("div", { class: "auth-slot", "data-step": code ? "code" : "email" }, code ? codeStep() : emailStep())));
+}
+
+function welcomeScreen() {
+  return h("main", { class: "auth welcome" },
+    authStage("Manager dashboard"),
+    h("section", { class: "auth-panel" },
+      h("div", { class: "auth-slot welcome-slot", role: "status" },
+        h("span", { class: "welcome-check" }, icon("check", { size: 30 })),
+        h("h1", { tabindex: "-1" }, "You're in"),
+        h("p", { class: "lede" }, "Opening your shop…"))));
+}
+
+function loadingScreen() {
+  loadDial.mode = "busy";
+  return h("main", { class: "centered" }, h("div", { class: "loading-mark" }, loadDial.attach(),
+    h("p", { class: "visually-hidden", role: "status" }, "Loading")));
+}
+
+function paperPanel(...children) {
+  return h("main", { class: "centered paper" }, h("div", { class: "panel" },
+    h("div", { class: "panel-brand" }, brandDial.attach(), wordmark("petrol")), ...children));
 }
 
 function chooseScreen() {
+  const none = !state.workspaces.some((w) => M.dashboardAvailability(w).available);
   const rows = state.workspaces.map((w) => {
     const availability = M.dashboardAvailability(w);
     const label = M.shopLabel(M.shopKind(w));
-    return h("li", { class: "choice" },
-      h("div", {}, h("strong", {}, w.name), label ? h("span", { class: "badge" }, label) : null,
-        h("p", { class: "muted" }, w.kind === "personal" ? "Personal workspace" : M.roleTitle(w.role)),
-        availability.available ? null : h("p", { class: "muted" }, availability.message)),
-      availability.available ? button("Open", () => selectWorkspace(w), { kind: "primary" }) : h("span", { class: "muted" }, "Not available"));
+    const body = [h("span", { class: "choice-icon" }, icon(w.kind === "personal" ? "user" : "shop", { size: 20 })),
+      h("span", { class: "choice-text" }, h("strong", {}, w.name),
+        h("span", { class: "muted" }, [w.kind === "personal" ? "Personal workspace" : M.roleTitle(w.role), label].filter(Boolean).join(" · "))),
+      availability.available ? icon("chevronRight", { size: 18, className: "icon chevron" }) : h("span", { class: "muted small" }, "Not available")];
+    return h("li", { "data-arrive": "" }, availability.available
+      ? h("button", { type: "button", class: "choice", onClick: () => selectWorkspace(w), "data-fk": `shop-${w.id}` }, body)
+      : h("div", { class: "choice disabled", title: availability.message }, body));
   });
-  const none = !state.workspaces.some((w) => M.dashboardAvailability(w).available);
-  return h("main", { class: "centered" },
-    h("div", { class: "panel wide" },
-      wordmark("petrol"),
-      h("h1", {}, "Choose a shop"),
-      none ? h("p", { class: "problem", role: "status" }, "Not available. The manager dashboard is for a shop's owners and managers, and none of your workspaces is one you manage.") : null,
-      h("ul", { class: "choices" }, rows),
-      button("Sign out", () => signOut())));
+  return paperPanel(
+    h("h1", { tabindex: "-1" }, "Choose a shop"),
+    none ? emptyState("lock", "No shop to manage", "The dashboard is for a shop's owners and managers. Your jobs are in the CARVIS iPhone app.") : null,
+    h("ul", { class: "choices" }, rows),
+    h("button", { type: "button", class: "link-button", onClick: () => signOut(), "data-fk": "sign-out" }, icon("signOut", { size: 16 }), "Sign out"));
 }
 
 function unavailableScreen() {
-  return h("main", { class: "centered" },
-    h("div", { class: "panel" },
-      wordmark("petrol"),
-      h("h1", {}, "Not available"),
-      h("p", {}, M.dashboardAvailability(state.workspace).message),
-      h("div", { class: "row" }, button("Choose another shop", chooseShop), button("Sign out", () => signOut()))));
+  return paperPanel(
+    emptyState("lock", "Not available", M.dashboardAvailability(state.workspace).message.replace(/^Not available\.\s*/, "")),
+    h("div", { class: "row" }, button("Choose another shop", chooseShop, { kind: "primary" }), button("Sign out", () => signOut())));
 }
+
+// --- the dashboard ---------------------------------------------------------------------------------------------------
+
+const NAV = [["overview", "Overview", "overview"], ["jobs", "Jobs", "jobs"], ["team", "Team", "team"],
+  ["integrations", "Integrations", "integrations"], ["settings", "Settings", "settings"]];
 
 function sidebar(route) {
   const ws = state.workspace;
   const label = M.shopLabel(state.acc.kind);
-  const nav = [["overview", "Overview"], ["jobs", "Jobs"], ["team", "Team"], ["integrations", "Integrations"], ["settings", "Settings"]];
   const current = route.screen === "job" || route.screen === "handoff" ? "jobs" : route.screen;
-  const who = state.me?.display_name || state.me?.email || "Signed in";
+  const who = state.me?.display_name || M.nameFromEmail(state.me?.email) || "Signed in";
   return h("aside", { class: "sidebar" },
-    wordmark("white"),
-    h("p", { class: "shop" }, ws.name),
-    h("p", { class: "shop-kind" }, label ?? "Shop"),
-    h("nav", { "aria-label": "Dashboard" }, nav.map(([screen, title]) =>
+    h("a", { class: "brand", href: routeHash({ screen: "overview" }), "aria-label": "CARVIS overview" },
+      brandDial.attach(), wordmark("white")),
+    h("div", { class: "shop" }, h("p", { class: "shop-name" }, ws.name),
+      label ? h("p", { class: "shop-kind" }, label) : null),
+    h("nav", { "aria-label": "Dashboard" }, NAV.map(([screen, title, glyph]) =>
       h("a", { href: routeHash({ screen }), class: current === screen ? "current" : null,
-        "aria-current": current === screen ? "page" : null }, title))),
-    h("p", { class: "who" }, `${who} · ${M.roleTitle(ws.role)}`));
+        "aria-current": current === screen ? "page" : null },
+      current === screen ? h("span", { class: "nav-pill", "aria-hidden": "true" }) : null,
+      icon(glyph, { size: 19 }), h("span", {}, title)))),
+    h("div", { class: "who" }, avatar(who), h("span", { class: "who-text" }, h("strong", {}, who),
+      h("span", {}, M.roleTitle(ws.role)))));
 }
 
-function header(title, subtitle) {
-  return [h("h1", {}, title), subtitle ? h("p", { class: "subtitle" }, subtitle) : null];
-}
-
+/** The safety label, once per screen, quietly at the foot (only where simulated data shows). */
 function simulatedNote() {
   return M.isSimulated(state.acc.kind)
-    ? h("p", { class: "simulated", role: "note" }, `${M.shopLabel(state.acc.kind)}. ${M.SIMULATED_NOTE}`) : null;
+    ? h("footer", { class: "sim-note", role: "note" }, h("i", { class: "dot", "aria-hidden": "true" }),
+      h("span", {}, "Simulated data · Not for repair"), h("span", { class: "sim-more" }, M.SIMULATED_NOTE.replace(/^Simulated data\.\s*/, "")))
+    : null;
 }
 
-function jobRow(job) {
-  return h("tr", { class: "linked" },
-    h("td", {}, h("a", { class: "row-link", href: routeHash({ screen: "job", jobID: job.id }) }, M.jobTitle(job))),
-    h("td", {}, M.vehicleText(state.vehicles.get(job.vehicle_id))),
-    h("td", {}, M.assigneeText(job.assignee_user_id, state.acc.userID, state.members)),
-    h("td", {}, M.statusTitle(job.status), job.simulated ? h("span", { class: "badge" }, "Simulated") : null));
+const loading = () => state.landed !== state.view;
+const readFailed = () => state.failed === state.view && state.problem !== null;
+
+/** A failed read, as a designed state in place of the screen's content. */
+function failedState() {
+  const p = state.problem;
+  const retry = state.retry && p.next === "retry"
+    ? button("Try again", state.retry, { kind: "primary", iconName: "refresh" }) : null;
+  if (!state.online) return emptyState("wifiOff", "You're offline", "Connect to the internet, then try again.", retry, "problem");
+  if (p.next === "retry") return emptyState("wifiOff", "CARVIS can't be reached", p.message, retry, "problem");
+  return emptyState("alert", "Couldn't load this", p.message,
+    h("a", { class: "button secondary", href: routeHash({ screen: "overview" }) }, "Back to overview"), "problem");
 }
 
-function jobTable(jobs, empty, assigneeHeader) {
-  if (!jobs.length) return h("p", { class: "muted" }, empty);
-  return table(["Repair order", "Vehicle", assigneeHeader, "Status"], jobs.map(jobRow));
+function vehicleName(job) {
+  return M.vehicleText(state.vehicles.get(job.vehicle_id));
+}
+
+function jobRow(job, { assignee = true } = {}) {
+  const who = M.assigneeText(job.assignee_user_id, state.acc.userID, state.members);
+  const href = routeHash({ screen: "job", jobID: job.id });
+  return h("tr", { class: "linked", "data-arrive": "" },
+    h("td", { class: "cell-job" }, h("a", { class: "row-link", href, "data-job": job.id, "data-fk": href,
+      onClick: (event) => {
+        // The row's title becomes the job page's title (a view transition between them).
+        const title = event.currentTarget.querySelector(".job-name");
+        if (title) title.classList.add("vt-title");
+      } },
+    h("span", { class: "job-name" }, job.title), job.reference ? h("span", { class: "job-ref" }, `RO ${job.reference}`) : null)),
+    h("td", {}, h("span", { class: "with-icon", title: vehicleName(job) }, icon("car", { size: 17 }), h("span", {}, vehicleName(job)))),
+    assignee ? h("td", {}, job.assignee_user_id
+      ? h("span", { class: "person" }, avatar(who, { size: "s" }), who)
+      : h("span", { class: "muted" }, "Unassigned")) : null,
+    h("td", { class: "cell-status" }, statusChip(job.status), job.simulated ? h("span", { class: "tag" }, "Simulated") : null,
+      icon("chevronRight", { size: 18, className: "icon chevron" })));
+}
+
+function jobTable(jobs, { empty, assigneeHeader = "Technician" }) {
+  if (loading()) return skeletonTable(4);
+  if (!jobs.length) return empty;
+  return h("table", { class: "list" },
+    h("thead", {}, h("tr", {}, ["Job", "Vehicle", assigneeHeader, "Status"].map((t) => h("th", { scope: "col" }, t)))),
+    h("tbody", {}, jobs.map((j) => jobRow(j))));
+}
+
+function skeletonTable(rows) {
+  return h("div", { class: "skeleton-list", "aria-hidden": "true" },
+    Array.from({ length: rows }, (_, i) => h("div", { class: "skeleton-row" }, skeleton(`w${(i % 3) + 1}`), skeleton("w2"),
+      skeleton("w3"), skeleton("pill"))));
+}
+
+function stat(key, value, label, glyph, { tone = "" } = {}) {
+  return h("div", { class: `stat ${tone}`, "data-arrive": "" },
+    loading() ? skeleton("number") : h("strong", { "data-roll": key }, String(value)),
+    h("span", { class: "stat-label" }, icon(glyph, { size: 16 }), label));
 }
 
 function overviewScreen() {
   const o = M.overview(state.jobs, state.observations);
   const groups = M.jobGroups(state.jobs);
-  const sim = M.isSimulated(state.acc.kind);
+  const active = [...groups.inProgress, ...groups.upcoming];
+  const attention = loading() ? h("div", { class: "skeleton-list" }, h("div", { class: "skeleton-card" }, skeleton("w1"), skeleton("w3")))
+    : o.attention.length
+      ? h("ul", { class: "attention" }, o.attention.map(({ job, observation }) => h("li", { "data-arrive": "" },
+        h("a", { class: "attention-item", href: routeHash({ screen: "job", jobID: job.id }) },
+          h("span", { class: "attention-icon" }, icon("flag", { size: 18 })),
+          h("span", { class: "attention-text" }, h("strong", { class: "clamp" }, M.observationText(observation)),
+            h("span", { class: "muted" }, [M.assigneeText(observation.author_user_id, state.acc.userID, state.members),
+              whenText(observation.created_at), job.reference ? `RO ${job.reference}` : job.title].join(" · "))),
+          icon("chevronRight", { size: 18, className: "icon chevron" })))))
+      : h("p", { class: "calm" }, icon("checkCircle", { size: 18 }), "Nothing waiting for review.");
   return [
-    ...header("Shop overview", `${weekdayText()} · ${state.workspace.name}${sim ? " · Simulated workspace" : ""}`),
-    h("div", { class: "stats" },
-      h("div", { class: "stat" }, h("strong", {}, String(o.inProgress)), h("span", {}, "Jobs in progress")),
-      h("div", { class: "stat" }, h("strong", {}, String(o.attention.length)), h("span", {}, "Needs review")),
-      h("div", { class: "stat" }, h("strong", {}, String(o.completed)), h("span", {}, "Completed"))),
-    h("h2", {}, "Needs attention"),
-    o.attention.length
-      ? o.attention.map(({ job, observation }) => h("a", { class: "card", href: routeHash({ screen: "job", jobID: job.id }) },
-        h("h3", { class: "title-clamp" }, `${M.observationText(observation)} · ${job.reference ? `RO ${job.reference}` : job.title}`),
-        h("p", {}, `${M.assigneeText(observation.author_user_id, state.acc.userID, state.members)} reported an observation at ${whenText(observation.created_at)}. Review it before authorizing additional work.`),
-        h("p", { class: "accent" }, "Awaiting review")))
-      : h("p", { class: "muted" }, "No observation is waiting for review in the open jobs."),
-    h("h2", {}, "Active jobs"),
-    jobTable([...groups.inProgress, ...groups.upcoming], "No job is in progress or upcoming.", "Technician"),
-    simulatedNote(),
+    pageHead("Shop overview", { eyebrow: weekdayText() }),
+    h("div", { class: "stats", role: "group", "aria-label": "Today at a glance" },
+      stat("inProgress", o.inProgress, "In progress", "play"),
+      stat("review", o.attention.length, "Needs review", "flag", { tone: o.attention.length ? "attn" : "" }),
+      stat("completed", o.completed, "Completed", "checkCircle")),
+    section("Needs review", attention, { count: loading() ? null : o.attention.length }),
+    section("Active jobs", jobTable(active, {
+      empty: h("p", { class: "calm" }, icon("inbox", { size: 18 }), "No job in progress or upcoming."),
+    }), { count: loading() ? null : active.length,
+      action: h("a", { class: "text-link", href: routeHash({ screen: "jobs" }) }, "All jobs", icon("arrowRight", { size: 16 })) }),
   ];
 }
 
 function jobsScreen() {
-  const g = M.jobGroups(state.jobs);
-  const sim = M.isSimulated(state.acc.kind);
+  const counts = M.filterCounts(state.jobs);
+  const filter = M.JOB_FILTERS.some((f) => f.id === state.jobFilter) ? state.jobFilter : "all";
+  const jobs = M.filteredJobs(state.jobs, filter);
+  const filters = h("div", { class: "filters", role: "group", "aria-label": "Show" }, M.JOB_FILTERS
+    .filter((f) => f.id === "all" || counts[f.id] > 0 || f.id === filter)
+    .map((f) => h("button", { type: "button", class: `filter${f.id === filter ? " on" : ""}`, "aria-pressed": String(f.id === filter),
+      "data-fk": `filter-${f.id}`, onClick: () => { state.jobFilter = f.id; render({ arrive: true }); } },
+    f.title, loading() ? null : h("span", { class: "count" }, String(counts[f.id])))));
   return [
-    ...header("Repair orders", `All jobs · ${state.workspace.name}${sim ? " · Simulated data" : ""}`),
+    pageHead("Repair orders", { eyebrow: loading() ? null : `${counts.all} ${counts.all === 1 ? "job" : "jobs"}` }),
+    state.jobs.length || loading() ? filters : null,
     state.jobsTruncated ? h("p", { class: "muted" }, `Only the first ${PAGE_LIMIT * MAX_PAGES} jobs are shown.`) : null,
-    jobTable([...g.inProgress, ...g.upcoming, ...g.completed, ...g.cancelled], "This shop has no jobs yet.", "Assigned to"),
-    h("p", { class: "muted" }, "New jobs are started from the CARVIS iPhone app. Assign or cancel a job from its page."),
-    simulatedNote(),
+    jobTable(jobs, {
+      assigneeHeader: "Assigned to",
+      empty: state.jobs.length
+        ? h("p", { class: "calm" }, icon("inbox", { size: 18 }), "No job here.")
+        : emptyState("jobs", "No jobs yet", "Jobs start from the CARVIS iPhone app."),
+    }),
+    state.jobs.length ? h("p", { class: "hint" }, icon("phone", { size: 16 }), "New jobs start in the CARVIS iPhone app.") : null,
   ];
 }
+
+const TIMELINE_ICON = { created: "plus", started: "play", observation: "flag", acknowledged: "checkCircle", completed: "check" };
 
 function timelineItem(item, acc) {
   const o = item.observation;
-  return h("li", { class: "event" },
-    h("h3", {}, `${whenText(item.at)} · ${item.title}`),
-    item.detail ? h("p", { class: item.kind === "completed" ? "quote" : null }, item.detail) : null,
-    item.accent ? h("p", { class: "accent" }, item.accent) : null,
-    o && !o.acknowledged_by && acc.canAcknowledge
-      ? button(state.gate.inFlight === `observation:${o.id}` ? "Acknowledging…" : "Acknowledge", () => acknowledge(o))
-      : null);
+  const needsReview = o && !o.acknowledged_by;
+  return h("li", { class: `event ev-${item.kind}${needsReview ? " review" : ""}`, "data-arrive": "" },
+    h("span", { class: "event-node" }, icon(TIMELINE_ICON[item.kind] ?? "clock", { size: 15 })),
+    h("div", { class: "event-body" },
+      h("p", { class: "event-time" }, whenText(item.at)),
+      h("h3", { class: item.kind === "observation" ? "quote" : null }, item.title),
+      // The completion summary is shown once, above the activity, not again in its event.
+      item.detail && item.kind !== "completed" ? h("p", {}, item.detail) : null,
+      item.accent ? h("span", { class: "chip waiting" }, item.accent) : null,
+      needsReview && acc.canAcknowledge
+        ? button(state.gate.inFlight === `observation:${o.id}` ? "Acknowledging…" : "Acknowledge", () => acknowledge(o),
+          { kind: "secondary small", iconName: "check", fk: `ack-${o.id}` })
+        : null));
 }
 
 function jobScreen() {
-  const job = state.job;
-  if (!job) return header("Job", null);
-  const vehicle = state.vehicles.get(job.vehicle_id);
+  const route = parseRoute(location.hash);
+  const fresh = state.job && state.job.id === route.jobID && !loading() ? state.job : null;
+  const known = fresh ?? state.jobs.find((j) => j.id === route.jobID) ?? null;
+  const back = h("a", { class: "back-link", href: routeHash({ screen: "jobs" }) }, icon("arrowLeft", { size: 16 }), "Repair orders");
+  if (readFailed() && !fresh) return [back, failedState()];
+  if (!known) return [back, pageHead("Job", { eyebrow: null }), h("div", { class: "detail" }, skeletonTable(3))];
+  const job = known;
   const acc = state.acc;
-  const times = [job.started_at ? `Started ${whenText(job.started_at)}` : null,
-    job.completed_at ? `Completed ${whenText(job.completed_at)}` : null].filter(Boolean).join(" · ");
-  const choices = M.assigneeChoices(acc, state.members);
-  const select = h("select", { id: "assignee", "aria-label": "Assign to" },
-    choices.map((c) => h("option", { value: c.id ?? "", selected: (c.id ?? null) === (job.assignee_user_id ?? null) }, c.title)));
+  const vehicle = state.vehicles.get(job.vehicle_id);
+  const who = M.assigneeText(job.assignee_user_id, acc.userID, state.members);
+  const meta = [statusChip(job.status),
+    h("span", { class: "with-icon" }, icon("car", { size: 17 }), M.vehicleText(vehicle)),
+    job.assignee_user_id ? h("span", { class: "person" }, avatar(who, { size: "s" }), who) : h("span", { class: "muted" }, "Unassigned")];
+  const head = pageHead(job.title, { eyebrow: job.reference ? `RO ${job.reference}` : "Repair order", meta, titleName: true });
+  if (!fresh) {
+    return [back, head, h("div", { class: "detail" }, h("div", { class: "detail-main" }, skeletonTable(3)),
+      h("aside", { class: "detail-rail" }, h("div", { class: "skeleton-card" }, skeleton("w2"), skeleton("w3"))))];
+  }
   const summary = M.summaryText(job);
+  const items = M.jobTimeline(job, state.jobObservations ?? [], acc.userID, state.members);
+  const reviewable = (state.jobObservations ?? []).some((o) => !o.acknowledged_by) && acc.canAcknowledge;
+  const times = [job.started_at ? ["Started", whenText(job.started_at)] : null,
+    job.completed_at ? ["Completed", whenText(job.completed_at)] : null].filter(Boolean);
+
+  let assignment = null;
+  if (M.canChangeJob(acc, job)) {
+    const choices = M.assigneeChoices(acc, state.members);
+    const current = job.assignee_user_id ?? null;
+    const draft = state.assigneeDraft?.jobID === job.id ? state.assigneeDraft.value : current;
+    const saving = state.gate.inFlight === `job:${job.id}`;
+    const select = h("select", { id: "assignee", "aria-label": "Assign to", disabled: state.gate.isSending,
+      onChange: (event) => {
+        state.assigneeDraft = { jobID: job.id, value: event.target.value || null };
+        render();
+      } },
+    choices.map((c) => h("option", { value: c.id ?? "", selected: (c.id ?? null) === draft }, c.title)));
+    assignment = h("section", { class: "rail-block" },
+      h("h2", {}, "Assignment"),
+      M.assigneeLimitNote(acc) ? h("p", { class: "muted small" }, M.assigneeLimitNote(acc)) : null,
+      h("div", { class: "select-wrap" }, icon("user", { size: 17 }), select),
+      button(saving ? "Saving…" : "Save", () => assign(job, draft), { kind: "primary full", disabled: draft === current,
+        fk: "save-assignment" }),
+      h("button", { type: "button", class: "link-button danger", disabled: state.gate.isSending, "data-fk": "cancel-job",
+        onClick: () => cancelJob(job) }, icon("x", { size: 16 }), "Cancel job"));
+  }
+
   return [
-    ...header(M.jobTitle(job), `${M.vehicleText(vehicle)} · ${M.assigneeText(job.assignee_user_id, acc.userID, state.members)}`),
-    h("div", { class: "cards" },
-      // A job is started only on a confirmed snapshot of its vehicle, so a snapshot on the job means confirmed.
-      card(job.vehicle_snapshot_id ? "Vehicle confirmed" : "Vehicle", h("p", {}, M.vehicleText(vehicle)),
-        vehicle?.vin ? h("p", {}, "VIN ", h("span", { class: "mono" }, vehicle.vin)) : null,
-        job.simulated ? h("p", { class: "accent" }, "Simulated vehicle") : null),
-      card("Job status", h("p", {}, [M.statusTitle(job.status), times].filter(Boolean).join(" · ")),
-        h("p", { class: "accent" }, job.simulated ? "Simulated job · not synchronized anywhere" : "Kept in CARVIS only · no shop system connected"))),
-    summary ? card("Completion summary", h("p", { class: "quote strong" }, summary)) : null,
-    h("h2", {}, "Job activity"),
-    h("ol", { class: "timeline" }, M.jobTimeline(job, state.jobObservations ?? [], acc.userID, state.members)
-      .map((item) => timelineItem(item, acc))),
-    h("p", { class: "muted" }, M.REVIEW_NOTE),
-    M.canChangeJob(acc, job) ? h("section", { class: "card" },
-      h("h3", {}, "Assignment"),
-      M.assigneeLimitNote(acc) ? h("p", {}, M.assigneeLimitNote(acc)) : null,
-      h("div", { class: "row" }, select,
-        button(state.gate.inFlight === `job:${job.id}` ? "Saving…" : "Save assignment", () => {
-          const value = select.value || null;
-          if (value === (job.assignee_user_id ?? null)) return;
-          assign(job, value);
-        }, { kind: "primary" }),
-        button("Cancel job", () => cancelJob(job), { kind: "danger" }))) : null,
-    h("a", { class: "button secondary", href: routeHash({ screen: "handoff", jobID: job.id }) }, "Continue on iPhone"),
-    simulatedNote(),
+    back,
+    head,
+    h("div", { class: "detail" },
+      h("div", { class: "detail-main" },
+        summary ? h("blockquote", { class: "summary", "data-arrive": "" }, h("p", { class: "eyebrow" }, "Completion summary"),
+          h("p", { class: "quote" }, summary)) : null,
+        section("Activity", h("ol", { class: "timeline" }, items.map((item) => timelineItem(item, acc)))),
+        reviewable ? h("p", { class: "hint" }, icon("eye", { size: 16 }), M.REVIEW_NOTE) : null),
+      h("aside", { class: "detail-rail" },
+        h("section", { class: "rail-block", "data-arrive": "" },
+          h("h2", {}, "Vehicle"),
+          h("p", { class: "rail-strong" }, M.vehicleText(vehicle)),
+          // A job is started only on a confirmed snapshot of its vehicle, so a snapshot on the job means confirmed.
+          job.vehicle_snapshot_id ? h("p", { class: "ok-line" }, icon("checkCircle", { size: 16 }), "Vehicle confirmed") : null,
+          vehicle?.vin ? h("p", { class: "muted small" }, "VIN ", h("span", { class: "mono" }, vehicle.vin)) : null,
+          job.simulated ? h("p", { class: "muted small" }, "Simulated vehicle") : null),
+        h("section", { class: "rail-block", "data-arrive": "" },
+          h("h2", {}, "Status"),
+          h("p", {}, statusChip(job.status)),
+          times.length ? h("dl", { class: "facts" }, times.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : null,
+          h("p", { class: "muted small" }, job.simulated ? "Simulated job · not synchronized anywhere" : "Kept in CARVIS only · no shop system connected")),
+        assignment,
+        h("a", { class: "button secondary full", href: routeHash({ screen: "handoff", jobID: job.id }), "data-arrive": "" },
+          icon("phone", { size: 18 }), h("span", {}, "Continue on iPhone")))),
   ];
 }
 
+function linkRow(label, value, what) {
+  return h("div", { class: "link-row", "data-arrive": "" },
+    h("span", { class: "link-icon" }, icon(label === "App link" ? "phone" : "link", { size: 18 })),
+    h("span", { class: "link-text" }, h("span", { class: "eyebrow" }, label), h("code", {}, value)),
+    button("Copy", () => copy(value, what), { kind: "secondary small", iconName: "copy", fk: `copy-${label}` }));
+}
+
 function handoffScreen() {
-  const job = state.job;
-  if (!job) return header("Continue on your iPhone", null);
+  const route = parseRoute(location.hash);
+  const job = state.job && state.job.id === route.jobID ? state.job : null;
+  const back = h("a", { class: "back-link", href: routeHash({ screen: "job", jobID: route.jobID }) }, icon("arrowLeft", { size: 16 }), "Back to the job");
+  if (readFailed() && !job) return [back, failedState()];
+  if (!job || loading()) return [back, pageHead("Continue on your iPhone"), skeletonTable(2)];
   const app = appJobLink(job.id);
   const web = webJobLink(location.origin, job.id);
-  const copy = (text, what) => navigator.clipboard?.writeText(text).then(
-    () => { state.problem = { message: `${what} copied.`, next: "none", tone: "notice" }; render(); },
-    () => { state.problem = { message: "Copying is not available here. Select the link and copy it.", next: "none" }; render(); });
   return [
-    ...header("Continue on your iPhone", `${M.jobTitle(job)} · ${M.vehicleText(state.vehicles.get(job.vehicle_id))}`),
-    card("Open CARVIS mobile", h("p", {}, "Voice, the VIN camera and Bay Mode are in the CARVIS iPhone app.")),
-    card("Continue to this job",
-      h("p", {}, "The app link opens CARVIS on an iPhone where it is installed. It holds only this job's ID: after you sign in there, CARVIS shows the job if your account may see it."),
-      h("p", {}, "App link: ", h("code", {}, app)),
-      web ? h("p", {}, "Dashboard link: ", h("code", {}, web)) : null),
-    button("Copy job link", () => copy(app, "App link"), { kind: "primary wide" }),
-    web ? button("Copy dashboard link", () => copy(web, "Dashboard link"), { kind: "secondary wide" }) : null,
-    h("p", { class: "muted" }, "No sign-in, email or other personal data is in either link. CARVIS does not send links: share them yourself."),
-    h("p", {}, h("a", { href: routeHash({ screen: "job", jobID: job.id }) }, "Back to the job")),
+    back,
+    h("div", { class: "handoff" },
+      h("span", { class: "handoff-icon", "data-arrive": "" }, icon("phone", { size: 30 })),
+      pageHead("Continue on your iPhone", { eyebrow: `${job.reference ? `RO ${job.reference} · ` : ""}${job.title}` }),
+      h("p", { class: "lede" }, "Voice, the VIN camera and Bay Mode are in the CARVIS iPhone app."),
+      h("div", { class: "links" }, linkRow("App link", app, "App link"), web ? linkRow("Dashboard link", web, "Dashboard link") : null),
+      h("p", { class: "hint" }, icon("lock", { size: 16 }),
+        "Each link holds only this job's ID: no sign-in, email or personal data. After sign-in, CARVIS shows the job if the account may see it. CARVIS sends nothing; share the link yourself.")),
   ];
+}
+
+function invitationCreated() {
+  const c = state.created;
+  return h("section", { class: "created", role: "status", "data-arrive": "" },
+    h("div", { class: "created-head" }, h("span", { class: "created-icon" }, icon("checkCircle", { size: 22 })),
+      h("div", {}, h("h3", {}, "Share this invitation now"),
+        h("p", { class: "muted small" }, "Shown once. CARVIS keeps only a fingerprint of it and sends nothing."))),
+    h("div", { class: "links" }, linkRow("Invitation link", c.link, "Invitation link"), linkRow("Code", c.token, "Code")),
+    h("p", { class: "muted small" }, `Expires ${dateTimeText(c.expires_at)}.${c.simulated ? " Simulated shop: it admits only to this shop." : ""}`),
+    button("Done, hide the code", () => { state.created = null; render(); }, { kind: "secondary small" }));
 }
 
 function teamScreen() {
   const acc = state.acc;
   const ws = state.workspace;
-  const members = acc.canListMembers
-    ? table(["Name", "Role", "Status", "Access"], (state.members ?? []).map((m) =>
-      h("tr", {}, h("td", {}, m.user_id === acc.userID ? `${M.memberName(m)} (you)` : M.memberName(m)),
-        h("td", {}, M.roleTitle(m.role)), h("td", {}, "Active"), h("td", {}, M.accessTitle(m.role)))), "team-table")
-    : h("p", { class: "muted" }, "Only an owner of this shop can see its team list.");
+  let members;
+  if (!acc.canListMembers) {
+    members = h("p", { class: "calm" }, icon("lock", { size: 18 }), "Only an owner of this shop can see its team list.");
+  } else if (loading()) {
+    members = skeletonTable(3);
+  } else {
+    members = h("table", { class: "list team" },
+      h("thead", {}, h("tr", {}, ["Name", "Role", "Access", "Status"].map((t) => h("th", { scope: "col" }, t)))),
+      h("tbody", {}, (state.members ?? []).map((m) => {
+        const name = M.memberName(m);
+        return h("tr", { "data-arrive": "" },
+          h("td", {}, h("span", { class: "person" }, avatar(name), h("strong", {}, name),
+            m.user_id === acc.userID ? h("span", { class: "tag" }, "You") : null)),
+          h("td", {}, M.roleTitle(m.role)), h("td", { class: "muted" }, M.accessTitle(m.role)),
+          h("td", {}, h("span", { class: "chip done" }, h("i", { class: "dot", "aria-hidden": "true" }), "Active")));
+      })));
+  }
   let invitations;
   if (!acc.canSeeInvitations) {
-    invitations = [card("Invitation controls",
-      h("p", {}, M.invitationsUnavailableReason(acc.kind) ?? "Invitations are not available to your role."))];
+    invitations = section("Invitations", h("p", { class: "calm" }, icon("lock", { size: 18 }),
+      M.invitationsUnavailableReason(acc.kind) ?? "Invitations are not available to your role."));
   } else {
-    invitations = [
-      button(state.gate.inFlight === `invite:${ws.id}` ? "Creating…" : "Invite team member", createInvitation, { kind: "primary" }),
-      card("Invitation controls",
-        h("p", {}, `${M.invitationScope(acc.kind, ws.name)} Each invitation works once and expires after 7 days. Membership is granted only when the invited person signs in and accepts it.`)),
-      state.created ? h("section", { class: "card highlight", role: "status" },
-        h("h3", {}, "Invitation created: share it now"),
-        h("p", {}, "This code is shown once. CARVIS keeps only a fingerprint of it and sends nothing: share it yourself."),
-        h("p", {}, "Link: ", h("code", {}, state.created.link)),
-        h("p", {}, "Code: ", h("code", {}, state.created.token)),
-        h("p", {}, `Expires ${dateTimeText(state.created.expires_at)}.${state.created.simulated ? " Simulated shop: it admits only to this shop." : ""}`),
-        h("div", { class: "row" }, button("Done, hide the code", () => { state.created = null; render(); }))) : null,
-      h("h2", {}, "Invitations"),
-      (state.invitations ?? []).length
-        ? table(["Created", "Expires", "Status", ""], state.invitations.map((i) =>
-          h("tr", {}, h("td", {}, dateTimeText(i.created_at)), h("td", {}, dateTimeText(i.expires_at)),
-            h("td", {}, M.invitationTitle(i.status)),
-            h("td", {}, M.canRevoke(i) ? button("Revoke", () => revoke(i), { kind: "danger" }) : ""))), "team-table")
-        : h("p", { class: "muted" }, "No invitation has been made for this shop."),
-    ];
+    const list = loading() ? skeletonTable(2) : (state.invitations ?? []).length
+      ? h("table", { class: "list invitations" },
+        h("thead", {}, h("tr", {}, ["Status", "Created", "Expires", h("span", { class: "visually-hidden" }, "Action")].map((t) => h("th", { scope: "col" }, t)))),
+        h("tbody", {}, state.invitations.map((i) => h("tr", { "data-arrive": "" },
+          h("td", {}, h("span", { class: `chip ${i.status === "pending" ? "waiting" : i.status === "accepted" ? "done" : "off"}` },
+            h("i", { class: "dot", "aria-hidden": "true" }), M.invitationTitle(i.status))),
+          h("td", {}, dateTimeText(i.created_at)), h("td", {}, dateTimeText(i.expires_at)),
+          h("td", { class: "cell-action" }, M.canRevoke(i)
+            ? h("button", { type: "button", class: "link-button danger", disabled: state.gate.isSending, "data-fk": `revoke-${i.id}`,
+              onClick: () => revoke(i) }, state.gate.inFlight === `invitation:${i.id}` ? "Revoking…" : "Revoke") : "")))))
+      : h("p", { class: "calm" }, icon("mail", { size: 18 }), "No invitations yet.");
+    invitations = section("Invitations", [
+      h("p", { class: "muted small scope" }, `${M.invitationScope(acc.kind, ws.name)} Works once, expires after 7 days, and grants membership only when accepted.`),
+      state.created ? invitationCreated() : null,
+      list,
+    ], { action: button(state.gate.inFlight === `invite:${ws.id}` ? "Creating…" : "Invite technician", createInvitation,
+      { kind: "primary small", iconName: "plus", fk: "invite" }) });
   }
   return [
-    ...header("Team & invitations", `People and access for ${ws.name}`),
-    members,
-    ...invitations,
-    h("p", { class: "muted" }, "Changing roles and removing members are not part of this version."),
-    simulatedNote(),
+    pageHead("Team", { eyebrow: ws.name }),
+    section("People", members, { count: acc.canListMembers && !loading() ? (state.members ?? []).length : null }),
+    invitations,
+    h("p", { class: "hint" }, icon("user", { size: 16 }), "Changing roles and removing members are not part of this version."),
   ];
 }
 
+const INTEGRATION_ICON = { nhtsa_vpic: "car", shop_system: "database", motor: "book", carvis_brain: "spark" };
+
 function integrationsScreen() {
+  const list = loading() ? skeletonTable(4) : (state.integrations ?? []).length
+    ? h("ul", { class: "integrations" }, state.integrations.map((i) => {
+      const [headline, ...rest] = M.integrationStatus(i).split(" · ");
+      const tone = i.status === "available" ? "done" : i.status === "synthetic" ? "waiting" : "off";
+      return h("li", { "data-arrive": "" },
+        h("span", { class: "integration-icon" }, icon(INTEGRATION_ICON[i.id] ?? "integrations", { size: 20 })),
+        h("span", { class: "integration-text" }, h("strong", {}, M.integrationName(i)), h("span", { class: "muted" }, M.integrationCategory(i))),
+        h("span", { class: "integration-status" }, h("span", { class: `chip ${tone}` }, h("i", { class: "dot", "aria-hidden": "true" }), headline),
+          rest.length ? h("span", { class: "muted small" }, rest.join(" · ")) : null));
+    }))
+    : h("p", { class: "calm" }, icon("integrations", { size: 18 }), "No tools listed.");
   return [
-    ...header("Connected tools", "What CARVIS uses for this shop · No live shop-system integration in this version"),
-    h("div", { class: "cards" }, (state.integrations ?? []).map((i) =>
-      card(M.integrationName(i), h("p", {}, M.integrationCategory(i)), h("p", { class: "accent" }, M.integrationStatus(i))))),
-    h("p", { class: "muted" }, M.INTEGRATIONS_FOOTER),
-    simulatedNote(),
+    pageHead("Connected tools", { eyebrow: "Integrations" }),
+    list,
+    h("p", { class: "hint" }, icon("lock", { size: 16 }), M.INTEGRATIONS_FOOTER),
   ];
 }
 
 function settingsScreen() {
+  const name = state.me?.display_name || M.nameFromEmail(state.me?.email) || "Your account";
+  const label = M.shopLabel(state.acc.kind);
   return [
-    ...header("Settings", null),
-    h("div", { class: "cards" },
-      card("Account", h("p", { class: "strong" }, state.me?.display_name ?? "No display name"), h("p", {}, state.me?.email ?? "")),
-      card("Shop", h("p", { class: "strong" }, state.workspace.name), h("p", {}, `${M.roleTitle(state.workspace.role)}${M.shopLabel(state.acc.kind) ? ` · ${M.shopLabel(state.acc.kind)}` : ""}`))),
-    h("div", { class: "row" }, button("Choose another shop", chooseShop), button("Sign out", () => signOut(), { kind: "danger" })),
-    h("p", { class: "muted" }, "Signing out clears this tab's session. Closing the tab also ends it."),
+    pageHead("Settings"),
+    h("div", { class: "settings" },
+      h("section", { class: "settings-row", "data-arrive": "" }, avatar(name, { size: "l" }),
+        h("div", {}, h("p", { class: "eyebrow" }, "Account"), h("p", { class: "rail-strong" }, name),
+          h("p", { class: "muted" }, state.me?.email ?? ""))),
+      h("section", { class: "settings-row", "data-arrive": "" }, h("span", { class: "avatar l shop-avatar", "aria-hidden": "true" }, icon("shop", { size: 24 })),
+        h("div", {}, h("p", { class: "eyebrow" }, "Shop"), h("p", { class: "rail-strong" }, state.workspace.name),
+          h("p", { class: "muted" }, [M.roleTitle(state.workspace.role), label].filter(Boolean).join(" · "))),
+        button("Choose another shop", chooseShop, { kind: "secondary small", iconName: "shop" }))),
+    h("div", { class: "row" }, button("Sign out", () => signOut(), { kind: "danger", iconName: "signOut" })),
+    h("p", { class: "hint" }, icon("lock", { size: 16 }), "Signing out clears this tab's session. Closing the tab also ends it."),
   ];
 }
 
@@ -580,33 +965,119 @@ function dashboard() {
   const route = parseRoute(location.hash);
   const screens = { overview: overviewScreen, jobs: jobsScreen, job: jobScreen, handoff: handoffScreen, team: teamScreen,
     integrations: integrationsScreen, settings: settingsScreen };
-  return h("div", { class: "layout" }, sidebar(route),
-    h("main", { class: "content" }, problemBanner(), ...[screens[route.screen]()].flat()));
+  brandDial.mode = loading() || state.gate.isSending ? "busy" : "idle";
+  const ownFailure = readFailed() && route.screen !== "job" && route.screen !== "handoff";
+  return h("div", { class: "layout" },
+    h("a", { class: "skip", href: "#main", onClick: (event) => { event.preventDefault(); document.getElementById("main")?.focus(); } }, "Skip to content"),
+    sidebar(route),
+    h("main", { class: "content", id: "main", tabindex: "-1", "aria-busy": loading() ? "true" : "false" },
+      h("div", { class: "view" }, offlineBanner(), problemBanner(),
+        ...(ownFailure ? [failedState()] : [screens[route.screen]()].flat()),
+        simulatedNote())));
 }
 
-function render() {
-  let view;
+// --- rendering -------------------------------------------------------------------------------------------------------
+
+let shownKey = null;
+let shownRoute = null;
+let latest = null; // the newest built view, applied by the pending transition if one is running
+let transitioning = false;
+const arrived = new Set(); // view keys whose content has already arrived (animated once)
+const rolled = new Map(); // last shown overview numbers
+
+function focusKey(el) {
+  if (!el || el === document.body) return null;
+  return el.id ? `#${el.id}` : el.dataset?.fk ? `fk:${el.dataset.fk}` : el.getAttribute?.("href") ? `href:${el.getAttribute("href")}` : null;
+}
+
+function findFocus(rootEl, key) {
+  if (!key) return null;
+  if (key.startsWith("#")) return rootEl.querySelector(key);
+  if (key.startsWith("fk:")) return [...rootEl.querySelectorAll("[data-fk]")].find((e) => e.dataset.fk === key.slice(3)) ?? null;
+  if (key.startsWith("href:")) return [...rootEl.querySelectorAll("a[href]")].find((e) => e.getAttribute("href") === key.slice(5)) ?? null;
+  return null;
+}
+
+function commit() {
+  const { view, nav, key, settled, focus } = latest;
+  root.replaceChildren(view);
+  if (nav) window.scrollTo(0, 0);
+  if (settled && !arrived.has(key)) {
+    arrived.add(key);
+    arrive(view);
+  } else if (latest.arriveAgain) {
+    arrive(view);
+  }
+  rollNumbers(view, rolled);
+  const again = findFocus(view, focus);
+  if (again && !again.disabled) {
+    again.focus({ preventScroll: true });
+    caretToEnd(again);
+  }
+  else if (nav) {
+    const target = view.querySelector("#code:not([disabled]), #email:not([disabled]), h1[tabindex]");
+    target?.focus({ preventScroll: true });
+  } else if (document.activeElement === document.body) {
+    const field = view.querySelector("#code:not([disabled]), #email:not([disabled])");
+    field?.focus({ preventScroll: true });
+    caretToEnd(field);
+  }
+}
+
+/** A refocused field keeps its caret after the text (an email field has no selection API, so its value is reset). */
+function caretToEnd(el) {
+  if (!el || el.tagName !== "INPUT") return;
+  const value = el.value;
+  el.value = "";
+  el.value = value;
+}
+
+function build() {
   switch (state.phase) {
     case "configProblem":
-      view = h("main", { class: "centered" }, h("div", { class: "panel" }, wordmark("petrol"), h("h1", {}, "Configuration needed"),
-        h("ul", {}, state.signInMessage.map((p) => h("li", {}, p))), h("p", { class: "muted" }, "See web/README.md.")));
-      break;
+      return paperPanel(emptyState("alert", "Configuration needed", null),
+        h("ul", { class: "problems" }, state.signInMessage.map((p) => h("li", {}, p))), h("p", { class: "muted small" }, "See web/README.md."));
     case "signedOut": case "awaitingCode": case "busy":
-      view = signInScreen();
-      break;
+      return signInScreen();
+    case "welcome":
+      return welcomeScreen();
     case "choose":
-      view = chooseScreen();
-      break;
+      return chooseScreen();
     case "unavailable":
-      view = unavailableScreen();
-      break;
+      return unavailableScreen();
     case "ready":
-      view = dashboard();
-      break;
+      return dashboard();
     default:
-      view = h("main", { class: "centered" }, h("p", { class: "muted", role: "status" }, "Loading…"));
+      return loadingScreen();
   }
-  root.replaceChildren(view);
+}
+
+function render({ arrive: arriveAgain = false } = {}) {
+  if (!["signedOut", "awaitingCode", "busy"].includes(state.phase)) clearSignInTimers();
+  else clearInterval(countdownTimer);
+  const route = parseRoute(location.hash);
+  const key = viewKey(state.phase === "awaitingCode" || state.phase === "busy" || state.phase === "signedOut"
+    ? `signIn:${state.signInStep}` : state.phase, state.workspace?.id, route);
+  const focus = latest && !transitioning ? focusKey(document.activeElement) : null;
+  const nav = key !== shownKey;
+  const direction = nav ? navDirection(shownRoute, route) : "same";
+  const settled = state.phase !== "ready" || !loading();
+  const view = build();
+  latest = { view, nav: nav || (latest?.nav && transitioning), key: `${key}#${state.view}`, settled, arriveAgain,
+    focus: nav ? null : focus };
+  const first = shownKey === null;
+  shownKey = key;
+  shownRoute = route;
+  if (transitioning) return;
+  if (nav && !first) {
+    transitioning = true;
+    transition(() => {
+      transitioning = false;
+      commit();
+    }, direction);
+  } else {
+    commit();
+  }
 }
 
 // --- start -----------------------------------------------------------------------------------------------------------
@@ -634,8 +1105,19 @@ async function start() {
     loader.bump();
     state.problem = null;
     state.retry = null;
-    if (state.phase === "ready") loadScreen();
+    state.assigneeDraft = null;
+    if (state.phase === "ready") {
+      render(); // the new screen at once (its skeleton), then its data
+      loadScreen();
+    }
   });
+  const connectivity = () => {
+    state.online = navigator.onLine !== false;
+    if (state.phase === "ready") render();
+  };
+  window.addEventListener("online", connectivity);
+  window.addEventListener("offline", connectivity);
+  heroDial.mode = "idle";
   if (state.session.signedIn) await loadAccount();
   else {
     state.phase = "signedOut";
