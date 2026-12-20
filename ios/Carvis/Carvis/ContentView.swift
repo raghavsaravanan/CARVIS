@@ -24,6 +24,8 @@ struct ContentView: View {
     @State private var answers: AnswerStore?
     /// The caller's jobs in the selected workspace (M4-9a), over the same Garage.
     @State private var jobs: JobStore?
+    /// The caller's History in the selected workspace (M4-7), in memory only; dropped with the workspace or session.
+    @State private var history: HistoryStore?
     /// The manager's view of the selected shop (M4-10): every job, observations, team and invitations.
     @State private var manager: ManagerStore?
     @State private var team: TeamStore?
@@ -86,7 +88,7 @@ struct ContentView: View {
             if store.isReady {
                 AppShell(role: store.role, selection: $tab, garage: garage.map { garage in
                     { AnyView(GarageView(store: garage, simulated: store.selectedWorkspace?.simulated == true)) }
-                }, answers: answers, requestedView: shellView, jobs: manager.map { manager in
+                }, answers: answers, history: history, requestedView: shellView, jobs: manager.map { manager in
                     { AnyView(ManagerJobsTab(store: manager)) }
                 }, team: team.map { team in
                     { AnyView(TeamView(store: team)) }
@@ -124,6 +126,8 @@ struct ContentView: View {
             garage = workspace == nil ? nil : GarageStore(session: store)
             answers = garage.map { AnswerStore(session: store, garage: $0) }
             jobs = garage.map { JobStore(session: store, garage: $0) }
+            history?.clear()
+            history = workspace == nil ? nil : HistoryStore(session: store)
             manager = garage.map { ManagerStore(session: store, garage: $0) }
             team = garage.map { _ in TeamStore(session: store) }
             shellView = .manageShop

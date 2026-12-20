@@ -47,6 +47,9 @@ final class SessionStore {
     private(set) var workspaces: [V1.Workspace] = []
     private(set) var selectedWorkspaceID: String?
     private(set) var coverageAcknowledged = false
+    /// Set while the account is being deleted (M4-7): the deletion status replaces every other screen until the user
+    /// restores the account or signs out. Tokens are kept, because the three account routes still admit the user.
+    private(set) var deletionStatus: DeletionStatusMachine?
 
     let client: V1Client
     let appleSignInEnabled: Bool
@@ -80,7 +83,7 @@ final class SessionStore {
     }
     var needsWorkspaceChoice: Bool { phase == .signedIn && selectedWorkspace == nil }
     var needsCoverage: Bool { phase == .signedIn && selectedWorkspace != nil && !coverageAcknowledged }
-    var isReady: Bool { phase == .signedIn && selectedWorkspace != nil && coverageAcknowledged }
+    var isReady: Bool { phase == .signedIn && deletionStatus == nil && selectedWorkspace != nil && coverageAcknowledged }
 
     // MARK: Flow
 
@@ -229,6 +232,7 @@ final class SessionStore {
     func signOut(message: String? = nil) async {
         onSessionEnded?()
         let access = await auth.endLocally()
+        deletionStatus = nil
         me = nil
         workspaces = []
         selectedWorkspaceID = nil
@@ -250,9 +254,97 @@ final class SessionStore {
         phase = .signedOut(message: SignInPhase.text(for: .unavailable, sending: false))
     }
 
-    /// Any `/v1` call that answers 401 ends the session here.
+    /// Any `/v1` call that answers 401 comes here. A 401 also means the account is being deleted (05-api-v1.md,
+    /// "Signing in during and after deletion"), so `GET /v1/me/deletion` is asked first (with a refreshed token after its
+    /// own 401): a pending deletion shows its status and restore; anything else ends the session.
     func handle(_ failure: V1.Failure) async {
-        if failure == .unauthorized { await signOut(message: SignInPhase.text(for: .unauthorized)) }
+        guard failure == .unauthorized else { return }
+        guard deletionStatus == nil, !probingDeletion else { return }
+        switch phase {
+        case .signedIn, .loadingAccount: break
+        default: return
+        }
+        switch DeletionGate.after401(await probeDeletion()) {
+        case .pendingDeletion(let deletion):
+            enterDeletion(deletion)
+        case .signOut:
+            await signOut(message: SignInPhase.text(for: .unauthorized))
+        }
+    }
+
+    // MARK: Account deletion (M4-7)
+
+    @ObservationIgnored private var probingDeletion = false
+
+    private func probeDeletion() async -> Result<V1.Deletion, V1.Failure> {
+        probingDeletion = true
+        defer { probingDeletion = false }
+        do {
+            return .success(try await client.deletionStatus())
+        } catch {
+            return .failure(error as? V1.Failure ?? .transport)
+        }
+    }
+
+    /// `DELETE /v1/me` answered: the account is being deleted. Any call ends and every protected screen and cache is
+    /// dropped; only the deletion status remains.
+    func enterDeletion(_ deletion: V1.Deletion) {
+        guard deletion.isDeleting else { return }
+        onSessionEnded?()
+        me = nil
+        workspaces = []
+        selectedWorkspaceID = nil
+        coverageAcknowledged = false
+        deletionStatus = DeletionStatusMachine(deletion)
+        // A busy phase: nothing but the deletion status is shown, and no sign-in link is accepted meanwhile.
+        phase = .loadingAccount
+    }
+
+    /// Keeps the account (`POST /v1/me/restore`), sent once per tap. On success the account loads again as usual.
+    func restoreAccount() async {
+        guard var status = deletionStatus, status.beginRestore() else { return }
+        deletionStatus = status
+        do {
+            try await client.restoreAccount()
+            status.restored()
+            deletionStatus = nil
+            phase = .loadingAccount
+            await loadAccount()
+        } catch {
+            let problem = AccountProblem.restore(error as? V1.Failure ?? .transport)
+            if problem.next == .signedOut {
+                await signOut(message: SignInPhase.text(for: .unauthorized))
+                return
+            }
+            status.restoreFailed(problem)
+            if deletionStatus != nil { deletionStatus = status }
+        }
+    }
+
+    /// Reads the deletion status again ("Check status"); an account restored elsewhere loads as usual.
+    func refreshDeletion() async {
+        guard var status = deletionStatus, status.beginRefresh() else { return }
+        deletionStatus = status
+        do {
+            let deletion = try await client.deletionStatus()
+            status.refreshed(deletion)
+            guard deletionStatus != nil else { return }
+            if status.phase == .restored {
+                deletionStatus = nil
+                phase = .loadingAccount
+                await loadAccount()
+            } else {
+                deletionStatus = status
+            }
+        } catch {
+            let problem = AccountProblem.restore(error as? V1.Failure ?? .transport)
+            if problem.next == .signedOut {
+                await signOut(message: SignInPhase.text(for: .unauthorized))
+                return
+            }
+            status.refreshFailed(problem)
+            if deletionStatus != nil { deletionStatus = status }
+        }
     }
 
     // MARK: Private
@@ -275,6 +367,12 @@ final class SessionStore {
             canRetryAccount = false
             apply(.accountLoaded)
         } catch let failure as V1.Failure {
+            // A 401 may be an account being deleted: its status is shown instead of the sign-in screen (M4-7).
+            if failure == .unauthorized, !probingDeletion,
+               case .pendingDeletion(let deletion) = DeletionGate.after401(await probeDeletion()) {
+                enterDeletion(deletion)
+                return
+            }
             if failure == .unauthorized || failure == .unsupportedClient { await auth.signOut() }
             canRetryAccount = failure != .unauthorized && failure != .unsupportedClient
             apply(.accountFailed(failure))

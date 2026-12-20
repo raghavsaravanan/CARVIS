@@ -132,6 +132,20 @@ swiftc -module-cache-path /tmp/carvis-manager-swift-cache \
   ios/Tests/ManagerTests.swift \
   -o /tmp/carvis-manager-tests
 /tmp/carvis-manager-tests
+swiftc -module-cache-path /tmp/carvis-history-swift-cache \
+  ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Vehicles.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Jobs.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Manager.swift \
+  ios/Carvis/Carvis/Backend/V1/V1History.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Account.swift \
+  ios/Carvis/Carvis/History/HistoryJourney.swift \
+  ios/Carvis/Carvis/Account/AccountJourney.swift \
+  ios/Tests/HistoryAccountTests.swift \
+  -o /tmp/carvis-history-tests
+/tmp/carvis-history-tests
 
 echo "== SpacetimeDB TypeScript =="
 if [[ ! -x backend/spacetimedb/module/node_modules/.bin/tsc ]]; then
