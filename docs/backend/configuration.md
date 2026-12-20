@@ -401,8 +401,8 @@ browser preflight reaches the application as before (405), so the API is unchang
 
 - **Form.** Each origin is `https://host[:port]`, exactly as a browser sends it (no path, query, fragment,
   credentials or trailing slash). `http://` is accepted only for a loopback host (`localhost`, `127.0.0.1`, `[::1]`)
-  with `CARVIS_ENV=local`. A wildcard, `null` or anything else refuses boot in every environment; the message names
-  the setting, never the value. Example for local work: `CARVIS_WEB_ORIGINS=http://localhost:8787`.
+  with `CARVIS_ENV=local`. A wildcard, `null` or anything else refuses boot in every environment: `main` reads the setting
+  when it is imported, so `uvicorn main:app` exits before serving. The message names the setting, never the value. Example for local work: `CARVIS_WEB_ORIGINS=http://localhost:8787`.
 - **Effect** (`backend/web_origins.py`, the outermost middleware):
   - only `/v1` paths; the legacy routes, `/healthz` and `/readyz` never answer cross-origin;
   - a request whose single `Origin` is listed gets `Access-Control-Allow-Origin: <that origin>`,

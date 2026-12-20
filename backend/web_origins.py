@@ -14,7 +14,8 @@ configured. When it is set:
 
 An origin is ``https://host[:port]``; ``http://`` is accepted only for a loopback host (``localhost``, ``127.0.0.1``,
 ``[::1]``) with ``CARVIS_ENV=local``. Anything else (a wildcard, ``null``, a path, a query, credentials, another scheme)
-refuses boot in every environment, so a mistyped origin never silently widens or narrows the list. The value is never
+refuses boot in every environment (``main`` reads it at import, :func:`boot_web_origins`), so a mistyped origin never
+silently widens or narrows the list. The value is never
 logged or echoed.
 """
 from __future__ import annotations
@@ -86,16 +87,21 @@ def load_web_origins(environment: str, environ: Mapping[str, str] | None = None)
     return tuple(origins)
 
 
+def boot_web_origins(environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """The allowlist for ``main``, read when ``main`` is imported, so an unacceptable value fails the import and the
+    server never starts (a raise inside the lifespan would not stop uvicorn's default ``--lifespan auto``). Only
+    ``CARVIS_ENV=local`` admits loopback ``http://`` origins; an unset or unknown environment is treated as not local
+    (the lifespan's own guard refuses an unknown one)."""
+    environ = os.environ if environ is None else environ
+    environment = (environ.get("CARVIS_ENV") or "").strip().lower()
+    return load_web_origins(LOCAL if environment == LOCAL else "production", environ)
+
+
 class WebOriginsMiddleware:
-    """Pure ASGI. ``origins=None`` reads ``CARVIS_WEB_ORIGINS`` when Starlette builds the middleware stack, which is
-    before the lifespan starts, so an unacceptable value refuses boot. Tests pass ``origins`` directly."""
+    """Pure ASGI over an allowlist already validated (:func:`boot_web_origins`); it reads no setting itself."""
 
-    def __init__(self, app: Any, origins: tuple[str, ...] | None = None, environment: str | None = None) -> None:
+    def __init__(self, app: Any, origins: tuple[str, ...]) -> None:
         self.app = app
-        if origins is None:
-            from webhook_auth import deployment_environment
-
-            origins = load_web_origins(environment or deployment_environment())
         self.origins = frozenset(origins)
 
     def _allowed(self, scope: dict) -> bytes | None:

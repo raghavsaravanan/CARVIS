@@ -8,11 +8,10 @@ import { AuthFailure, isPlausibleEmail, normalizedCode, signInText } from "./aut
 import { resolveConfig } from "./config.js";
 import { appJobLink, parseRoute, routeHash, webJobLink } from "./links.js";
 import * as M from "./manager.js";
+import { MAX_PAGES, PAGE_LIMIT, createLoader } from "./loader.js";
 import { Session, SessionEnded } from "./session.js";
 
 const WORKSPACE_KEY = "carvis.web.workspace";
-const PAGE_LIMIT = 100;
-const MAX_PAGES = 5;
 
 const state = {
   config: null,
@@ -37,10 +36,16 @@ const state = {
   problem: null,
   retry: null,
   gate: new M.WriteGate(),
-  loads: 0,
+  view: 0, // the current view's generation (loader.js): a reply for an older view is dropped
 };
 
 const root = document.getElementById("app");
+
+const loader = createLoader({
+  state, call: (request) => call(request), render: () => render(),
+  selectWorkspace: (workspace) => selectWorkspace(workspace), currentRoute: () => parseRoute(location.hash),
+});
+const { allPages, show, loadShop, loadScreen, openJob } = loader;
 
 // --- elements --------------------------------------------------------------------------------------------------------
 
@@ -103,25 +108,6 @@ async function call(request) {
   }
 }
 
-async function allPages(request) {
-  const items = [];
-  let cursor;
-  for (let page = 0; page < MAX_PAGES; page += 1) {
-    const result = await call({ ...request, query: { ...(request.query || {}), limit: PAGE_LIMIT, cursor } });
-    items.push(...result.items);
-    cursor = result.next_cursor;
-    if (!cursor) return { items, truncated: false };
-  }
-  return { items, truncated: true };
-}
-
-function show(error, operation, retry = null) {
-  if (!(error instanceof ApiFailure)) error = new ApiFailure({ kind: "malformed" });
-  if (error.kind === "unauthorized") return; // already signed out, with its message
-  state.problem = M.problemFrom(error, operation);
-  state.retry = retry;
-}
-
 // --- sign-in ---------------------------------------------------------------------------------------------------------
 
 async function sendCode(email) {
@@ -163,6 +149,7 @@ async function verify(text) {
 }
 
 async function signOut(message = null) {
+  loader.bump();
   state.gate.reset();
   Object.assign(state, {
     phase: "signedOut", signInMessage: message, email: "", me: null, workspaces: [], workspace: null, acc: null,
@@ -198,6 +185,7 @@ async function loadAccount() {
 
 async function selectWorkspace(workspace) {
   const availability = M.dashboardAvailability(workspace);
+  loader.bump();
   state.gate.reset();
   Object.assign(state, { workspace, created: null, problem: null, retry: null, job: null, jobObservations: null,
     invitations: null, integrations: null, members: null, observations: {} });
@@ -213,78 +201,10 @@ async function selectWorkspace(workspace) {
 
 function chooseShop() {
   sessionStorage.removeItem(WORKSPACE_KEY);
+  loader.bump();
   state.gate.reset();
   Object.assign(state, { workspace: null, acc: null, phase: "choose", problem: null, retry: null, created: null });
   location.hash = "#/overview";
-  render();
-}
-
-/** The shop's jobs, vehicles (for their names) and, for an owner, members; then the current screen's data. */
-async function loadShop() {
-  const load = ++state.loads;
-  const ws = state.workspace;
-  state.problem = null;
-  render();
-  try {
-    const [jobs, vehicles, members] = await Promise.all([
-      allPages({ path: Paths.jobs(ws.id) }),
-      allPages({ path: Paths.vehicles(), workspace: ws.id, query: { include_archived: "true" } }),
-      state.acc.canListMembers ? allPages({ path: Paths.members(ws.id) }) : Promise.resolve(null),
-    ]);
-    if (load !== state.loads) return;
-    state.jobs = jobs.items;
-    state.jobsTruncated = jobs.truncated;
-    state.vehicles = new Map(vehicles.items.map((v) => [v.id, v]));
-    state.members = members ? members.items : null;
-  } catch (error) {
-    if (load !== state.loads) return;
-    show(error, "listJobs", () => loadShop());
-    return render();
-  }
-  await loadScreen();
-}
-
-async function loadScreen() {
-  const route = parseRoute(location.hash);
-  const ws = state.workspace;
-  if (!ws || state.phase !== "ready") return render();
-  try {
-    if (route.screen === "overview") {
-      const scan = M.jobsToScan(state.jobs);
-      const pages = await Promise.all(scan.map((j) => call({ path: Paths.observations(j.id), query: { limit: PAGE_LIMIT } })));
-      state.observations = Object.fromEntries(scan.map((j, i) => [j.id, pages[i].items]));
-    } else if (route.screen === "team" && state.acc.canSeeInvitations) {
-      state.invitations = (await allPages({ path: Paths.invitations(ws.id) })).items;
-    } else if (route.screen === "integrations") {
-      state.integrations = (await call({ path: Paths.integrations(ws.id) })).items;
-    } else if (route.screen === "job" || route.screen === "handoff") {
-      await openJob(route.jobID);
-      return;
-    }
-  } catch (error) {
-    const operation = { overview: "observations", team: "invitations", integrations: "integrations" }[route.screen];
-    show(error, operation ?? "listJobs", () => loadScreen());
-  }
-  render();
-}
-
-/** A job by its ID: from a link it may belong to another of the caller's shops, which is then selected. */
-async function openJob(jobID) {
-  try {
-    const job = await call({ path: Paths.job(jobID) });
-    if (job.workspace_id !== state.workspace.id) {
-      const other = state.workspaces.find((w) => w.id === job.workspace_id);
-      if (other && M.dashboardAvailability(other).available) return selectWorkspace(other);
-      state.job = null;
-      state.problem = { message: "This job is not in a shop you manage here. Open it in the CARVIS iPhone app.", next: "none" };
-      return render();
-    }
-    state.job = job;
-    state.jobObservations = (await allPages({ path: Paths.observations(job.id) })).items;
-  } catch (error) {
-    state.job = null;
-    show(error, "readJob", () => openJob(jobID));
-  }
   render();
 }
 
@@ -681,6 +601,7 @@ async function start() {
   state.config = resolved.config;
   state.session = new Session({ config: state.config, fetchFn: window.fetch.bind(window), storage: window.sessionStorage });
   window.addEventListener("hashchange", () => {
+    loader.bump();
     state.problem = null;
     state.retry = null;
     if (state.phase === "ready") loadScreen();

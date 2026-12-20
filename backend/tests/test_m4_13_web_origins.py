@@ -2,18 +2,24 @@
 
 No allowlist (the default) adds no cross-origin header anywhere; a listed origin gets them on ``/v1`` only; any other
 origin, a repeated ``Origin`` and the legacy routes get none. Requests go through the full ``main.app`` stack, wrapped
-in a middleware with a given list (``main.app``'s own reads the environment once, when its stack is built). No route
+in a middleware with a given list (``main.app``'s own list is read once, when ``main`` is imported). No route
 here reaches a database: ``/v1`` answers 503 without a runtime, which is enough to see the headers.
 """
 from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
 import main
 from web_origins import (ALLOWED_HEADERS, WEB_ORIGINS_ENV, WebOriginsError, WebOriginsMiddleware,
-                         load_web_origins)
+                         boot_web_origins, load_web_origins)
 
+BACKEND = Path(main.__file__).resolve().parent
 DASHBOARD = "https://manager.example.com"
 LOCAL_DASHBOARD = "http://localhost:8787"
 PREFLIGHT = {"Access-Control-Request-Method": "PATCH",
@@ -149,9 +155,35 @@ def test_unacceptable_values_refuse_boot_everywhere(value):
         assert message.startswith(WEB_ORIGINS_ENV) and DASHBOARD not in message and "example.com" not in message
 
 
-def test_middleware_reads_the_setting(monkeypatch):
-    monkeypatch.setenv(WEB_ORIGINS_ENV, DASHBOARD)
-    assert WebOriginsMiddleware(main.app).origins == frozenset({DASHBOARD})
-    monkeypatch.setenv(WEB_ORIGINS_ENV, "*")
-    with pytest.raises(WebOriginsError):
-        WebOriginsMiddleware(main.app)
+def test_boot_reads_the_environment():
+    assert boot_web_origins({WEB_ORIGINS_ENV: DASHBOARD}) == (DASHBOARD,)
+    assert boot_web_origins({}) == ()
+    assert boot_web_origins({"CARVIS_ENV": "local", WEB_ORIGINS_ENV: LOCAL_DASHBOARD}) == (LOCAL_DASHBOARD,)
+    for environment in ("", "staging", "production", "nonsense"):  # anything but local is strict
+        with pytest.raises(WebOriginsError):
+            boot_web_origins({"CARVIS_ENV": environment, WEB_ORIGINS_ENV: LOCAL_DASHBOARD})
+    assert main.WEB_ORIGINS == ()  # the suite's own boot: unset
+
+
+def _start(value: str) -> subprocess.CompletedProcess:
+    """Load ``main:app`` the way ``uvicorn main:app`` does (default ``--lifespan auto``), in a fresh interpreter."""
+    env = {**os.environ, WEB_ORIGINS_ENV: value, "PYTHONDONTWRITEBYTECODE": "1"}
+    code = ("import uvicorn; config = uvicorn.Config('main:app', lifespan='auto'); config.load(); import main; "
+            "print('LOADED', [m.kwargs.get('origins') for m in main.app.user_middleware "
+            "if m.cls.__name__ == 'WebOriginsMiddleware'])")
+    return subprocess.run([sys.executable, "-c", code], cwd=BACKEND, env=env, capture_output=True, text=True,
+                          timeout=120)
+
+
+@pytest.mark.parametrize("value", ["*", "https://example.com/app", "http://manager.example.com"])
+def test_unacceptable_value_refuses_boot_under_uvicorn(value):
+    started = _start(value)
+    assert started.returncode != 0
+    assert "LOADED" not in started.stdout
+    assert "WebOriginsError" in started.stderr and value not in started.stderr.split("WebOriginsError", 1)[1]
+
+
+def test_acceptable_value_boots():
+    started = _start(DASHBOARD)
+    assert started.returncode == 0, started.stderr[-2000:]
+    assert f"LOADED [('{DASHBOARD}',)]" in started.stdout  # the app's middleware got the list read at boot

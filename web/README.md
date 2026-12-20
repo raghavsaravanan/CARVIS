@@ -89,4 +89,4 @@ node --test web/tests/*.test.mjs
 
 Node's built-in runner, no packages: configuration checks, request building, sign-in requests and session storage,
 refresh and sign-out, error mapping, role gates, labels, the write gate and the link builder. `scripts/verify.sh` and
-CI's Hygiene job run them. `app.js` (the DOM) has no unit tests; it holds no rule of its own.
+CI's Hygiene job run them. `src/loader.js` holds the reads and drops a reply for a view that is no longer current (another shop, screen or a sign-out); its tests replay both races. `app.js` (the DOM) has no unit tests; it holds no rule of its own.
