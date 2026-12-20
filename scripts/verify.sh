@@ -185,6 +185,21 @@ swiftc -module-cache-path /tmp/carvis-callfeed-swift-cache \
   -o /tmp/carvis-callfeed-tests
 /tmp/carvis-callfeed-tests
 
+echo "== Work screens: job track, dictation dial, next job, manager filters, team order, expiry, RO label =="
+swiftc -module-cache-path /tmp/carvis-workflow-swift-cache \
+  ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Vehicles.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Jobs.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Manager.swift \
+  ios/Carvis/Carvis/Speech/MicrophoneClaims.swift \
+  ios/Carvis/Carvis/Jobs/Dictation.swift \
+  ios/Carvis/Carvis/Design/CarvisIcon.swift \
+  ios/Carvis/Carvis/Jobs/WorkFlow.swift \
+  ios/Tests/WorkFlowTests.swift \
+  -o /tmp/carvis-workflow-tests
+/tmp/carvis-workflow-tests
+
 echo "== Design Lab fixture backend: every fixture reply decodes with the app's decoders =="
 swiftc -D DEBUG -module-cache-path /tmp/carvis-lab-fixture-swift-cache \
   ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
