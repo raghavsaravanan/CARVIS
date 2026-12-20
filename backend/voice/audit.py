@@ -1,8 +1,9 @@
 """The routing audit event (ADR-0013 mechanism M8; VC-2).
 
-Every routed utterance leaves exactly one event, and the event holds no text: the session and turn as 8-hex-digit prefixes of
-server IDs, the intent, the route, the model and its version, the schema result, the grounding result, the guard result,
-whether a fallback was taken, the inherited slot keys, a confidence bucket, the outcome and the latency. Every value is a
+Every utterance on a session the caller owns leaves exactly one event (the rule is in ``api_v1.voice_sessions``), and the
+event holds no text: the conversation's log prefix and the call generation, the turn as an 8-hex-digit prefix, the
+intent, the route, the model and its version, the schema result, the grounding result, the guard result, whether a
+fallback was taken, the inherited slot keys, a confidence bucket, the outcome and the latency. Every value is a
 code from a closed list registered with the log allowlist (``log_config``), so a transcript, a phrase or a model's output
 cannot reach it.
 
@@ -32,7 +33,8 @@ CONFIDENCE_BUCKETS = ("none", "low", "medium", "high")
 
 @dataclass(frozen=True)
 class RoutingEvent:
-    session: str
+    session: str  # the conversation's log prefix (conversation_store.store._session_prefix), as the store's lines
+    generation: int  # the session's call generation
     turn: str | None
     intent: str
     route: str

@@ -6,8 +6,9 @@ JSON-shaped object, exactly what any other intent model would emit, and goes thr
 
 The rules are deliberately narrow. An utterance is classified as something other than a question only when it is, as a
 whole, a control word, a greeting, a thanks, a question about which vehicle this is, a vehicle description or a workflow
-request. Everything else is ``technical`` (it names something on the Brain's reviewed list) or ``unknown``, and both go to
-the Brain, which clarifies or refuses with its own fixed text.
+request. A description or request that names anything on the Brain's reviewed list is not "as a whole" one: it is
+``technical``. Everything else is ``technical`` (it names something on the Brain's reviewed list) or ``unknown``, and
+both go to the Brain, which clarifies or refuses with its own fixed text.
 """
 from __future__ import annotations
 
@@ -97,12 +98,13 @@ def classify(transcript: str) -> dict[str, Any]:
     if core in WHICH_VEHICLE:
         return _output("which_vehicle", 0.95)
     sentence = " ".join(core)
+    # Anything that names something on the Brain's list is the Brain's: a workflow request or a vehicle description is
+    # recognized only when it holds no technical phrase at all.
+    if _technical(core):
+        return _output("technical", 0.9)
     for action, pattern in ACTIONS:
         if pattern.search(sentence):
             return _output("action", 0.9, action=action)
-    technical = _technical(core)
-    if VEHICLE_IDENTIFY.search(sentence) and not technical:
+    if VEHICLE_IDENTIFY.search(sentence):
         return _output("vehicle_identify", 0.9)
-    if technical:
-        return _output("technical", 0.9)
     return _output("unknown", 0.0)

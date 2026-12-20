@@ -79,11 +79,17 @@ def test_off_by_default_every_route_is_404(world):
     c = conversation(world)
 
     async def scenario(client, runtime):
-        return [await start(client, c["id"]), await say(client, str(uuid.uuid4()), TORQUE),
-                await end(client, str(uuid.uuid4()))]
+        session = str(uuid.uuid4())
+        return [await start(client, c["id"]), await say(client, session, TORQUE),
+                await end(client, session), await start(client, "nope"),
+                # Review of VC-2: off is 404 before the headers and the body are validated.
+                await say(client, session, TORQUE, key="not a valid key!"),
+                await say(client, session, "", key=None, vehicle_id="x"),
+                await client.post(f"/v1/voice-sessions/{session}/utterances", headers=headers("a"),
+                                  json=["not", "an", "object"])]
 
     responses = voice(world, scenario, enabled=False)
-    assert [code(r) for r in responses] == [(404, "not_found")] * 3
+    assert [code(r) for r in responses] == [(404, "not_found")] * 7
     assert calls(world) == [] and turns(world) == []
 
 
@@ -132,6 +138,7 @@ def test_a_technical_utterance_is_the_typed_transaction_on_the_sessions_call(wor
         ("technical", "brain", "unsupported", "valid", "not_applicable"),
         ("unknown", "brain", "clarification", "valid", "not_applicable")]
     assert events[0].turn == uuid.UUID(reply["turn"]["id"]).hex[-8:]
+    assert {(e.session, e.generation) for e in events} == {(uuid.UUID(c["id"]).hex[:8], 2)}  # the store's log prefix
     logged = "\n".join(f"{r.getMessage()} {getattr(r, 'carvis_fields', '')}" for r in caplog.records)
     for secret in (TORQUE, "newton", "oil filter", "and the rear"):
         assert secret not in logged
@@ -264,7 +271,12 @@ def test_no_technical_answer_without_a_current_confirmed_snapshot(world, events)
         "archived": (409, "conversation_ended"), "edited": (409, "snapshot_stale"),
         "edited greeting": (409, "snapshot_stale"), "start on edited": (409, "snapshot_stale"),
         "start on ended": (409, "conversation_ended"), "vapi call": (404, "not_found"), "vapi end": (404, "not_found")}
-    assert turns(world) == [] and events == []
+    assert turns(world) == []
+    # Review of VC-2: a refusal from the session's state is audited like one from the typed transaction; a call that is
+    # not the caller's session is refused before routing and leaves no event.
+    assert [(e.intent, e.route, e.outcome) for e in events] == [
+        ("technical", "brain", "conversation_ended"), ("technical", "brain", "snapshot_stale"),
+        ("greeting", "phrase", "snapshot_stale")]
 
 
 def test_the_typed_paths_rules_hold_for_a_voice_turn(world, events):
@@ -302,3 +314,12 @@ def test_the_typed_paths_rules_hold_for_a_voice_turn(world, events):
     assert [row[1:3] for row in turns(world)] == [("refused", "brain_unavailable")]
     assert [(e.route, e.outcome) for e in events] == [("brain", "answers_unavailable"), ("phrase", "rendered"),
                                                       ("brain", "brain_unavailable")]
+
+
+def test_a_body_that_is_not_json_is_422_before_anything_else(world):
+    """FastAPI parses the body before any dependency runs, on every /v1 route; the off-means-404 rule starts after it."""
+    async def scenario(client, runtime):
+        return await client.post(f"/v1/voice-sessions/{uuid.uuid4()}/utterances",
+                                 headers=headers("a") | {"Content-Type": "application/json"}, content=b"{not json")
+
+    assert code(voice(world, scenario, enabled=False)) == (422, "validation_failed")

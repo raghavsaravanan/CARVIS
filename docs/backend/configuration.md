@@ -273,7 +273,8 @@ about 30,000 records by the 4 MB size of an update.
   [05](../architecture/05-api-v1.md)). While it is `off` they answer 404. Any other value refuses boot outside `local`
   and means `off` in `local`. It contacts no provider and needs no secret: utterances are classified by the fixture
   intent model and technical ones run the typed-question transaction, so answers still need `CARVIS_BRAIN_PIN` and a
-  synthetic workspace. Turning it off is the rollback ([16](../architecture/16-voice-migration.md) §6).
+  synthetic workspace. Turning it off is the rollback ([16](../architecture/16-voice-migration.md) §6). Keep it `off`
+  anywhere real until VC-4 stores the routing audit events in `carvis.audit_events` (until then they are log lines only).
 
 ## Account purge (M2 B8c)
 

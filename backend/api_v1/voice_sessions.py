@@ -23,8 +23,14 @@ snapshot; nothing in an utterance can name, change or confirm a vehicle (D-19; v
 
 ``speech.ticket`` is always null until VC-3 (signed speech tickets). ``speech.spoken_text`` is the turn's verbatim answer or
 refusal text, or a rendered reviewed phrase, and never model-written text. ``context_version`` is 0 until session context
-exists (VC-4). Every routed utterance emits one routing audit event without text (M8, ``voice.audit``). Logs never carry the
-transcript, the phrase text or the key.
+exists (VC-4).
+
+**Audit (M8).** Every utterance on a session the caller owns emits exactly one routing audit event without text
+(``voice.audit``): a phrase, an answer, and a refusal alike, whether the refusal comes from the session's state (409
+``conversation_ended``, ``stale_generation``, ``snapshot_stale``) or from the typed transaction (409, 422, 429, 503), with the
+refusal's reason as the outcome. A request refused before that (authentication, the setting, the key, the body, the utterance
+limit, a session that is unknown or not the caller's) writes none. The event's ``session`` is the conversation's log prefix
+(as the store's lines) with the call ``generation``. Logs never carry the transcript, the phrase text or the key.
 """
 from __future__ import annotations
 
@@ -113,7 +119,10 @@ class UtteranceReply(BaseModel):
     context_version: int = Field(description="Always 0 until session context exists (VC-4).")
 
 
-def _enabled(caller: Caller) -> None:
+async def voice_sessions_on(caller: Caller = Depends(current_caller)) -> None:
+    """The setting, as the first route dependency: it runs right after the caller is authenticated (the router's own
+    dependency, solved once per request) and before the route's headers and body are validated, so an authenticated caller
+    gets 404 while the setting is off, whatever the request holds."""
     if not caller.runtime.voice_sessions:
         raise ApiError(NOT_FOUND, "voice_sessions_off")
 
@@ -150,6 +159,7 @@ def _vehicle(config: dict) -> str:
 
 
 @router.post("/conversations/{conversation_id}/voice-sessions", status_code=201, response_model=SessionStarted,
+             dependencies=[Depends(voice_sessions_on)],
              responses=_errors(_409="The conversation has ended, or its vehicle was archived or has changed",
                                _429="Too many conversations, calls and sessions started"),
              operation_id="start_voice_session", summary="Start a voice session in your open conversation",
@@ -157,7 +167,6 @@ def _vehicle(config: dict) -> str:
                          "provider and supersedes its open call. Not idempotent; an Idempotency-Key is ignored.")
 async def start_voice_session(conversation_id: str, request: Request,
                               caller: Caller = Depends(current_caller)) -> SessionStarted:
-    _enabled(caller)
     conversation = _id_or_404(conversation_id, "conversation_not_found")
     if not caller.runtime.conversation_limit.admit(caller.user.user_id):
         raise ApiError(RATE_LIMITED, "conversation_rate_limited")
@@ -175,7 +184,7 @@ async def start_voice_session(conversation_id: str, request: Request,
 
 
 @router.post("/voice-sessions/{session_id}/utterances", response_model=UtteranceReply,
-             dependencies=[Depends(idempotency_header)],
+             dependencies=[Depends(voice_sessions_on), Depends(idempotency_header)],
              responses=_errors(_409="The session is over (`stale_generation`), its conversation has ended, its vehicle "
                                     "has changed (`snapshot_stale`), or answers are not available in this workspace "
                                     "(`answers_unavailable`)",
@@ -191,7 +200,6 @@ async def start_voice_session(conversation_id: str, request: Request,
 async def send_utterance(session_id: str, body: UtteranceAsk, request: Request,
                          caller: Caller = Depends(current_caller)) -> UtteranceReply:
     started = time.monotonic()
-    _enabled(caller)
     call = _id_or_404(session_id, "session_not_found")
     client_key = _idempotency_key(request)
     if client_key is None:
@@ -199,7 +207,6 @@ async def send_utterance(session_id: str, body: UtteranceAsk, request: Request,
     if not caller.runtime.utterance_limit.admit(caller.user.user_id):
         raise ApiError(RATE_LIMITED, "utterance_rate_limited")
     row = await _session(request, caller, call)
-    _live(row)
 
     device = body.device_intent is not None
     output = body.device_intent if device else fixture_model.classify(body.transcript)
@@ -210,7 +217,7 @@ async def send_utterance(session_id: str, body: UtteranceAsk, request: Request,
     def emitted(outcome: str, *, turn: uuid.UUID | None = None, guard: str = "not_applicable",
                 phrase: str | None = None, fallback: bool = False) -> None:
         audit.emit(audit.RoutingEvent(
-            session=_prefix(call), turn=_prefix(turn), intent=decision.intent, route=decision.route,
+            session=store._session_prefix(row.conversation_id), generation=row.generation, turn=_prefix(turn), intent=decision.intent, route=decision.route,
             model="device" if device else fixture_model.MODEL_ID,
             model_version="unversioned" if device else fixture_model.MODEL_VERSION,
             schema_result="valid" if accepted else result.reason, grounding_result="not_applicable",
@@ -219,6 +226,11 @@ async def send_utterance(session_id: str, body: UtteranceAsk, request: Request,
             confidence_bucket=intents.confidence_bucket(result.confidence if accepted else None), phrase=phrase,
             outcome=outcome, elapsed_ms=round((time.monotonic() - started) * 1000)))
 
+    try:
+        _live(row)
+    except ApiError as refused:  # the same event as a refusal from the typed transaction below
+        emitted(refused.reason)
+        raise
     if decision.route == BRAIN:
         try:
             reply = await questions.answer_question(request, caller, row.conversation_id, client_key, body.transcript,
@@ -241,11 +253,11 @@ async def send_utterance(session_id: str, body: UtteranceAsk, request: Request,
 
 
 @router.post("/voice-sessions/{session_id}/end", status_code=204, response_class=Response, responses=_errors(),
+             dependencies=[Depends(voice_sessions_on)],
              operation_id="end_voice_session", summary="End your voice session",
              description="Behind CARVIS_VOICE_SESSIONS (off: 404). Ends the session's call generation; 204 whether it was "
                          "open or already over.")
 async def end_voice_session(session_id: str, request: Request, caller: Caller = Depends(current_caller)) -> Response:
-    _enabled(caller)
     call = _id_or_404(session_id, "session_not_found")
     row = await _session(request, caller, call)
     async with tenant(request, caller) as session:
