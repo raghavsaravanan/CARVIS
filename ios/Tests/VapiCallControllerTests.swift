@@ -135,7 +135,7 @@ actor FakeV1Backend: VoiceSessionBackend {
 
 @main
 @MainActor
-struct VoiceSessionControllerTests {
+struct VapiCallControllerTests {
     static var checks = 0
     static func check(_ value: Bool, _ label: String) {
         precondition(value, label)
@@ -154,7 +154,7 @@ struct VoiceSessionControllerTests {
         // Session warmup, call start/bind, route loss/recovery, termination, and duplicate end.
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeBackend()
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             var calls: [(String, Int)] = []
             controller.onEvent = { events.append($0) }
@@ -191,7 +191,7 @@ struct VoiceSessionControllerTests {
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeBackend()
             await backend.setCreateError(ConversationAPIError(status: 503))
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             controller.onEvent = { events.append($0) }
             controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
@@ -206,7 +206,7 @@ struct VoiceSessionControllerTests {
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeBackend()
             provider.startError = ConversationAPIError(status: 500)
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             controller.onEvent = { events.append($0) }
             controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
@@ -221,7 +221,7 @@ struct VoiceSessionControllerTests {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeBackend()
             provider.connectBeforeFailure = true
             provider.startError = ConversationAPIError(status: 500)
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             controller.onEvent = { events.append($0) }
             controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
@@ -236,7 +236,7 @@ struct VoiceSessionControllerTests {
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeBackend()
             route.acquireError = ConversationSetupError.message("glasses route unavailable")
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             controller.onEvent = { events.append($0) }
             controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
@@ -251,7 +251,7 @@ struct VoiceSessionControllerTests {
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeBackend()
             await backend.setBindError(ConversationAPIError(status: 503))
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             controller.onEvent = { events.append($0) }
             controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
@@ -266,7 +266,7 @@ struct VoiceSessionControllerTests {
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeBackend()
             provider.holdStart = true
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             controller.onEvent = { events.append($0) }
             controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
@@ -286,7 +286,7 @@ struct VoiceSessionControllerTests {
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeBackend()
             route.holdAcquire = true
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             controller.onEvent = { events.append($0) }
             controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
@@ -302,7 +302,7 @@ struct VoiceSessionControllerTests {
         // The confirmed vehicle context is updated before the next call.
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeBackend()
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var calls = 0
             controller.onCallStarted = { _, _ in calls += 1 }
             controller.activate(backend: backend, ownerName: "", vehicle: vehicle)
@@ -316,7 +316,7 @@ struct VoiceSessionControllerTests {
         // Reactivation during a previous call's shutdown waits for release and starts fresh.
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeBackend()
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var calls = 0
             var shutdowns = 0
             controller.onCallStarted = { _, _ in calls += 1 }
@@ -335,7 +335,7 @@ struct VoiceSessionControllerTests {
         do {
             let provider = FakeProvider(), glassesRoute = FakeRoute(), phoneRoute = FakeRoute()
             let backend = FakeBackend()
-            let controller = VoiceSessionController(provider: provider, route: glassesRoute)
+            let controller = VapiCallController(provider: provider, route: glassesRoute)
             var calls = 0
             var events: [VoiceSessionEvent] = []
             controller.onCallStarted = { _, _ in calls += 1 }
@@ -360,7 +360,7 @@ struct VoiceSessionControllerTests {
             controller.shutdown()
         }
         await v1Checks(vehicle: vehicle)
-        print("\(checks) voice session controller checks passed")
+        print("\(checks) Vapi call controller checks passed")
     }
 
     /// Lets queued main-actor work run, to check that something did not happen.
@@ -377,7 +377,7 @@ struct VoiceSessionControllerTests {
         // Start once, Vapi gets exactly the server's variables, the bind waits for Vapi to connect, then connected.
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeV1Backend()
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             var calls: [(String, Int)] = []
             controller.onEvent = { events.append($0) }
@@ -408,7 +408,7 @@ struct VoiceSessionControllerTests {
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeV1Backend()
             await backend.configure(startError: V1VoiceError.call(.unavailable(code: "ingress_not_v2", retryable: true)))
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             controller.onEvent = { events.append($0) }
             controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
@@ -426,7 +426,7 @@ struct VoiceSessionControllerTests {
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeV1Backend()
             await backend.configure(holdStart: true)
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             var calls = 0
             controller.onEvent = { events.append($0) }
@@ -447,7 +447,7 @@ struct VoiceSessionControllerTests {
         // End while waiting for Vapi to connect: no bind; a late connection is ignored.
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeV1Backend()
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             controller.onEvent = { events.append($0) }
             controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)
@@ -466,7 +466,7 @@ struct VoiceSessionControllerTests {
         do {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeV1Backend()
             await backend.configure(holdBind: true)
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             var calls = 0
             controller.onEvent = { events.append($0) }
@@ -489,7 +489,7 @@ struct VoiceSessionControllerTests {
             let provider = FakeProvider(), route = FakeRoute(), backend = FakeV1Backend()
             let stale = V1VoiceError.call(.conflict(code: "stale_generation", details: [:]))
             await backend.configure(bindError: stale)
-            let controller = VoiceSessionController(provider: provider, route: route)
+            let controller = VapiCallController(provider: provider, route: route)
             var events: [VoiceSessionEvent] = []
             controller.onEvent = { events.append($0) }
             controller.start(backend: backend, ownerName: "", vehicle: vehicle, openingQuestion: nil)

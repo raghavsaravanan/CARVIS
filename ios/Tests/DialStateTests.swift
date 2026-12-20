@@ -36,6 +36,17 @@ struct DialStateTests {
         check(DialState.from(phase: .inCall, activity: .waiting) == .waiting, "waiting")
         check(DialState.from(phase: .inCall, activity: .failed("Call failed")) == .unavailable("Call failed"), "failed")
 
+        // The Apple loop's turns (ADR-0013, VC-1) through the same mapping: checking only while a turn is submitted.
+        let turns: [(VoiceTurnPhase, DialState)] = [
+            (.listening, .listening), (.heard, .listening), (.stopped, .listening), (.followUp, .listening),
+            (.thinking, .checking), (.speaking, .speaking), (.ducked, .speaking), (.idle, .waiting),
+        ]
+        for (turn, dial) in turns {
+            check(DialState.from(phase: .inCall, activity: .from(turn: turn)) == dial, "turn \(turn) is \(dial)")
+            check(CallControls.for(state: dial, callVisible: true) == .inCall, "End stays reachable in turn \(turn)")
+        }
+        check(DialState.from(phase: .inCall, activity: .from(turn: .thinking), callMuted: true) == .muted, "mute wins")
+
         // Surfaces and copy.
         check(DialState.listening.usesVoiceSurface && !DialState.standby.usesVoiceSurface, "surface")
         check(DialState.checking.detail == "Looking for approved evidence", "checking copy has no percentage")

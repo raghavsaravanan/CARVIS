@@ -40,9 +40,10 @@ Line counts are from the audit at `5526652`; new sizes are estimates.
 | `ConversationMachine.swift` | **Phases kept.** Call events become session and turn events (listening, heard, thinking, speaking, ducked, stopped, follow-up window, idle). Dial mapping unchanged | VC-1 |
 | `VoiceSessionController.swift` | **Reworked**: no provider call, no bind; drives a `VoiceTurnEngine` | VC-1 |
 | `CarvisConversationCoordinator.swift` | Adapted (Vapi config load and the voice switch) | VC-1 |
-| `Speech/PhoneAudioRoute.swift` | **Replaced** by `VoiceAudioEngine`: one `.playAndRecord` + `.voiceChat` + HFP session, one engine with voice processing | VC-1 |
+| `Speech/PhoneAudioRoute.swift` | **Replaced** by `VoiceAudioEngine` for the Apple loop: one `.playAndRecord` + `.voiceChat` + HFP session, one engine with voice processing. The file stays for the dormant Vapi path and is deleted with it | VC-1, VC-13 |
 | `BayMode/BayWakeListener.swift` | Moves onto the shared engine's tap; on-device and no-transcript rules kept | VC-1 |
-| `Speech/VoiceListener.swift`, dictation | Moved onto the shared engine through audio claims; ADR-0012 drafting rules kept | VC-5 |
+| `Jobs/DictationRecognizer.swift` (dictation) | **Moved** onto the shared engine through the `.dictation` claim; ADR-0012 drafting rules kept (on-device only, yields to the session) | VC-1 (done) |
+| `Speech/VoiceListener.swift` (glasses Bluetooth wake, Vapi glasses path only) | Moved onto the shared engine through audio claims, or deleted with the Vapi glasses path | VC-5 |
 | `Speech/SpeechOutput.swift` (system TTS) | Development voice of the baseline; later the offline fallback | VC-1 |
 | `Views/Call/CallFeed.swift` | **Rebuilt from the turn record**; the provider-transcript value extraction is removed | VC-3, VC-6 |
 | `Speech/VapiAgent.swift`, Vapi and Daily packages | **Deleted** after cutover | VC-13 |

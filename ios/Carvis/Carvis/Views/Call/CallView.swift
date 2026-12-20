@@ -26,6 +26,9 @@ struct CallView: View {
             header(ink: ink)
             Spacer(minLength: 12)
             CarvisDial(state: state, tint: ink, size: dialSize)
+                // Apple loop (VC-1): tap the dial to talk, or to stop CARVIS speaking.
+                .onTapGesture { assistant.tapToTalk() }
+                .accessibilityAction(named: "Talk to CARVIS") { assistant.tapToTalk() }
             VStack(spacing: 8) {
                 Text(state.title)
                     .font(CarvisFont.dialTitle)
@@ -39,6 +42,18 @@ struct CallView: View {
             .padding(.top, 20)
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(state.title). \(state.detail)")
+            if let reply = assistant.voiceExchange?.reply {
+                // The spoken turn shown as current: the reply the development voice reads, verbatim.
+                ScrollView { ReplyCard(reply: reply) }
+                    .frame(maxHeight: 220)
+                    .padding(.top, 12)
+            } else if let problem = assistant.voiceProblem {
+                Text(problem)
+                    .font(CarvisFont.ui(15, relativeTo: .body))
+                    .foregroundStyle(ink)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 12)
+            }
             Spacer(minLength: 12)
             if canType {
                 Button {
@@ -105,19 +120,13 @@ struct CallView: View {
         }
     }
 
-    /// The coordinator's machine phase plus, in a call, what the Vapi agent reports.
+    /// The coordinator's machine phase plus, in a call, the Apple loop's turn or what the Vapi agent reports.
     private var dialState: DialState {
-        let call = assistant.phoneCallState
-        if !assistant.isInConversation, case .failed(let reason) = call {
+        if !assistant.isInConversation, case .failed(let reason) = assistant.phoneCallState {
             return .unavailable(reason)
         }
-        let activity: DialState.CallActivity = switch call {
-        case .listening: .listening
-        case .speaking: .speaking
-        case .failed(let reason): .failed(reason)
-        default: .connecting
-        }
-        return DialState.from(phase: assistant.conversationPhase, activity: activity, callMuted: assistant.isCallMuted)
+        return DialState.from(phase: assistant.conversationPhase, activity: assistant.callActivity,
+                              callMuted: assistant.isCallMuted)
     }
 
     private var dialSize: CGFloat {
