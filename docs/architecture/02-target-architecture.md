@@ -37,10 +37,10 @@ infra/         db session + RLS context, qdrant (until B7f), vapi client, vision
 jobs/          retention (same image, FOR UPDATE SKIP LOCKED)
 ```
 
-## Voice (ADR-0013, proposed 2026-12-20)
+## Voice (ADR-0013, accepted 2026-12-20)
 
 The diagram above and the ask flow below show the Vapi path, which [ADR-0013](../decisions/0013-voice-conversation-architecture.md)
-replaces for future voice once the owner accepts it (migration: [16-voice-migration.md](16-voice-migration.md)).
+replaces for future voice; Vapi stays in service until the migration retires it (migration: [16-voice-migration.md](16-voice-migration.md)).
 
 Guiding principle (owner, 2026-12-20): "CARVIS Brain is what makes the product trustworthy. CARVIS Voice is what makes
 people want to use it."

@@ -302,7 +302,7 @@ withdrawn evidence remains in history marked withdrawn and is never reused as ac
 Source deletion and retention rights are respected; revocation metadata is kept without retaining
 restricted content.
 
-## Follow-up query resolution (ADR-0013, proposed)
+## Follow-up query resolution (ADR-0013, accepted 2026-12-20)
 
 Contextual follow-ups ("and the rear?") are a V1 requirement (CAR-022). They are resolved **before** the answer
 transaction, where protocol 13 §5 already places question understanding ("outside any database transaction"). The
@@ -345,7 +345,7 @@ including after interruption, retry and vehicle switch. A prompt instruction is 
 gate is validated against real spoken output on staging (B5, D-9; a live staging call still needs
 its own owner approval) and on physical devices (M5). If the voice provider cannot deliver
 controlled critical content reliably, CARVIS adds a controlled speech-delivery path or blocks
-technical voice release; verification is never relaxed. ADR-0013 (proposed) is that controlled path: signed speech
+technical voice release; verification is never relaxed. ADR-0013 (accepted 2026-12-20) is that controlled path: signed speech
 tickets carrying the Brain's turn ID, a pure versioned spoken form with vendor normalization off, and the V-gate
 (roadmap 15, VC-12) as the live validation.
 

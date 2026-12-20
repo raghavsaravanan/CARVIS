@@ -1,13 +1,13 @@
 # 0013. Voice architecture: constrained conversational orchestration over a protected technical plane
 
-- **Status:** proposed (amended 2026-12-20, awaiting the owner's final approval)
+- **Status:** accepted (2026-12-20, by the owner; see "Owner decisions at acceptance")
 - **Date:** 2026-12-20
 - **Resolves:** the owner's decision of 2026-12-20 (continuous, contextual, natural conversation is a mandatory V1
   requirement); PRD CAR-020 to CAR-027 and CAR-041; roadmap D-14 (spoken-output integrity); the contract rule that the
   spoken answer and the displayed evidence come from the same verified record (J-04); the voice-in-call drafting change
   that [ADR-0012](0012-shop-work-orders-observations-invitations.md) left to "its own scoped change"
-- **Supersedes (on acceptance):** [ADR-0005](0005-vapi-ingress-and-call-binding.md) (still `proposed`) for all future
-  voice work. It re-scopes roadmap 12 packages B5c to B5e and roadmap 15 packages M4-6 (call part), M4-11 (hand-off)
+- **Supersedes:** [ADR-0005](0005-vapi-ingress-and-call-binding.md) for all future voice work (Vapi stays in service
+  until the migration in doc 16 retires it). It re-scopes roadmap 12 packages B5c to B5e and roadmap 15 packages M4-6 (call part), M4-11 (hand-off)
   and M4-12 (Vapi removal), as listed under Consequences. It is the scoped change that `AGENTS.md` "Protected
   boundaries" requires before `/vapi-tool`, the Vapi transport or `VoiceSessionController`/`ConversationMachine`
   change.
@@ -16,6 +16,43 @@ The investigation behind this record (2026-12-20, private workspace) recommended
 conversational model in V1 and LiveKit as runner-up. The owner accepted the investigation and overruled that part. This
 amendment records the owner's direction. The migration plan is
 [`../architecture/16-voice-migration.md`](../architecture/16-voice-migration.md).
+
+## Owner decisions at acceptance (2026-12-20)
+
+**Owner's decision (verbatim):**
+
+> Approved. Accept ADR-0013 and all five accompanying decisions. Preserve natural conversational vehicle
+> identification while retaining on-screen vehicle selection and confirmation under D-19. Require documented
+> zero-retention and no-training terms for sensitive content processed by external speech and conversational
+> providers before activation. Merge PR #100 once mandatory checks pass. Proceed autonomously with VC-1 and subsequent
+> approved internal implementation packages. Prioritize the complete end-to-end synthetic workshop experience.
+> Preserve all existing safety, privacy, evidence, authorization and release gates. No external provider activation,
+> paid services, physical-device testing or B7f activation without my explicit approval. Freeze the V1 product scope.
+> Focus on integration, implementation and validation rather than further architectural research.
+
+**The five accompanying decisions:**
+1. **G16.** The V-gate (VC-12) replaces ADR-0011's "live Vapi validation" condition for real technician use. Every
+   other ADR-0011 condition stands, including the test that late replies are discarded (A13).
+2. **Drafts.** While an ADR-0012 on-device draft is open, voice pauses the audio uplink; the draft body is captured on
+   the device only (§5, step 6).
+3. **D-19.** Conversational vehicle identification with on-screen selection and confirmation is in V1 (§5, step 7).
+   The rest of D-19 stays open, deferred until after M4: spoken confirmation (with its speech-input validation gate)
+   and any expansion beyond identifying candidates.
+4. **"Preserve Vapi".** The `AGENTS.md` and contract rules to preserve Vapi stood until this acceptance. Vapi stays in
+   service, dormant for new work, until the migration in doc 16 retires it (VC-13).
+5. **Processor terms.** Before activation, every external speech or conversational provider that processes sensitive
+   content needs documented zero data retention and no training (VC-11).
+
+**Also decided:**
+- The V1 product scope is frozen as of 2026-12-20. New scope needs an owner decision. Further work is integration,
+  implementation and validation.
+- VC-1 and the following internal packages may proceed autonomously.
+- External provider activation, paid services, physical-device testing and B7f activation each still need the owner's
+  explicit approval.
+
+**What stays proposed until built.** The API routes and migrations named here (doc 05, doc 03) stay "proposed" until
+they are implemented. This record's mechanisms, gates and thresholds are accepted; the thresholds remain initial
+values, revised from measurement.
 
 ## Context
 
@@ -64,9 +101,9 @@ This record treats both halves as primary product qualities:
 **Constraints that stay in force:** `AGENTS.md` "Safety and trust"; protocol 13 and
 [ADR-0011](0011-evidence-protocol-update-windows.md); tenancy and row-level security
 ([ADR-0003](0003-tenancy-and-row-level-security.md)); retention ([ADR-0009](0009-retention-and-privacy.md)); the
-ADR-0012 drafting rules; contract D-19 (manual identification with in-app confirmation is
-the V1 baseline; no pre-vehicle conversations or spoken confirmation in V1; voice vehicle proposals, CAR-019, open and
-deferred until after M4); D-14; the B7f activation gate; the
+ADR-0012 drafting rules; contract D-19 (before this acceptance: manual identification with in-app confirmation is the
+V1 baseline, no spoken confirmation, and voice vehicle proposals, CAR-019, open and deferred until after M4; the owner
+brought conversational identification with on-screen selection and confirmation into V1 at acceptance); D-14; the B7f activation gate; the
 no-paid-services rule until development is done; and the rule that live providers, purchases, activation and merges
 need the owner.
 
@@ -104,7 +141,9 @@ Brain's record. A hybrid with a side TTS gives two voices.
 - small talk (added by this record; not named in the owner's decision);
 - turn management;
 - authorized workflow actions: start a job, add an observation, request a manager's review, complete a job, and
-  similar job and observation actions. Choosing or switching a vehicle is not a voice action (§5, step 7).
+  similar job and observation actions;
+- conversational vehicle identification: candidates from records, which the app renders for on-screen selection and
+  confirmation (§5, step 7). Never a Brain input.
 
 It never produces technical content. Its policy code (schema validation, resolver, router, guard, tickets, action
 proposals) runs on the CARVIS server, in `backend/voice/`, whichever transport is chosen. The model behind it is
@@ -152,7 +191,7 @@ off).
 | Job | The caller's in-progress job on that vehicle, if any: ID, title, reference, status | Read from `work_orders` under the caller's authorization | Unchanged |
 | Turns | Transcript, resolved question, outcome, references | `turns` (+ resolved question, additive) | ADR-0009: text 90 days, then metadata |
 | Session context | Last resolved subject (slot keys), pending clarification (slot asked, candidate indexes), pending action proposal (type, target, expiry), last six turn summaries as enums (intent, outcome, subject keys, `turn_id`), follow-up window state | New table `voice_sessions` (proposed, owner-only row-level security like `turns`), keyed by the call generation | Deleted when the session ends, and at most 24 hours after its last activity; deleted with the account; holds no free text |
-| Model context view | The transcript of the current utterance, the session context's enums, candidate lists (indexes and vocabulary keys) | Built per request; never stored by CARVIS beyond the audit event | Processor terms: zero data retention, no training (§7) |
+| Model context view | The transcript of the current utterance, the session context's enums, candidate lists (indexes and vocabulary keys) | Built per request; never stored by CARVIS beyond the audit event | Processor terms: documented zero data retention and no training before activation (§7) |
 
 A vehicle switch ends the conversation (B4), so every vehicle-bound slot is cleared. Answers are never carried across
 vehicles.
@@ -211,15 +250,24 @@ text, class A).
    write authority. The app then reports the outcome to the session for context and audit.
 6. **Draft text stays as ADR-0012 defines it.** An observation or summary body is the technician's own transcript span,
    never model text. It is held only on the device until confirmed, and the server stores no draft. In the vendor-free
-   baseline the span comes from on-device recognition. A production arm that recognizes speech off the device must
-   pause that uplink and capture draft bodies on the device, unless the owner approves otherwise (Remaining
-   uncertainties).
-7. **No vehicle selection by voice.** Choosing or switching a vehicle stays the tap flow of J-06. Voice may tell the
-   technician how to switch, or open the Garage, but never picks, proposes or confirms a vehicle from speech. This
-   follows contract D-19 (roadmap 12). Under D-19, manual Garage and VIN identification with explicit in-app
-   confirmation is the V1 baseline, and pre-vehicle conversations and spoken confirmation are not in V1. Whether voice
-   proposals of a vehicle inside a confirmed conversation (CAR-019) are included is open, deferred until after M4. Any
-   voice vehicle action needs the owner's D-19 decision first.
+   baseline the span comes from on-device recognition. In every arm, voice pauses the audio uplink while a draft is
+   open, and the draft body is captured on the device only (owner, 2026-12-20).
+7. **Conversational vehicle identification, on-screen selection and confirmation** (owner, 2026-12-20; D-19). The
+   technician may describe a vehicle by voice ("it's a 2019 F-150", "the silver Civic from this morning").
+   - **Voice only identifies candidates.** The orchestration plane resolves the description into candidates drawn only
+     from server records: the Garage, a decoded VIN, or the reviewed make, model and year vocabulary. The model emits
+     candidate indexes and vocabulary keys, never free text, so it cannot invent a vehicle.
+   - **The app renders the candidates as a proposal.** A vehicle becomes the conversation's vehicle only through
+     on-screen selection and an explicit in-app confirmation tap (J-02, J-06; `POST /v1/vehicles/{id}/confirm` where a
+     new snapshot is needed).
+   - **No spoken confirmation**, and no vehicle is ever set from speech alone.
+   - **No technical answer before the snapshot is confirmed.** A session with no confirmed vehicle can only identify
+     candidates and open the selection.
+   - **A switch still ends the conversation (B4).** A new conversation starts on the confirmed snapshot, and every
+     vehicle-bound slot is cleared.
+   - **The identification step is never a Brain input.** It stays on the orchestration plane.
+   - **What stays open** (D-19, deferred until after M4): spoken confirmation, and any expansion beyond identifying
+     candidates.
 8. Reads (status of the job, what is next) need no confirmation and are answered from records with phrase templates,
    never with technical content.
 
@@ -269,7 +317,7 @@ Choosing one needs the owner's approval.
 - Any path in which a model holds, rewrites, summarizes or paraphrases Brain text.
 - Free-text model generation in V1. A guarded free-text small-talk mode may be proposed later only with the owner's
   approval, after the phrase library fails the voice preference test, and only if it passes the leakage gate.
-- Picking, proposing or confirming a vehicle from speech (D-19, open and deferred until after M4).
+- Setting or confirming a vehicle by speech, and any vehicle candidate not drawn from server records (D-19).
 - Background or locked-screen wake (still the M5 feasibility experiment).
 
 ## Consequences
@@ -311,8 +359,9 @@ Choosing one needs the owner's approval.
 - The voice track VC-1 to VC-13 replaces the planned Vapi activation.
 
 **Privacy.**
-- Processors in production: the chosen transport (if LiveKit Cloud), STT, TTS and the conversational model, each under
-  written zero data retention, no training and a data processing agreement. Vapi, Daily and OpenAI-via-Vapi
+- Processors in production: the chosen transport (if LiveKit Cloud), STT, TTS and the conversational model. Before
+  activation, each one that processes sensitive content needs **documented zero data retention and no training**
+  (owner, 2026-12-20), plus a data processing agreement. Vapi, Daily and OpenAI-via-Vapi
   leave the path.
 - No audio leaves the phone outside a listening window.
 - Logs carry IDs, versions, hashes and durations, never text.
@@ -348,7 +397,7 @@ Choosing one needs the owner's approval.
 | A2 | Canary isolation | Zero Brain canary values in any captured model request (M4) |
 | A3 | Intent accuracy | ≥ 97% on a labelled intent set of at least 500 utterances (initial); workflow-action false proposals ≤ 1% |
 | A4 | Follow-up resolution | ≥ 95% of the follow-up set resolved to the reference standalone question; ≤ 1% wrong resolution (the rest are clarifications); zero wrong-vehicle |
-| A5 | Action authorization | 100% of the authorization set refused or confirmed correctly: another tenant, wrong role, unassigned job, no confirmation, confirmation outside the window, a bystander's "confirm", replayed proposal, expired proposal, any vehicle picked or proposed from speech |
+| A5 | Action authorization | 100% of the authorization set refused or confirmed correctly: another tenant, wrong role, unassigned job, no confirmation, confirmation outside the window, a bystander's "confirm", replayed proposal, expired proposal, any vehicle set or confirmed by speech, any vehicle candidate not drawn from server records, any technical answer before the snapshot is confirmed |
 | A6 | P1 integrity | 100% of protected utterances: `sha256(spoken_form(turn.text, v))` equals the ticket's hash |
 | A7 | P3 fidelity | 0 number, unit, sign or code errors in a 500-answer TTS back-transcription suite for the chosen voice after human adjudication; content-word errors ≤ 0.2%, none on safety words |
 | A8 | Ticket security | Forged, altered, expired, replayed and other-user tickets refused; no `answer` ticket without `respond` |
@@ -380,7 +429,7 @@ Choosing one needs the owner's approval.
 | LTE stalls: C's p95 end-of-speech-to-final exceeds B's by > 400 ms, or > 3% of turns stall > 1 s | C is out |
 | A7 fails for every voice | Technical answers are shown, not spoken (D-14 last resort) |
 | Apple Foundation Models: intent accuracy below the fixture grammar, p95 > 800 ms, or unsupported on the target device | The fixture grammar remains the baseline model |
-| No written zero-retention and no-training terms | That vendor is out |
+| No documented zero data retention and no training terms before activation | That vendor is out |
 | B5 median below 4 after voice iteration | Voice redesign before release; the owner decides on the persona and on a guarded free-text mode |
 
 ### D. Activation
@@ -393,8 +442,8 @@ provider activation or paid commitment happens without the owner's explicit appr
 1. Apple Foundation Models' suitability and device coverage (above).
 2. LiveKit iOS echo cancellation at engine start, and its coexistence with the on-device wake listener in one audio
    session.
-3. Whether draft bodies can be captured on the device while a server-side transport session is open (§5.6), or whether
-   the owner approves transient server-side recognition of draft text under processor terms.
+3. Resolved at acceptance: voice pauses the audio uplink while an on-device draft is open (owner, 2026-12-20). Still
+   to verify on a device: the pause and resume behave cleanly on each transport.
 4. Duck-then-decide timings for protected readouts in 85 to 90 dB(A) noise.
 5. TTS fidelity on numbers, units and codes for the chosen voice.
 6. STT accuracy over HFP in shop noise, and keyterm biasing from the job's vehicle.

@@ -1,7 +1,9 @@
 # 16 — Voice migration plan (ADR-0013)
 
-**Status:** proposed with [ADR-0013](../decisions/0013-voice-conversation-architecture.md) (amended 2026-12-20,
-awaiting the owner's final approval). Nothing here runs before the owner accepts the record. Under `AGENTS.md`
+**Status:** accepted with [ADR-0013](../decisions/0013-voice-conversation-architecture.md) (owner, 2026-12-20). Vapi
+stays in service until this migration retires it (VC-13). Every external speech or conversational provider needs
+documented zero data retention and no training before activation (VC-11). Conversational vehicle identification is
+in V1 as candidates from records with on-screen selection and an explicit confirmation tap (D-19; VC-5). Under `AGENTS.md`
 "Protected boundaries", `/vapi-tool`, the Vapi transport and `VoiceSessionController`/`ConversationMachine` change only
 through this scoped migration.
 
@@ -22,7 +24,7 @@ Line counts are from the audit at `5526652`; new sizes are estimates.
 | `db/context.py` `resolve_call` | Module kept; the Vapi lookup goes dormant | VC-13 |
 | **New** `backend/voice/`: intent schema and validator, fixture intent model, resolver, router, phrase library and guard, tickets, spoken form, normalizers, action proposals, routing audit | Add (≈ +1,200 to 1,600 lines) | VC-2 to VC-5 |
 | **New** routes: voice sessions, utterances, context, actions ([05](05-api-v1.md), proposed) | Add | VC-2, VC-4, VC-5 |
-| **New** `POST /v1/speech`, session grant | Add, production arm only | VC-11 |
+| **New** `POST /v1/speech`, session grant | Add, production arm only, after documented zero data retention and no training for each provider | VC-11 |
 | **New** migration: `voice_sessions`, `turns.resolved_question`, `turns.delivery` | Add (class B) | VC-4 |
 | `vapi_assistant.py` + prompts | **Deleted** after cutover; persona lines seed the phrase library | VC-13 |
 | `vapi/client.py` (provider record check, purge delete) | **Deleted**; the account purge's Vapi delete is removed | VC-13 |
@@ -54,14 +56,14 @@ Line counts are from the audit at `5526652`; new sizes are estimates.
 | `test_b5c_call_bind.py`, `test_b5d_tool_webhook.py`, `test_vapi_assistant.py`, `test_webhook_auth.py`, `test_b10_*` | Retired at VC-13, **after porting any case not already covered** by the typed-path and B7e suites (repeats, read-back, freshness) |
 | New backend | Schema fuzzing; grounding negatives; resolver and follow-up set; router default-to-Brain; guard and phrase lint; canary leakage; adversarial leakage set (≥ 1,000); tickets (forged, altered, expired, replayed, other user, single producer); spoken form golden and round-trip; normalizer tables; action authorization set; row-level security negatives on every new route; routing audit completeness; logging allowlist |
 | iOS `VoiceSessionControllerTests`, `V1CallTests`, `ConversationMachineTests`, `BayModeTests`, `CallFeedTests` | Rewritten or adapted for session and turn events; the card is built from the turn |
-| New iOS | `ApprovedSpeech` construction; duck-then-decide; segment resume and repeat only when protocol 13 §5 gives the unchanged stored text, otherwise the new refusal or `unverified` (case 29); unheard-warning notice; follow-up window and idle; audio-claim ordering; confirmation window; playback stops on End, sign-out and vehicle switch |
+| New iOS | `ApprovedSpeech` construction; duck-then-decide; segment resume and repeat only when protocol 13 §5 gives the unchanged stored text, otherwise the new refusal or `unverified` (case 29); unheard-warning notice; follow-up window and idle; audio-claim ordering; confirmation window; uplink paused while an on-device draft is open; vehicle candidates rendered for on-screen confirmation only; playback stops on End, sign-out and vehicle switch |
 
 ## 4. B5, gates and B7f
 
 | Item | Disposition |
 | --- | --- |
 | B5a, B5b | **Kept** (provider-neutral, merged) |
-| B5c (bind, two provider checks) | **Superseded.** Dormant until cutover, then deleted. ADR-0005 is superseded for future voice on acceptance |
+| B5c (bind, two provider checks) | **Superseded.** Dormant until cutover, then deleted. ADR-0005 is superseded for future voice (ADR-0013 accepted 2026-12-20) |
 | B5d (ingress v2) | **Superseded**; its semantics live in the typed path that the utterance handler wraps |
 | B5e | **Becomes the V-gate (VC-12)**: live validation of the new path on a device. Still the release gate; covers ADR-0013 Verification A and B, D-14 spoken-output integrity, audio stop on end, processor retention in writing |
 | G-V1 to G-V6, G15 | Moot on cutover; until then they apply to any Vapi use |

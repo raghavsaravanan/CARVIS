@@ -1,11 +1,12 @@
 # 0005. Vapi webhook authentication and call binding
 
-- **Status:** proposed (provider-dependent parts marked pending validation)
+- **Status:** superseded by 0013 (ADR-0013 accepted 2026-12-20) for all future voice work
 - **Date:** 2026-11-15
 - **Resolves:** PRD CAR-020–027; contract §7.2
 - **Supersedes:** none
-- **Note (2026-12-20):** [ADR-0013](0013-voice-conversation-architecture.md) (proposed) supersedes this record for all
-  future voice work if the owner accepts it; until then this record and its gates apply to any Vapi use.
+- **Note (2026-12-20):** superseded by [ADR-0013](0013-voice-conversation-architecture.md) (accepted 2026-12-20). Vapi
+  stays in service until the migration in [doc 16](../architecture/16-voice-migration.md) retires it, and this record's
+  gates apply to any Vapi use until then.
 
 ## Context
 

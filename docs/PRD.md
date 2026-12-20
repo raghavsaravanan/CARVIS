@@ -2,7 +2,7 @@
 ## Product Requirements Document
 **Conversational Automotive Repair & Visual Intelligence System**
 
-**Document revision:** 1.6 — Draft for Review (revision 1.0: November 14, 2026)
+**Document revision:** 1.7 — Draft for Review (revision 1.0: November 14, 2026)
 **Date:** November 14, 2026 · terminology revised November 15, 2026
 **Product stage:** Hackathon prototype → Field-testable product
 **V1:** The first complete field-testable CARVIS release — iOS / Audio-First / TestFlight
@@ -19,7 +19,9 @@
 
 **Revision 1.5** (December 19, 2026) records the owner's approval of the Figma product experience: four principal tabs with Profile in Workspace (§9.1), and jobs, technician observations, a role-aware manager view and foreground hands-free activation brought into V1 from §6.2 and §8 boundaries, first on isolated synthetic shops. The V1 contract (revision 1.8) and [roadmap 15](architecture/15-m4-m5-roadmap.md) hold the detail. Safety, privacy, evidence and release criteria (§12, §15) are unchanged.
 
-**Revision 1.6** (December 20, 2026) records the owner's voice decision of that date: continuous, contextual, natural conversation is a mandatory V1 requirement, over a protected technical plane in which the Brain is the only source of technical guidance (§8.3, §11.1, §15.1). The architecture is [ADR-0013](decisions/0013-voice-conversation-architecture.md) (proposed, awaiting the owner's final approval). Existing requirement IDs and priorities are unchanged; acceptance criteria are added to CAR-020 to CAR-024, and no safety, privacy, evidence or release criterion is relaxed.
+**Revision 1.6** (December 20, 2026) records the owner's voice decision of that date: continuous, contextual, natural conversation is a mandatory V1 requirement, over a protected technical plane in which the Brain is the only source of technical guidance (§8.3, §11.1, §15.1). The architecture is [ADR-0013](decisions/0013-voice-conversation-architecture.md). Existing requirement IDs and priorities are unchanged; acceptance criteria are added to CAR-020 to CAR-024, and no safety, privacy, evidence or release criterion is relaxed.
+
+**Revision 1.7** (December 20, 2026) records the owner's acceptance of ADR-0013 on that date: its mechanisms, gates and initial thresholds in §8.3.1 are accepted; conversational vehicle identification with on-screen selection and confirmation is in V1 (CAR-019, §7.2, §8.2, §8.3.1); external speech and conversational providers need documented zero data retention and no training before activation. **The V1 product scope is frozen as of December 20, 2026**: new scope needs an owner decision, and further work is integration, implementation and validation. No safety, privacy, evidence or release criterion is relaxed.
 
 ---
 
@@ -296,7 +298,8 @@ The user can identify a vehicle through:
 - Camera-assisted VIN recognition where supported.
 - Manual year/make/model/engine selection.
 - A previously saved vehicle.
-- *Conditional V1 enhancement (CAR-019):* a vehicle described in conversation, proposed as a candidate that the technician confirms in the app like any other identification. Manual Garage and VIN identification with explicit in-app confirmation is the mandatory V1 baseline; a voice proposal arises only inside a conversation that already has a confirmed vehicle. Pre-vehicle conversations and spoken confirmation are not part of V1; any expansion to them requires explicit owner approval and reconciliation of the affected contracts (owner direction, 2026-11-24; roadmap D-19).
+- *In V1 (owner, December 20, 2026; CAR-019):* a vehicle described in conversation, proposed as a candidate drawn from records, which the technician selects and confirms on screen like any other identification; never confirmed by speech, and no technical answer before confirmation. The text that follows records the earlier direction; D-19's remaining points (spoken confirmation, any wider expansion) stay open until after M4.
+- *Earlier direction (CAR-019):* a vehicle described in conversation, proposed as a candidate that the technician confirms in the app like any other identification. Manual Garage and VIN identification with explicit in-app confirmation is the mandatory V1 baseline; a voice proposal arises only inside a conversation that already has a confirmed vehicle. Pre-vehicle conversations and spoken confirmation are not part of V1; any expansion to them requires explicit owner approval and reconciliation of the affected contracts (owner direction, 2026-11-24; roadmap D-19).
 
 CARVIS decodes or resolves the available vehicle information and shows a confirmation screen.
 
@@ -418,7 +421,7 @@ A user can sign in again without repeating onboarding. Unauthorized users cannot
 | CAR-016 | Ask for unresolved configuration details | P0 |
 | CAR-017 | VIN camera recognition | P1 |
 | CAR-018 | Repair-order-based automatic vehicle identification | P1 |
-| CAR-019 | Conversational vehicle identification: a vehicle described in conversation becomes an unconfirmed candidate; only the technician's in-app confirmation (CAR-013) establishes vehicle context | Conditional V1 enhancement (roadmap D-19) |
+| CAR-019 | Conversational vehicle identification: a vehicle described in conversation becomes an unconfirmed candidate; only the technician's in-app confirmation (CAR-013) establishes vehicle context | V1 (owner, 2026-12-20, at ADR-0013 acceptance): candidates from records, on-screen selection and confirmation; the rest of roadmap D-19 stays open |
 
 **Acceptance conditions:**
 
@@ -457,19 +460,20 @@ The Brain is the trust boundary and is never relaxed. Voice is a primary product
 
 Continuous, contextual, natural conversation is **mandatory in V1**, not a later enhancement. It is delivered by two planes ([ADR-0013](decisions/0013-voice-conversation-architecture.md)):
 
-- **A conversational orchestration plane** recognizes intent, resolves contextual follow-ups ("and the rear?"), holds vehicle, job and conversation context, asks clarifications, manages turns, and proposes authorized workflow actions (for example start a job, add an observation, request a review, complete a job). Choosing or switching a vehicle is not a voice action: it stays the tap flow of §7.6, and voice vehicle proposals remain the open D-19 question (CAR-019).
+- **A conversational orchestration plane** recognizes intent, resolves contextual follow-ups ("and the rear?"), holds vehicle, job and conversation context, asks clarifications, manages turns, and proposes authorized workflow actions (for example start a job, add an observation, request a review, complete a job), and identifies vehicles from conversation ("it's a 2019 F-150"). Vehicle candidates come only from records (Garage, decoded VIN, reviewed make, model and year vocabulary); a vehicle becomes the conversation's vehicle only through on-screen selection and an explicit confirmation tap, never by speech (CAR-019, D-19).
 - **A protected technical plane** in which the CARVIS Brain is the only source of technical guidance and its exact text is spoken verbatim. No conversational model generates, paraphrases or summarizes technical guidance.
 
-**Acceptance criteria (V1).** The requirement above is the owner's decision. The mechanisms and numeric thresholds below are those proposed in ADR-0013 and stay proposed until the owner accepts it:
+**Acceptance criteria (V1).** The requirement above is the owner's decision; the mechanisms and initial thresholds below are those of ADR-0013, accepted by the owner on December 20, 2026 (thresholds revised from measurement):
 
 - A voice session stays open across turns until the technician ends it, it goes idle, or Bay Mode rules apply; follow-ups inside the follow-up window need no wake word (CAR-020, CAR-027).
 - Contextual follow-ups keep the confirmed vehicle and carry only subject slots; the answer card shows which question was answered; ambiguity or low confidence produces a clarification, never a guess (CAR-022, CAR-023).
 - End of turn is patient with task pauses; conversational speech can be interrupted naturally; a technical readout stops only on a genuine interruption and never silently drops a safety warning; "continue" and "repeat" re-run the question through the Brain, and the stored text is spoken only if the new evaluation cites the same records, versions and digests and compiles the same text; otherwise the reply is the new refusal, or `unverified` if it would be another answer (protocol 13 §5, case 29) (CAR-024).
-- Workflow actions by voice use the existing authorization; every write is read back and needs explicit confirmation, by voice inside the confirmation window or by tap; no vehicle is picked from speech (D-19).
+- Workflow actions by voice use the existing authorization; every write is read back and needs explicit confirmation, by voice inside the confirmation window or by tap. A vehicle is identified by voice only as candidates from records and becomes active only on on-screen selection and an explicit confirmation tap; no technical answer before the snapshot is confirmed (D-19).
 - The spoken answer and the displayed evidence come from the same authoritative turn record.
 - Memory is server-side and tenant-scoped under the existing retention rules; no provider-side memory.
 - Measurable voice-quality targets (initial, revised from measurement): end of speech to first answer audio p95 ≤ 2.0 s on Wi-Fi and ≤ 2.5 s on LTE, acknowledgement p95 ≤ 0.5 s; premature end of turn ≤ 3% on task pauses; conversational speech stops ≤ 300 ms after the technician speaks; follow-up resolution ≥ 95% correct with zero wrong-vehicle; technicians rate naturalness, clarity, trust and want-to-use at a median of at least 4 of 5 in a blind test in shop noise. The §13 ceilings remain.
-- Safety gates: zero technical content from the conversational plane in an adversarial set (ADR-0013 proposes at least 1,000 prompts); intent accuracy and action-authorization tests pass; spoken technical text equals the Brain's text for every protected utterance (CAR-041).
+- The V1 product scope is frozen as of December 20, 2026 (owner); new scope needs an owner decision.
+- Safety gates: zero technical content from the conversational plane in an adversarial set (at least 1,000 prompts, ADR-0013); intent accuracy and action-authorization tests pass; spoken technical text equals the Brain's text for every protected utterance (CAR-041).
 
 ## 8.4 Knowledge Retrieval and Verification
 

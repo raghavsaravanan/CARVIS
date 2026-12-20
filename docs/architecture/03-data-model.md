@@ -164,9 +164,9 @@ security in one read-only snapshot. Not exported yet: shop work orders and obser
 copies of calls, turns and requests that expire), and `audit_events` (no runtime role may read them). Rows in a workspace
 the caller no longer belongs to are not shown, as in history.
 
-## Proposed for voice (ADR-0013, not built)
+## Proposed for voice (accepted ADR-0013; not built)
 
-[ADR-0013](../decisions/0013-voice-conversation-architecture.md) (proposed 2026-12-20) would add, in one class B
+[ADR-0013](../decisions/0013-voice-conversation-architecture.md) (accepted 2026-12-20) adds, when built, in one class B
 migration (roadmap 15, VC-4):
 - `voice_sessions`: one row per voice session, keyed by its call generation, holding only enumerations and keys (last
   resolved subject, pending clarification, pending action proposal, the last six turn summaries, follow-up window
