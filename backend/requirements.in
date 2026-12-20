@@ -15,3 +15,5 @@ alembic>=1.13
 psycopg[binary]>=3.2
 # JWT verification for the /v1 API (M2 B2a, ADR-0002): asymmetric signatures via cryptography.
 PyJWT[crypto]>=2.8
+# The reviewed voice phrase library (VC-2, ADR-0013 M5), loaded with a safe loader at boot.
+pyyaml>=6.0

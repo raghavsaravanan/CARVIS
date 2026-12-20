@@ -1,0 +1,72 @@
+# The reviewed phrase library of the conversational plane (ADR-0013 mechanism M5; VC-2).
+#
+# Changing this file is a reviewed change. Every phrase is linted when the server loads it and in the test suite
+# (voice/phrases.py): each variant passes the output guard (voice/guard.py) with its slots filled, uses exactly the
+# slots it declares, and every slot is filled from a server record, never from a model. No phrase may carry technical
+# content: no numbers, units, specification or procedure words, codes or safety claims. Technical answers are the
+# Brain's own text and never come from here. The persona (name usage, register) is the owner's decision (ADR-0013 §8);
+# these are neutral development phrases.
+#
+# Keys of a phrase: intents (which classified intents may use it), controls (for the control intent), slots (server
+# record values it inserts), variants (rotated deterministically), on_guard_failure (the slot-free phrase spoken when a
+# filled-in variant fails the guard; otherwise the library's fallback).
+version: 1
+fallback: fallback
+clarify: clarify_again
+phrases:
+  fallback:
+    variants:
+      - "Sorry, I didn't catch that."
+  clarify_again:
+    variants:
+      - "Sorry, say that again?"
+      - "Could you say that again?"
+  greeting:
+    intents: [greeting]
+    variants:
+      - "Hey. What do you need?"
+      - "I'm here. Go ahead."
+  thanks:
+    intents: [thanks]
+    variants:
+      - "You're welcome."
+      - "Anytime."
+  vehicle_current:
+    intents: [which_vehicle]
+    slots: [vehicle]
+    variants:
+      - "You're on the {vehicle}."
+      - "This is the {vehicle}."
+    on_guard_failure: vehicle_on_screen
+  vehicle_on_screen:
+    intents: [which_vehicle]
+    variants:
+      - "It's the vehicle on screen."
+  vehicle_choose_on_screen:
+    intents: [vehicle_identify]
+    variants:
+      - "To change the vehicle, choose it on screen."
+  action_on_screen:
+    intents: [action]
+    variants:
+      - "Use the job screen for that for now."
+  control_stop:
+    intents: [control]
+    controls: [stop]
+    variants:
+      - "Okay."
+  control_wait:
+    intents: [control]
+    controls: [wait]
+    variants:
+      - "Sure, take your time."
+  control_repeat:
+    intents: [control]
+    controls: [repeat, continue]
+    variants:
+      - "Ask me again and I'll look it up."
+  control_end:
+    intents: [control]
+    controls: [end]
+    variants:
+      - "Okay. Talk soon."
