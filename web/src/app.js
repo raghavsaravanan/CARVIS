@@ -17,7 +17,8 @@ import * as M from "./manager.js";
 import { MAX_PAGES, PAGE_LIMIT, createLoader } from "./loader.js";
 import { Motion, navDirection, viewKey } from "./motion.js";
 import { Session, SessionEnded } from "./session.js";
-import { dateTimeText, weekdayText, whenText } from "./time.js";
+import { qrSvg } from "./qr.js";
+import { dateTimeText, todayText, whenText } from "./time.js";
 
 const WORKSPACE_KEY = "carvis.web.workspace";
 
@@ -69,6 +70,12 @@ const { allPages, loadShop, loadScreen, openJob } = loader;
 const heroDial = new DialMark({ rays: 96, inner: 35.5, reach: 13.5, stroke: 0.9, className: "dial hero-dial" });
 const brandDial = new DialMark({ rays: 40, inner: 27, reach: 21, stroke: 3.4, className: "dial brand-dial" });
 const loadDial = new DialMark({ rays: 48, inner: 28, reach: 19, stroke: 2.6, className: "dial load-dial" });
+const floorDials = new Map(); // one small dial per person on the floor, kept between renders
+
+function floorDial(id) {
+  if (!floorDials.has(id)) floorDials.set(id, new DialMark({ rays: 36, inner: 26, reach: 20, stroke: 3, className: "dial floor-dial" }));
+  return floorDials.get(id);
+}
 
 // --- elements --------------------------------------------------------------------------------------------------------
 
@@ -379,7 +386,8 @@ function createInvitation() {
   const ws = state.workspace;
   // No Idempotency-Key exists for this route, so it is never resent: an unanswered create may have made one.
   write(`invite:${ws.id}`, "invite", { method: "POST", path: Paths.invitations(ws.id) }, {
-    confirm: { title: `Invite a technician to ${ws.name}?`, body: [M.invitationScope(state.acc.kind, ws.name)],
+    confirm: { title: `Invite a technician to ${ws.name}?`, body: [M.invitationScope(state.acc.kind, ws.name),
+      "Works once, expires after 7 days, and grants membership only when accepted."],
       action: "Create invitation" },
     onDone: async (created) => {
       state.created = created;
@@ -640,7 +648,7 @@ function failedState() {
   const retry = state.retry && p.next === "retry"
     ? button("Try again", state.retry, { kind: "primary", iconName: "refresh" }) : null;
   if (!state.online) return emptyState("wifiOff", "You're offline", "Connect to the internet, then try again.", retry, "problem");
-  if (p.next === "retry") return emptyState("wifiOff", "CARVIS can't be reached", p.message, retry, "problem");
+  if (p.next === "retry") return emptyState("server", "CARVIS can't be reached", p.message, retry, "problem");
   return emptyState("alert", "Couldn't load this", p.message,
     h("a", { class: "button secondary", href: routeHash({ screen: "overview" }) }, "Back to overview"), "problem");
 }
@@ -664,7 +672,8 @@ function jobRow(job, { assignee = true } = {}) {
     assignee ? h("td", {}, job.assignee_user_id
       ? h("span", { class: "person" }, avatar(who, { size: "s" }), who)
       : h("span", { class: "muted" }, "Unassigned")) : null,
-    h("td", { class: "cell-status" }, statusChip(job.status), job.simulated ? h("span", { class: "tag" }, "Simulated") : null,
+    h("td", { class: "cell-status" }, statusChip(job.status),
+      M.rowNeedsSimTag(state.acc.kind, job.simulated) ? h("span", { class: "tag" }, "Simulated") : null,
       icon("chevronRight", { size: 18, className: "icon chevron" })));
 }
 
@@ -685,7 +694,38 @@ function skeletonTable(rows) {
 function stat(key, value, label, glyph, { tone = "" } = {}) {
   return h("div", { class: `stat ${tone}`, "data-arrive": "" },
     loading() ? skeleton("number") : h("strong", { "data-roll": key }, String(value)),
-    h("span", { class: "stat-label" }, icon(glyph, { size: 16 }), label));
+    h("span", { class: "stat-label" }, icon(glyph, { size: 19 }), label));
+}
+
+const FLOOR_LINE = { working: "On", next: "Next", free: null };
+
+/**
+ * The floor: a small CARVIS dial per technician, with the job they are on. A picture of the jobs at the last read, not a
+ * live feed (the dashboard has no live updates): a dial breathes for "a job in progress", rests for an upcoming one,
+ * and is faint for no open job. The words beside it say the same thing.
+ */
+function floorSection() {
+  if (loading()) {
+    return section("Floor", h("div", { class: "floor" }, [1, 2, 3].map(() => h("div", { class: "floor-item skeleton-floor" },
+      h("span", { class: "skeleton dot-sk" }), h("span", { class: "floor-text" }, skeleton("w1"), skeleton("w2"))))));
+  }
+  const people = M.floor(state.jobs, state.members, state.acc.userID);
+  if (!people.length) return null;
+  const working = people.filter((p) => p.state === "working").length;
+  return section("Floor", h("ul", { class: "floor" }, people.map((p) => {
+    const dial = floorDial(p.id);
+    dial.mode = p.state === "working" ? "idle" : "rest";
+    const line = p.job
+      ? `${FLOOR_LINE[p.state]} · ${p.job.reference ? `RO ${p.job.reference}` : p.job.title}`
+      : "No open job";
+    const body = [h("span", { class: "floor-dial-wrap" }, dial.attach(), h("span", { class: "floor-initials", "aria-hidden": "true" }, M.initials(p.name))),
+      h("span", { class: "floor-text" }, h("strong", {}, p.name),
+        h("span", { class: "floor-line" }, line),
+        p.job && p.state === "working" ? h("span", { class: "floor-job" }, p.job.title) : null)];
+    return h("li", { "data-arrive": "" }, p.job
+      ? h("a", { class: `floor-item ${p.state}`, href: routeHash({ screen: "job", jobID: p.job.id }) }, body)
+      : h("div", { class: `floor-item ${p.state}` }, body));
+  })), { action: h("span", { class: "block-note" }, `${working} of ${people.length} on a job`) });
 }
 
 function overviewScreen() {
@@ -694,20 +734,24 @@ function overviewScreen() {
   const active = [...groups.inProgress, ...groups.upcoming];
   const attention = loading() ? h("div", { class: "skeleton-list" }, h("div", { class: "skeleton-card" }, skeleton("w1"), skeleton("w3")))
     : o.attention.length
-      ? h("ul", { class: "attention" }, o.attention.map(({ job, observation }) => h("li", { "data-arrive": "" },
-        h("a", { class: "attention-item", href: routeHash({ screen: "job", jobID: job.id }) },
-          h("span", { class: "attention-icon" }, icon("flag", { size: 18 })),
-          h("span", { class: "attention-text" }, h("strong", { class: "clamp" }, M.observationText(observation)),
-            h("span", { class: "muted" }, [M.assigneeText(observation.author_user_id, state.acc.userID, state.members),
-              whenText(observation.created_at), job.reference ? `RO ${job.reference}` : job.title].join(" · "))),
-          icon("chevronRight", { size: 18, className: "icon chevron" })))))
+      ? h("ul", { class: "attention" }, o.attention.map(({ job, observation }) => {
+        const author = M.assigneeText(observation.author_user_id, state.acc.userID, state.members);
+        return h("li", { "data-arrive": "" },
+          h("a", { class: "attention-item", href: routeHash({ screen: "job", jobID: job.id }) },
+            h("span", { class: "review-avatar" }, avatar(author), h("i", { class: "review-dot", "aria-hidden": "true" })),
+            h("span", { class: "attention-text" }, h("strong", { class: "clamp" }, `\u201c${M.observationText(observation)}\u201d`),
+              h("span", { class: "muted" }, [author, job.reference ? `RO ${job.reference}` : job.title,
+                whenText(observation.created_at)].join(" · "))),
+            icon("chevronRight", { size: 20, className: "icon chevron" })));
+      }))
       : h("p", { class: "calm" }, icon("checkCircle", { size: 18 }), "Nothing waiting for review.");
   return [
-    pageHead("Shop overview", { eyebrow: weekdayText() }),
+    pageHead("Shop overview", { eyebrow: todayText() }),
     h("div", { class: "stats", role: "group", "aria-label": "Today at a glance" },
-      stat("inProgress", o.inProgress, "In progress", "play"),
-      stat("review", o.attention.length, "Needs review", "flag", { tone: o.attention.length ? "attn" : "" }),
-      stat("completed", o.completed, "Completed", "checkCircle")),
+      stat("inProgress", o.inProgress, "In progress", "jobs"),
+      stat("review", o.attention.length, "Needs review", "note", { tone: o.attention.length ? "attn" : "" }),
+      stat("completed", o.completed, "Completed", "check")),
+    floorSection(),
     section("Needs review", attention, { count: loading() ? null : o.attention.length }),
     section("Active jobs", jobTable(active, {
       empty: h("p", { class: "calm" }, icon("inbox", { size: 18 }), "No job in progress or upcoming."),
@@ -726,7 +770,7 @@ function jobsScreen() {
       "data-fk": `filter-${f.id}`, onClick: () => { state.jobFilter = f.id; render({ arrive: true }); } },
     f.title, loading() ? null : h("span", { class: "count" }, String(counts[f.id])))));
   return [
-    pageHead("Repair orders", { eyebrow: loading() ? null : `${counts.all} ${counts.all === 1 ? "job" : "jobs"}` }),
+    pageHead("Jobs", { eyebrow: loading() ? null : `${counts.all} ${counts.all === 1 ? "job" : "jobs"}` }),
     state.jobs.length || loading() ? filters : null,
     state.jobsTruncated ? h("p", { class: "muted" }, `Only the first ${PAGE_LIMIT * MAX_PAGES} jobs are shown.`) : null,
     jobTable(jobs, {
@@ -762,7 +806,7 @@ function jobScreen() {
   const route = parseRoute(location.hash);
   const fresh = state.job && state.job.id === route.jobID && !loading() ? state.job : null;
   const known = fresh ?? state.jobs.find((j) => j.id === route.jobID) ?? null;
-  const back = h("a", { class: "back-link", href: routeHash({ screen: "jobs" }) }, icon("arrowLeft", { size: 16 }), "Repair orders");
+  const back = h("a", { class: "back-link", href: routeHash({ screen: "jobs" }) }, icon("arrowLeft", { size: 16 }), "Jobs");
   if (readFailed() && !fresh) return [back, failedState()];
   if (!known) return [back, pageHead("Job", { eyebrow: null }), h("div", { class: "detail" }, skeletonTable(3))];
   const job = known;
@@ -772,7 +816,7 @@ function jobScreen() {
   const meta = [statusChip(job.status),
     h("span", { class: "with-icon" }, icon("car", { size: 17 }), M.vehicleText(vehicle)),
     job.assignee_user_id ? h("span", { class: "person" }, avatar(who, { size: "s" }), who) : h("span", { class: "muted" }, "Unassigned")];
-  const head = pageHead(job.title, { eyebrow: job.reference ? `RO ${job.reference}` : "Repair order", meta, titleName: true });
+  const head = pageHead(job.title, { eyebrow: job.reference ? `RO ${job.reference}` : null, meta, titleName: true });
   if (!fresh) {
     return [back, head, h("div", { class: "detail" }, h("div", { class: "detail-main" }, skeletonTable(3)),
       h("aside", { class: "detail-rail" }, h("div", { class: "skeleton-card" }, skeleton("w2"), skeleton("w3"))))];
@@ -800,10 +844,13 @@ function jobScreen() {
       M.assigneeLimitNote(acc) ? h("p", { class: "muted small" }, M.assigneeLimitNote(acc)) : null,
       h("div", { class: "select-wrap" }, icon("user", { size: 17 }), select),
       button(saving ? "Saving…" : "Save", () => assign(job, draft), { kind: "primary full", disabled: draft === current,
-        fk: "save-assignment" }),
-      h("button", { type: "button", class: "link-button danger", disabled: state.gate.isSending, "data-fk": "cancel-job",
-        onClick: () => cancelJob(job) }, icon("x", { size: 16 }), "Cancel job"));
+        fk: "save-assignment" }));
   }
+  const cancel = M.canChangeJob(acc, job)
+    ? h("div", { class: "rail-end" }, h("button", { type: "button", class: "link-button danger", disabled: state.gate.isSending,
+      "data-fk": "cancel-job", onClick: () => cancelJob(job) }, icon("x", { size: 16 }), "Cancel job"))
+    : null;
+  const markJob = M.rowNeedsSimTag(acc.kind, job.simulated);
 
   return [
     back,
@@ -821,15 +868,17 @@ function jobScreen() {
           // A job is started only on a confirmed snapshot of its vehicle, so a snapshot on the job means confirmed.
           job.vehicle_snapshot_id ? h("p", { class: "ok-line" }, icon("checkCircle", { size: 16 }), "Vehicle confirmed") : null,
           vehicle?.vin ? h("p", { class: "muted small" }, "VIN ", h("span", { class: "mono" }, vehicle.vin)) : null,
-          job.simulated ? h("p", { class: "muted small" }, "Simulated vehicle") : null),
+          markJob ? h("p", { class: "muted small" }, "Simulated vehicle") : null),
         h("section", { class: "rail-block", "data-arrive": "" },
           h("h2", {}, "Status"),
           h("p", {}, statusChip(job.status)),
           times.length ? h("dl", { class: "facts" }, times.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : null,
-          h("p", { class: "muted small" }, job.simulated ? "Simulated job · not synchronized anywhere" : "Kept in CARVIS only · no shop system connected")),
+          markJob ? h("p", { class: "muted small" }, "Simulated job · not synchronized anywhere")
+            : job.simulated ? null : h("p", { class: "muted small" }, "Kept in CARVIS only · no shop system connected")),
         assignment,
         h("a", { class: "button secondary full", href: routeHash({ screen: "handoff", jobID: job.id }), "data-arrive": "" },
-          icon("phone", { size: 18 }), h("span", {}, "Continue on iPhone")))),
+          icon("phone", { size: 18 }), h("span", {}, "Continue on iPhone")),
+        cancel)),
   ];
 }
 
@@ -840,6 +889,14 @@ function linkRow(label, value, what) {
     button("Copy", () => copy(value, what), { kind: "secondary small", iconName: "copy", fk: `copy-${label}` }));
 }
 
+/** A link as one copy button: the label, and the link itself only as the button's title (no raw ID on the page). */
+function copyRow(label, value, what, glyph) {
+  return h("button", { type: "button", class: "copy-row", title: value, "data-fk": `copy-${label}`, "data-arrive": "",
+    onClick: () => copy(value, what) },
+  h("span", { class: "link-icon" }, icon(glyph, { size: 18 })), h("span", { class: "copy-label" }, label),
+  h("span", { class: "copy-action" }, icon("copy", { size: 17 }), "Copy"));
+}
+
 function handoffScreen() {
   const route = parseRoute(location.hash);
   const job = state.job && state.job.id === route.jobID ? state.job : null;
@@ -848,15 +905,18 @@ function handoffScreen() {
   if (!job || loading()) return [back, pageHead("Continue on your iPhone"), skeletonTable(2)];
   const app = appJobLink(job.id);
   const web = webJobLink(location.origin, job.id);
+  const qr = qrSvg(app, { label: "QR code of the job's app link" });
   return [
     back,
     h("div", { class: "handoff" },
-      h("span", { class: "handoff-icon", "data-arrive": "" }, icon("phone", { size: 30 })),
-      pageHead("Continue on your iPhone", { eyebrow: `${job.reference ? `RO ${job.reference} · ` : ""}${job.title}` }),
-      h("p", { class: "lede" }, "Voice, the VIN camera and Bay Mode are in the CARVIS iPhone app."),
-      h("div", { class: "links" }, linkRow("App link", app, "App link"), web ? linkRow("Dashboard link", web, "Dashboard link") : null),
-      h("p", { class: "hint" }, icon("lock", { size: 16 }),
-        "Each link holds only this job's ID: no sign-in, email or personal data. After sign-in, CARVIS shows the job if the account may see it. CARVIS sends nothing; share the link yourself.")),
+      qr ? h("figure", { class: "qr-card", "data-arrive": "" }, qr,
+        h("figcaption", {}, icon("scan", { size: 16 }), "Scan with the iPhone camera")) : null,
+      h("div", { class: "handoff-text" },
+        pageHead("Continue on your iPhone", { eyebrow: `${job.reference ? `RO ${job.reference} · ` : ""}${job.title}` }),
+        h("p", { class: "lede" }, "Opens this job in the CARVIS iPhone app."),
+        h("div", { class: "copy-rows" }, copyRow("App link", app, "App link", "phone"),
+          web ? copyRow("Dashboard link", web, "Dashboard link", "link") : null),
+        h("p", { class: "hint" }, icon("lock", { size: 16 }), "The links hold only this job's ID. CARVIS sends nothing."))),
   ];
 }
 
@@ -867,7 +927,7 @@ function invitationCreated() {
       h("div", {}, h("h3", {}, "Share this invitation now"),
         h("p", { class: "muted small" }, "Shown once. CARVIS keeps only a fingerprint of it and sends nothing."))),
     h("div", { class: "links" }, linkRow("Invitation link", c.link, "Invitation link"), linkRow("Code", c.token, "Code")),
-    h("p", { class: "muted small" }, `Expires ${dateTimeText(c.expires_at)}.${c.simulated ? " Simulated shop: it admits only to this shop." : ""}`),
+    h("p", { class: "muted small" }, `Expires ${dateTimeText(c.expires_at)}`),
     button("Done, hide the code", () => { state.created = null; render(); }, { kind: "secondary small" }));
 }
 
@@ -902,13 +962,13 @@ function teamScreen() {
         h("tbody", {}, state.invitations.map((i) => h("tr", { "data-arrive": "" },
           h("td", {}, h("span", { class: `chip ${i.status === "pending" ? "waiting" : i.status === "accepted" ? "done" : "off"}` },
             h("i", { class: "dot", "aria-hidden": "true" }), M.invitationTitle(i.status))),
-          h("td", {}, dateTimeText(i.created_at)), h("td", {}, dateTimeText(i.expires_at)),
+          h("td", { "data-label": "Created" }, dateTimeText(i.created_at)), h("td", { "data-label": "Expires" }, dateTimeText(i.expires_at)),
           h("td", { class: "cell-action" }, M.canRevoke(i)
             ? h("button", { type: "button", class: "link-button danger", disabled: state.gate.isSending, "data-fk": `revoke-${i.id}`,
               onClick: () => revoke(i) }, state.gate.inFlight === `invitation:${i.id}` ? "Revoking…" : "Revoke") : "")))))
       : h("p", { class: "calm" }, icon("mail", { size: 18 }), "No invitations yet.");
     invitations = section("Invitations", [
-      h("p", { class: "muted small scope" }, `${M.invitationScope(acc.kind, ws.name)} Works once, expires after 7 days, and grants membership only when accepted.`),
+      h("p", { class: "muted small scope" }, M.invitationLine(acc.kind, ws.name)),
       state.created ? invitationCreated() : null,
       list,
     ], { action: button(state.gate.inFlight === `invite:${ws.id}` ? "Creating…" : "Invite technician", createInvitation,
@@ -957,7 +1017,6 @@ function settingsScreen() {
           h("p", { class: "muted" }, [M.roleTitle(state.workspace.role), label].filter(Boolean).join(" · "))),
         button("Choose another shop", chooseShop, { kind: "secondary small", iconName: "shop" }))),
     h("div", { class: "row" }, button("Sign out", () => signOut(), { kind: "danger", iconName: "signOut" })),
-    h("p", { class: "hint" }, icon("lock", { size: 16 }), "Signing out clears this tab's session. Closing the tab also ends it."),
   ];
 }
 

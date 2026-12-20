@@ -24,7 +24,7 @@ test("the timeline is the job's own times and its observations, oldest first", (
   assert.equal(a.accent, null, "an acknowledged observation needs no review");
   assert.equal(a.observation.id, "a");
   assert.equal(ack.title, "Manager review");
-  assert.equal(ack.detail, "Acknowledged by You. Additional work not authorized.");
+  assert.equal(ack.detail, "Acknowledged by you. Additional work not authorized.");
   assert.equal(ack.at, "2026-12-19T10:40:00Z");
   assert.equal(b.accent, "Needs manager review");
 });

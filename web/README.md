@@ -14,7 +14,7 @@ dependency, no CDN script.
 | W03 Job details | Vehicle, status and times, completion summary, observations; assign, reassign, unassign and cancel (`PATCH /v1/jobs/{id}` with the version on screen, after a confirmation); acknowledge an observation (`POST /v1/observations/{id}/acknowledge`, after a confirmation that says it approves no work) | as listed |
 | W04 Team | Members (owners only; an admin is told why), invitations with their status, create one (explicit, never resent; the link and code are shown once, in memory, until dismissed), revoke a pending one | `GET/POST /v1/workspaces/{id}/invitations`, `DELETE /v1/invitations/{id}` |
 | W05 Integrations | The fixed list; nothing claims a connection or a sync | `GET /v1/workspaces/{id}/integrations` |
-| W06 Mobile handoff | "Continue on your iPhone": the job's app link and dashboard link to copy | none |
+| W06 Mobile handoff | "Continue on your iPhone": a QR code of the job's app link (drawn locally, `src/qr.js`), and both links to copy | none |
 
 **Visual system.** The "CARVIS / Website light" colours, Archivo for headings, Inter for the interface and IBM Plex
 Mono only where characters must line up (a code, a VIN), all self-hosted in `fonts/` (OFL) and allowed by
@@ -23,7 +23,8 @@ lists with hairlines instead of table strips, cards only where something is tapp
 created invitation), line icons drawn in `src/icons.js` (24-unit grid, 1.6 stroke, built with `createElementNS`), status
 chips, initials avatars, and pill buttons. People are shown by display name, or the email's local part tidied
 (`memberName`), never by address. "Simulated data · Not for repair" is the quiet foot of every screen of a simulated
-shop; the shop's label stays in the sidebar and per-row "Simulated" tags stay. The CARVIS dial (`src/dial.js`) is a
+shop, and the shop's label stays in the sidebar; a row is tagged "Simulated" only where it differs from its shop
+(`rowNeedsSimTag`: a simulated job in a real shop). The CARVIS dial (`src/dial.js`) is a
 decorative SVG ray ring: large on the sign-in screen (it answers typing, sweeps while CARVIS checks, locks on
 success, contracts on an error) and small in the sidebar (it sweeps while a screen loads or a write is sending).
 W03's "Job activity" is built from the job's own times and its observations (`jobTimeline`), with no API change.
@@ -47,7 +48,7 @@ to manage, and not available.
 Changed from the design on purpose: "Send link to my phone" is left out (CARVIS sends nothing; the manager copies the
 link), "Configure provider" is left out (no provider can be configured in this version), the bay number is not shown
 (no field), "Completed today" is "Completed", job creation stays in the iPhone app, and there is no "Assign work" button on W02
-(assignment is on each job's page). W02 is one "Repair orders" table, ordered in progress, upcoming, completed,
+(assignment is on each job's page). W02 is one "Jobs" list (Figma's "Repair orders"; one noun with the iPhone app, the RO number a field), ordered in progress, upcoming, completed,
 cancelled. W03 keeps the assignment and "Cancel job" controls below the activity. Settings shows the account and
 shop, "Choose another shop" and "Sign out".
 
@@ -55,8 +56,8 @@ shop, "Choose another shop" and "Sign out".
 
 - **Roles.** Only an `owner` or `admin` of a shop opens the dashboard; a technician's shop or a personal workspace
   shows "Not available" with the reason. The server checks every request again.
-- **Simulated shops** (demonstration or fixture) are labelled on every screen, and their jobs, vehicles and invitations
-  are marked simulated.
+- **Simulated shops** (demonstration or fixture) are labelled on every screen (the sidebar label and the footer), which
+  marks their jobs, vehicles and invitations as simulated; a simulated row in a real shop carries its own tag.
 - **Errors.** Every 401, 403, 404, 409 and 422 has its own visible message (`src/manager.js`, `problemFrom`). A 401, or
   a refresh token the issuer rejects, signs out.
 - **Writes.** One at a time on the whole page (`WriteGate`); nothing is retried by itself. After a retryable failure a

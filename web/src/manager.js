@@ -24,6 +24,15 @@ export function shopLabel(kind) {
   return null;
 }
 
+/**
+ * Whether one row (a job, a vehicle, an invitation) carries its own "Simulated" tag. A simulated shop is marked once,
+ * by its label beside the shop's name and the footer of every screen; a row is tagged only where it differs from its
+ * shop, as a simulated job in a real shop would.
+ */
+export function rowNeedsSimTag(kind, simulated) {
+  return simulated === true && !isSimulated(kind);
+}
+
 export const SIMULATED_NOTE = "Simulated data. Nothing here is sent to or synchronized with any shop system.";
 
 export function invitationsAvailable(kind) {
@@ -42,6 +51,12 @@ export function invitationScope(kind, shopName) {
   return kind === "demonstration"
     ? `Admits one person, as a technician, to ${shopName} only. It is a simulated shop: the invitation never gives access to a real shop.`
     : `Admits one person, as a technician, to ${shopName} only: their assigned jobs and this shop's vehicles. No manager controls.`;
+}
+
+/** The invitation's scope in one line, for the Team screen; the confirmation keeps the full `invitationScope`. */
+export function invitationLine(kind, shopName) {
+  return ["One technician", `${shopName} only`, "Works once", "Expires in 7 days",
+    kind === "demonstration" ? "Simulated shop" : null].filter(Boolean).join(" · ");
 }
 
 // --- access ----------------------------------------------------------------------------------------------------------
@@ -137,6 +152,12 @@ export function assigneeText(assignee, me, members) {
   return member ? memberName(member) : "A technician";
 }
 
+/** "you" in the middle of a sentence ("Acknowledged by you."), a name otherwise. */
+function byWhom(id, me, members) {
+  const who = assigneeText(id, me, members);
+  return who === "You" ? "you" : who;
+}
+
 // --- jobs ------------------------------------------------------------------------------------------------------------
 
 export function statusTitle(status) {
@@ -209,6 +230,30 @@ export function overview(jobs, observationsByJob) {
   };
 }
 
+/**
+ * The floor: one entry per technician, with the job they are on. Built only from what the dashboard already read (the
+ * shop's jobs and, for an owner, its members): it is a picture of the jobs at the last read, not a live feed, and it
+ * never says who is talking to CARVIS. With members: every technician (role "member") and anyone else with an open job;
+ * without them: whoever has an open job. Each entry is `{ id, name, you, state, job, upcoming }`, `state` being
+ * "working" (a job in progress), "next" (only upcoming jobs) or "free"; working first, then next, then free, by name.
+ */
+export function floor(jobs, members, me) {
+  const open = (jobs ?? []).filter((j) => j.assignee_user_id && (j.status === "in_progress" || j.status === "scheduled"));
+  const ids = [];
+  const add = (id) => { if (id && !ids.includes(id)) ids.push(id); };
+  if (Array.isArray(members)) for (const m of members) if (m.role === "member") add(m.user_id);
+  for (const j of open) add(j.assignee_user_id);
+  const rank = { working: 0, next: 1, free: 2 };
+  return ids.map((id) => {
+    const mine = open.filter((j) => j.assignee_user_id === id);
+    const working = mine.find((j) => j.status === "in_progress") ?? null;
+    const upcoming = mine.filter((j) => j.status === "scheduled");
+    const state = working ? "working" : upcoming.length ? "next" : "free";
+    return { id, name: assigneeText(id, me, members), you: id === me, state, job: working ?? upcoming[0] ?? null,
+      upcoming: upcoming.length };
+  }).sort((a, b) => (rank[a.state] - rank[b.state]) || a.name.localeCompare(b.name));
+}
+
 /** Assignment and cancellation are offered only on an open job, and only to a manager. */
 export function canChangeJob(acc, job) {
   return acc.canManageJobs && (job.status === "scheduled" || job.status === "in_progress");
@@ -248,7 +293,7 @@ export function jobTimeline(job, observations, me, members) {
     if (o.acknowledged_by) {
       items.push({ id: `acknowledged-${o.id}`, kind: "acknowledged", at: o.acknowledged_at ?? o.created_at,
         title: "Manager review",
-        detail: `Acknowledged by ${assigneeText(o.acknowledged_by, me, members)}. Additional work not authorized.`,
+        detail: `Acknowledged by ${byWhom(o.acknowledged_by, me, members)}. Additional work not authorized.`,
         accent: null });
     }
   }

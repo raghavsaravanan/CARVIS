@@ -100,9 +100,9 @@ export function toast(message, tone = "done") {
 
 /**
  * Asks before a consequential write, in a modal <dialog>: `{title, body, action, tone}`; resolves true only when the
- * manager presses the action. Escape, the backdrop and "Keep" resolve false. Focus starts on the safe choice.
+ * manager presses the action. Escape, the backdrop and "Not now" resolve false. Focus starts on the safe choice.
  */
-export function confirmDialog({ title, body = [], action, tone = "primary", cancel = "Keep" }) {
+export function confirmDialog({ title, body = [], action, tone = "primary", cancel = "Not now" }) {
   return new Promise((resolve) => {
     const dialog = document.createElement("dialog");
     dialog.className = `confirm ${tone}`;
