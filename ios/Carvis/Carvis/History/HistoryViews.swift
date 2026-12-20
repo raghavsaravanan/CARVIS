@@ -50,7 +50,7 @@ struct HistoryView: View {
         } else if list.items.isEmpty {
             CarvisStateView(kind: .empty, title: "No conversations yet",
                             message: "Ask CARVIS something. Every answer and its sources are kept here, for you only.",
-                            icon: "waveform", actionTitle: "Ask CARVIS", actionIcon: "waveform", action: openCall)
+                            icon: CarvisIcon.talk, actionTitle: "Ask CARVIS", actionIcon: CarvisIcon.talk, action: openCall)
         } else {
             if let problem = list.problem {
                 HistoryNotice(text: problem.message, retry: problem.isRetryable ? { Task { await store.reload() } } : nil)
@@ -110,7 +110,9 @@ private struct HistoryRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: CarvisSpace.m) {
-            Image(systemName: recall?.refused == true ? "questionmark.bubble" : "waveform")
+            // The outcome, once known; a conversation otherwise (the Dial mark means "talk", not "a past talk").
+            Image(systemName: recall?.refused == true ? "questionmark.bubble"
+                  : recall?.value != nil ? "checkmark.seal" : CarvisIcon.conversation)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(CarvisColor.petrol)
                 .frame(width: 36, height: 36)
@@ -270,8 +272,7 @@ private struct ConversationHistoryScreen: View {
         .navigationDestination(isPresented: Binding(get: { reporting != nil }, set: { if !$0 { reporting = nil } })) {
             if let turn = reporting { FeedbackSheet(model: model, turn: turn) }
         }
-        .confirmationDialog("Remove your report?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-                            titleVisibility: .visible, presenting: removing) { turn in
+        .alert("Remove your report?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { turn in
             Button("Remove feedback", role: .destructive) { Task { await model.removeFeedback(turn: turn) } }
         } message: { _ in
             Text("The report on this answer is deleted. You can send a new one afterwards.")
@@ -385,7 +386,7 @@ private struct FeedbackSheet: View {
                 CarvisRowGroup {
                     CarvisRow(icon: icon(existing.kind), title: existing.kind.title, detail: existing.comment, divider: false)
                 }
-                Button { dismiss() } label: { Label("Back to conversation", systemImage: "chevron.left") }
+                Button { dismiss() } label: { Label("Done", systemImage: "checkmark") }
                     .buttonStyle(.carvisPrimary)
             } else {
                 form(machine)
@@ -471,7 +472,7 @@ private struct HistoryProblemState: View {
     var body: some View {
         let offline = problem.message.contains("offline")
         CarvisStateView(kind: offline ? .offline : .error,
-                        title: offline ? "You're offline" : "History not loaded",
+                        title: offline ? "Offline" : "History not loaded",
                         message: offline ? "Your conversations will show when you're connected." : problem.message,
                         actionTitle: problem.isRetryable ? "Try again" : nil,
                         action: problem.isRetryable ? retry : nil)

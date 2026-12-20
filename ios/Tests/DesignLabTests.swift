@@ -38,7 +38,16 @@ struct DesignLabTests {
         check(!DialPose.pose(for: .listening).isStatic && DialPose.pose(for: .listening).listen == 1, "listening follows the voice")
         check(DialPose.pose(for: .speaking).speak == 1 && DialPose.pose(for: .speaking).listen == 0, "speaking follows playback")
         check(DialPose.pose(for: .standby).breathPeriod == DialMotion.breathPeriod, "standby breathes every 2.4 s")
-        check(DialPose.pose(for: .ready).isStatic, "ready is still: nothing claims capture")
+        let readyPose = DialPose.pose(for: .ready), standbyPose = DialPose.pose(for: .standby)
+        check(!readyPose.isStatic && readyPose.drift <= 0.05 && readyPose.breath < standbyPose.breath,
+              "ready is alive, but only a low breath")
+        check(readyPose.glow == 0 && readyPose.sonar == 0 && readyPose.aura == 0 && readyPose.listen == 0,
+              "ready never looks like listening: no halo, no sonar, no voice")
+        check(standbyPose.sonar > 0 && standbyPose.aura > 0 && still(.standby).aura > 0 && still(.standby) != still(.ready),
+              "standby is a listening breath, and stays distinct from idle with Reduce Motion")
+        check(still(.error(nil)).fracture == 1 && still(.error(nil)) != still(.unavailable(nil)),
+              "error is a fractured ring, not the offline one")
+        check(still(.unavailable(nil)).brightness < 0.5, "offline is dimmed")
         check(DialPose.pose(for: .ending) == .dormant, "ending contracts to the dormant pose")
 
         // Mixing is continuous: endpoints exact, midpoint between, clamped, NaN lands on the target.
@@ -77,7 +86,7 @@ struct DesignLabTests {
             check(ray.outer >= ray.inner && ray.opacity >= 0 && ray.opacity <= 1 && ray.outer.isFinite, "sane ray \(i)")
         }
         // Silence draws the resting artwork; voice lengthens rays (listening) and pushes them out (speaking).
-        let ready = DialPose.pose(for: .ready)
+        let ready = still(.ready)
         let rest = DialField.sample(index: 4, pose: ready, time: 0, level: 0)
         check(close(rest.inner, DialGeometry.inner) && close(rest.outer, DialGeometry.rays[4].outer), "ready is the Figma artwork")
         check(close(rest.opacity, DialGeometry.rays[4].opacity), "ready keeps the artwork's opacity")
@@ -93,6 +102,20 @@ struct DesignLabTests {
         // Unavailable removes every other ray; paused draws even ticks.
         check(DialField.sample(index: 1, pose: still(.unavailable(nil)), time: 0, level: 0).opacity == 0
               && DialField.sample(index: 2, pose: still(.unavailable(nil)), time: 0, level: 0).opacity > 0, "broken ring")
+        // Error: the wedge at one o'clock is gone, its edges cut short, the far side whole.
+        let wedge = Int((DialField.fractureCenter + 360) / DialGeometry.stepDegrees)
+        check(DialField.sample(index: wedge, pose: still(.error(nil)), time: 0, level: 0).opacity == 0
+              && DialField.sample(index: (wedge + 50) % 100, pose: still(.error(nil)), time: 0, level: 0).opacity > 0,
+              "error breaks out a wedge")
+        // The bars never cross the wordmark, however far the voice pulls them in.
+        for i in DialGeometry.rays.indices {
+            let pulled = DialField.shape(index: i, pose: still(.listening).with(listen: 1), length: 200, rest: 10,
+                                         opacity: 1, time: 0)
+            check(pulled.inner >= DialField.wordmarkClearance(degrees: Double(i) * DialGeometry.stepDegrees) - 1e-9,
+                  "clear of the wordmark at bar \(i)")
+        }
+        check(DialField.wordmarkClearance(degrees: 0) > DialField.wordmarkHalfWidth
+              && DialField.wordmarkClearance(degrees: 90) < DialGeometry.inner, "keep-out follows the letters' shape")
         let ticks = DialGeometry.rays.indices.map { DialField.sample(index: $0, pose: still(.paused(nil)), time: 0, level: 0) }
         check(ticks.allSatisfy { close($0.outer - $0.inner, ticks[0].outer - ticks[0].inner) }, "paused ticks are even")
 
@@ -223,7 +246,7 @@ struct DesignLabTests {
         check(Choreography.press.duration < Choreography.release.duration, "press is firmer than release")
         check(CallStage.connecting.dialSize(hasHistory: false) == 228 && CallStage.checking.dialSize(hasHistory: false) == 185
               && CallStage.speaking.dialSize(hasHistory: false) == 132, "Figma dial sizes")
-        check(CallStage.ended.dialState == .ready && !CallStage.ended.usesVoiceSurface, "ended returns to paper")
+        check(CallStage.ended.dialState == .ready && CallStage.ended.usesVoiceSurface, "ended stays on petrol")
         for stage in CallStage.allCases where stage != .ended {
             check(stage.usesVoiceSurface == stage.dialState.usesVoiceSurface || stage == .connecting,
                   "surface agrees with the dial: \(stage)")

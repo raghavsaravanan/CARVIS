@@ -50,7 +50,8 @@ struct AppShell<Workspace: View>: View {
                 content(for: tab)
                     // The bar floats over the pages (a TabView does not pass an outer inset to its pages), so each
                     // page reserves its height: lists end above the bar and footers sit on it.
-                    .environment(\.carvisBarInset, keyboardShown ? 0 : barHeight)
+                    // Plus the Call disc's rise above the bar, so nothing on a page sits under it.
+                    .environment(\.carvisBarInset, keyboardShown ? 0 : barHeight + CallTabDisc.rise)
                     .environment(\.carvisTabReselect, reselects[tab, default: 0])
                     .toolbar(.hidden, for: .tabBar)
                     .tag(tab)
@@ -63,6 +64,8 @@ struct AppShell<Workspace: View>: View {
                     if let call, selection != .call {
                         MiniCallBar(model: call.model, levelSource: call.level, open: { select(.call) },
                                     toggleMute: call.toggleMute, end: call.end)
+                            // Clear of the Call disc that rises out of the bar.
+                            .padding(.bottom, CallTabDisc.rise)
                             .transition(.carvisRise(reduceMotion: reduceMotion))
                     }
                     CarvisTabBar(tabs: tabs, selection: selection, call: call?.model, tap: tap)
@@ -167,7 +170,7 @@ private struct CarvisTabBar: View {
                 } label: {
                     VStack(spacing: 5) {
                         ZStack {
-                            if selected {
+                            if selected && tab != .call {
                                 Capsule()
                                     .fill(CarvisColor.petrol)
                                     .matchedGeometryEffect(id: "mark", in: mark)
@@ -192,7 +195,11 @@ private struct CarvisTabBar: View {
                 }
                 .buttonStyle(TabButtonStyle())
                 .accessibilityShowsLargeContentViewer {
-                    Image(systemName: tab.systemImage)
+                    if tab == .call {
+                        CarvisDialMark(size: 40)
+                    } else {
+                        Image(systemName: tab.systemImage)
+                    }
                     Text(tab.title)
                 }
                 .accessibilityElement(children: .ignore)
@@ -231,8 +238,7 @@ private struct TabGlyph: View {
     var body: some View {
         Group {
             if tab == .call {
-                CarvisDial(state: dialState, tint: selected || call != nil ? CarvisColor.text : CarvisColor.muted,
-                           size: 28, glyph: true)
+                CallTabDisc(state: dialState, selected: selected)
             } else if let asset = tab.assetName {
                 Image(asset).renderingMode(.template).resizable().scaledToFit()
                     .frame(width: CarvisMetrics.navGlyph, height: CarvisMetrics.navGlyph)
@@ -266,6 +272,37 @@ private struct TabGlyph: View {
     private var dialState: DialState {
         if let call { return call.muted ? .muted : call.state }
         return bloom ? .activating : .ready
+    }
+}
+
+/// The Call tab is the CARVIS Dial: a raised petrol disc that rises above the bar, always in colour, with the living
+/// Dial in paper inside it. At rest it breathes; during a call it moves with the call; with Reduce Motion it is still.
+/// It is the strongest thing in the bar, because it is the way into voice from every screen.
+struct CallTabDisc: View {
+    let state: DialState
+    let selected: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    static let diameter: CGFloat = 54
+    /// How far the disc rises above the bar's top edge.
+    static let rise: CGFloat = 16
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(CarvisColor.petrol)
+                .shadow(color: CarvisColor.petrol.opacity(0.28), radius: 8, y: 3)
+            Circle()
+                .strokeBorder(CarvisColor.surface, lineWidth: 3)
+                .padding(-3)
+            CarvisDial(state: state, tint: CarvisColor.onVoice, size: 40, glyph: true)
+        }
+        .frame(width: Self.diameter, height: Self.diameter)
+        .scaleEffect(selected ? 1 : 0.94)
+        .animation(.carvisRelease, value: selected)
+        // Rises above the bar: the slot keeps the other tabs' glyph size, the disc overflows upwards.
+        .frame(width: 28, height: 26)
+        .offset(y: typeSize.isAccessibilitySize ? -6 : -11)
     }
 }
 

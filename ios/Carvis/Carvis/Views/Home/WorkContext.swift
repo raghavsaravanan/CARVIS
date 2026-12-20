@@ -49,3 +49,36 @@ nonisolated enum WorkContext {
     private static func isOpen(_ job: V1.Job) -> Bool { job.status == .inProgress || job.status == .scheduled }
     private static func rank(_ job: V1.Job) -> Int { job.status == .inProgress ? 0 : 1 }
 }
+
+/// Whether the home can reach CARVIS, from the problems its own reads already reported (jobs, Garage). Offline when a
+/// read failed for lack of a connection; a fault when CARVIS answered with an error; fine otherwise. The Dial takes
+/// the matching pose and the home never invites "Tap to talk" when a call could not work.
+nonisolated enum HomeReach: Equatable {
+    case reachable
+    case offline
+    case fault
+
+    static func from(problems: [String?]) -> HomeReach {
+        let found = problems.compactMap { $0 }.filter { !$0.isEmpty }
+        guard !found.isEmpty else { return .reachable }
+        return found.contains { $0.lowercased().contains("offline") } ? .offline : .fault
+    }
+
+    /// The Dial's pose for it; nil when reachable (the Dial follows voice state instead).
+    var dialState: DialState? {
+        switch self {
+        case .reachable: nil
+        case .offline: .unavailable("Offline")
+        case .fault: .error(nil)
+        }
+    }
+
+    /// One short title under the Dial.
+    var title: String? {
+        switch self {
+        case .reachable: nil
+        case .offline: "Offline"
+        case .fault: "CARVIS can't be reached"
+        }
+    }
+}

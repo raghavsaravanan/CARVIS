@@ -153,6 +153,9 @@ struct Utterance: Equatable {
 
 enum DesignLabScript {
     /// Synthetic vehicle, job and answers. Shown with "Simulated data · Not for repair".
+    /// Illustrative only: the evidence steps, conditions and sources below pace the script (its checking beats), but a
+    /// real voice turn carries no evidence, so the stage draws what a real call can show: the words, the thinking
+    /// card, then CARVIS's transcript with the value found in it (fix pass A, C10).
     static let content = LiveCallContent(
         vehicle: "2021 SimMotors Sim One",
         vehicleDetail: "2021 · 2.0 L · FWD",
@@ -169,7 +172,8 @@ enum DesignLabScript {
                     EvidenceStep(kind: .value, active: "Reading the value", done: "Value found", detail: "As written")
                 ],
                 value: "143 N·m", condition: "Star pattern · Torque wrench",
-                source: "SimMotors Sim One service manual", sourceDetail: "Wheels · Page 12"),
+                source: "SimMotors Sim One service manual", sourceDetail: "Wheels · Page 12",
+                transcript: "Simulated data. 143 newton meters. Star pattern, with a torque wrench."),
             LiveCallTurn(
                 id: 1,
                 question: words("And the caliper bracket bolts?"),
@@ -180,7 +184,8 @@ enum DesignLabScript {
                     EvidenceStep(kind: .value, active: "Reading the value", done: "Value found", detail: "As written")
                 ],
                 value: "120 N·m", condition: "New bolts · Threadlocker",
-                source: "SimMotors Sim One service manual", sourceDetail: "Front brakes · Page 31"),
+                source: "SimMotors Sim One service manual", sourceDetail: "Front brakes · Page 31",
+                transcript: "Simulated data. 120 newton meters. New bolts, with threadlocker."),
             LiveCallTurn(
                 id: 2,
                 question: words("That's all, thanks."),

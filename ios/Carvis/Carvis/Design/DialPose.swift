@@ -35,10 +35,17 @@ struct DialPose: Equatable {
     var glow: Double = 0
     /// Rotation of the whole field, degrees per second.
     var spin: Double = 0
+    /// Bay Mode standby: a thin ring that leaves the dial every breath, like sonar. "Listening for Hey CARVIS",
+    /// readable from a metre away. The halo (`glow`) stays when Reduce Motion removes the ring's travel.
+    var sonar: Double = 0
+    /// A still halo that stays with Reduce Motion (standby's glow at rest), on top of the voice-driven `glow`.
+    var aura: Double = 0
+    /// Error: a wedge of the ring is broken out and the bars beside it are cut short (a fault, not a quiet gap).
+    var fracture: Double = 0
 
     /// True when nothing in the pose depends on time: the dial can stop drawing frames.
     var isStatic: Bool {
-        breath == 0 && drift == 0 && listen == 0 && speak == 0 && scan == 0 && orbit == 0 && spin == 0
+        breath == 0 && drift == 0 && listen == 0 && speak == 0 && scan == 0 && orbit == 0 && spin == 0 && sonar == 0
     }
 
     /// The contracted pose a call collapses into (and a lab call blooms out of).
@@ -48,9 +55,12 @@ struct DialPose: Equatable {
         var pose: DialPose
         switch state {
         case .ready:
-            pose = DialPose()
+            // At rest but alive: a slow, low breath per bar. No halo and no sonar, so it never reads as listening.
+            pose = DialPose(breath: 0.008, breathPeriod: 4.8, drift: 0.05)
         case .standby:
-            pose = DialPose(brightness: 0.9, breath: 0.025, breathPeriod: DialMotion.breathPeriod, drift: 0.11)
+            // Listening for the wake word: a fuller breath every 2.4 s, a halo, and a sonar ring on every breath.
+            pose = DialPose(brightness: 1, breath: 0.03, breathPeriod: DialMotion.breathPeriod, drift: 0.12, glow: 0.55,
+                            sonar: 1, aura: 0.13)
         case .activating:
             pose = DialPose(reach: 1, brightness: 0.95, drift: 0.14, orbit: 1, glow: 0.25)
         case .listening:
@@ -68,7 +78,11 @@ struct DialPose: Equatable {
         case .ending:
             pose = DialPose.dormant
         case .unavailable:
-            pose = DialPose(reach: 0.62, brightness: 0.85, drift: 0.04, gap: 1)
+            // Offline or a lost line: every other bar gone, the rest short and dimmed.
+            pose = DialPose(reach: 0.58, brightness: 0.45, drift: 0.025, gap: 1)
+        case .error:
+            // A fault: a wedge broken out at one o'clock, the bars beside it cut short.
+            pose = DialPose(reach: 0.8, brightness: 0.7, drift: 0.02, fracture: 1)
         }
         return reduceMotion ? pose.stilled : pose
     }
@@ -84,7 +98,18 @@ struct DialPose: Equatable {
         still.scan = 0
         still.orbit = 0
         still.spin = 0
+        still.sonar = 0
         return still
+    }
+
+    /// The same pose while CARVIS works on a spoken question: a searching comet, the voice quietened, no segments.
+    func pondering(reduceMotion: Bool) -> DialPose {
+        var pose = self
+        pose.listen *= 0.35
+        pose.reach = min(pose.reach, 0.82)
+        if !reduceMotion { pose.scan = max(pose.scan, 0.7) }
+        pose.glow = max(pose.glow, 0.25)
+        return pose
     }
 
     static func mix(_ a: DialPose, _ b: DialPose, _ t: Double) -> DialPose {
@@ -95,7 +120,8 @@ struct DialPose: Equatable {
             tick: m(a.tick, b.tick), brightness: m(a.brightness, b.brightness), breath: m(a.breath, b.breath),
             breathPeriod: m(a.breathPeriod, b.breathPeriod), drift: m(a.drift, b.drift), listen: m(a.listen, b.listen),
             speak: m(a.speak, b.speak), scan: m(a.scan, b.scan), segments: m(a.segments, b.segments),
-            orbit: m(a.orbit, b.orbit), gap: m(a.gap, b.gap), glow: m(a.glow, b.glow), spin: m(a.spin, b.spin))
+            orbit: m(a.orbit, b.orbit), gap: m(a.gap, b.gap), glow: m(a.glow, b.glow), spin: m(a.spin, b.spin),
+            sonar: m(a.sonar, b.sonar), aura: m(a.aura, b.aura), fracture: m(a.fracture, b.fracture))
     }
 }
 
@@ -255,6 +281,17 @@ enum DialField {
             }
         }
 
+        // Error: a wedge broken out, the bars at its edges cut short.
+        if p.fracture > 0 {
+            let away = fractureDistance(degrees: degrees)
+            if away < fractureHalfWidth {
+                opacity *= 1 - p.fracture
+            } else if away < fractureHalfWidth + 14 {
+                let edge = (away - fractureHalfWidth) / 14
+                length *= 1 - p.fracture * 0.65 * (1 - edge)
+            }
+        }
+
         let rest = max(length, 0)
 
         // The voice as a pseudo-spectrum mapped around the ring: sustained energy over a moving
@@ -291,6 +328,8 @@ enum DialField {
         let inwardShare = gain > 0 ? p.listen / gain * 0.6 : 0
         var inner = DialGeometry.inner
         inner -= min(extension_ * inwardShare, 22)
+        // Never across the letters: the inward reach stops at the wordmark's edge.
+        inner = max(inner, min(DialGeometry.inner, wordmarkClearance(degrees: Double(i) * DialGeometry.stepDegrees)))
         inner += extension_ * (gain > 0 ? p.speak / gain : 0) * 0.12
         var scale = p.scale
         if p.breath > 0 && p.breathPeriod > 0 {
@@ -310,6 +349,29 @@ enum DialField {
     }
 
     private static func clamp(_ value: Double) -> Double { min(max(value.isFinite ? value : 0, 0), 1) }
+
+    /// Where the error wedge is centred (degrees clockwise from 3 o'clock: one o'clock) and its half width.
+    static let fractureCenter: Double = -60
+    static let fractureHalfWidth: Double = 26
+
+    /// Degrees between a bar and the error wedge's centre, 0...180.
+    static func fractureDistance(degrees: Double) -> Double {
+        let raw = abs((degrees - fractureCenter).truncatingRemainder(dividingBy: 360))
+        return min(raw, 360 - raw)
+    }
+
+    /// The wordmark's keep-out, in dial points: an ellipse a little larger than "CARVIS" (52% of the box wide).
+    /// Bars that reach inwards while listening stop at its edge, so they never cross the letters.
+    static let wordmarkHalfWidth: Double = 65
+    static let wordmarkHalfHeight: Double = 19
+
+    /// The least inner radius a bar at this angle may have, so it stays clear of the wordmark.
+    static func wordmarkClearance(degrees: Double) -> Double {
+        let radians = degrees * .pi / 180
+        let a = wordmarkHalfWidth, b = wordmarkHalfHeight
+        let denominator = ((b * cos(radians)) * (b * cos(radians)) + (a * sin(radians)) * (a * sin(radians))).squareRoot()
+        return denominator > 0 ? a * b / denominator + 3 : a
+    }
 
     /// Degrees from `degrees` back to `head`, going against the direction of travel (0..<360).
     static func trail(behind head: Double, at degrees: Double) -> Double {

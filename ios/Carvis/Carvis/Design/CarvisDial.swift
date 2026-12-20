@@ -25,6 +25,11 @@ struct CarvisDial: View {
     var opensFrom: DialState?
     /// A small glyph (the Call tab, the mini call bar): no wordmark, every fourth ray, strokes kept legible.
     var glyph = false
+    /// A soft disc behind the wordmark, for depth on paper (the hero). Nil draws none.
+    var disc: Color?
+    /// A spoken question is final and CARVIS has not replied: a searching comet over the real state, with no
+    /// segments (a call reports no evidence steps) and no change of title.
+    var pondering = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Per-frame state; a plain reference so drawing a frame never invalidates the view.
@@ -39,7 +44,14 @@ struct CarvisDial: View {
                 animator.draw(in: &context, size: canvas, at: now, level: rawLevel(at: now))
             }
         }
+        // The canvas overscans the dial's box, so bars that reach out and the sonar ring are never clipped.
+        .frame(width: size * DialAnimator.overscan, height: size * DialAnimator.overscan)
         .frame(width: size, height: size)
+        .background {
+            if let disc, !glyph {
+                Circle().fill(disc).frame(width: size * 0.56, height: size * 0.56)
+            }
+        }
         .overlay {
             if !glyph {
             Image("CarvisWordmark")
@@ -66,6 +78,7 @@ struct CarvisDial: View {
         .onChange(of: state) { old, new in
             let transition = DialTransition.between(old, new, reduceMotion: reduceMotion)
             animator.retarget(to: target, transition: transition)
+            if case .error = new, !reduceMotion { animator.flinch() }
             settle(after: transition.duration)
         }
         .onChange(of: reduceMotion) { _, new in
@@ -77,6 +90,10 @@ struct CarvisDial: View {
             animator.retint(new)
             settle(after: DialTransition.morph.duration)
         }
+        .onChange(of: pondering) { _, _ in
+            animator.retarget(to: target, transition: .morph)
+            settle(after: DialTransition.morph.duration)
+        }
         .onChange(of: thinking) { _, new in
             animator.think(new)
             settle(after: 1)
@@ -84,7 +101,11 @@ struct CarvisDial: View {
         .accessibilityHidden(true)
     }
 
-    private var target: DialPose { DialPose.pose(for: state, reduceMotion: reduceMotion) }
+    private var target: DialPose {
+        var pose = DialPose.pose(for: state, reduceMotion: reduceMotion)
+        if pondering { pose = pose.pondering(reduceMotion: reduceMotion) }
+        return pose
+    }
 
     private func rawLevel(at now: Date) -> Double {
         if let levelSource { return levelSource(now) }
@@ -126,6 +147,16 @@ final class DialAnimator {
     var rayStride = 1
     var minimumStroke: Double = 0
     private let epoch = Date()
+    /// The canvas is this much larger than the dial's box (`CarvisDial` lets it overflow its frame).
+    static let overscan: Double = 1.4
+
+    /// Entering an error: the bars at the wedge's edges jolt and settle, once.
+    func flinch() {
+        let center = Int(((DialField.fractureCenter + 360).truncatingRemainder(dividingBy: 360)) / DialGeometry.stepDegrees)
+        let edge = Int(DialField.fractureHalfWidth / DialGeometry.stepDegrees) + 1
+        bars.kick(at: (center - edge + 100) % 100, width: 3, speed: 90)
+        bars.kick(at: (center + edge) % 100, width: 3, speed: 90)
+    }
 
     func begin(pose: DialPose, tint: Color, thinking: DialThinking?, from start: DialPose?, transition opening: DialTransition?) {
         let now = Date()
@@ -199,7 +230,7 @@ final class DialAnimator {
         }
         bursts.removeAll { t - $0.start > DialBurst.lifetime }
 
-        let scale = min(canvas.width, canvas.height) / DialGeometry.box
+        let scale = min(canvas.width, canvas.height) / (DialGeometry.box * Self.overscan)
         let center = CGPoint(x: canvas.width / 2, y: canvas.height / 2)
         let completeAge = completedAt.map { now.timeIntervalSince($0) }
         let rotation = DialField.rotation(pose: pose, time: t) * .pi / 180
@@ -231,16 +262,29 @@ final class DialAnimator {
             bars.step(towards: targets, elapsed: elapsed)
         }
 
-        // A soft halo that swells with the voice.
-        if pose.glow > 0.01 {
+        // A soft halo that swells with the voice; standby's aura breathes with the dial.
+        if pose.glow > 0.01 || pose.aura > 0.01 {
             let radius = 114 * scale * pose.scale
-            let strength = pose.glow * (0.04 + 0.16 * bands.sustain)
+            let breathing = pose.breath > 0 && pose.breathPeriod > 0 ? 0.72 + 0.28 * sin(2 * .pi * t / pose.breathPeriod) : 1
+            let strength = pose.glow * (0.04 + 0.16 * bands.sustain) + pose.aura * breathing
             let gradient = Gradient(stops: [
                 .init(color: tint.color(opacity: strength), location: 0.5),
                 .init(color: tint.color(opacity: 0), location: 1)
             ])
             context.fill(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
                          with: .radialGradient(gradient, center: center, startRadius: 0, endRadius: radius))
+        }
+
+        // Standby: a thin ring leaves the dial on every breath ("listening for Hey CARVIS").
+        if pose.sonar > 0.01 && pose.breathPeriod > 0 {
+            for k in 0..<2 {
+                let phase = (t / pose.breathPeriod + Double(k) * 0.5).truncatingRemainder(dividingBy: 1)
+                let radius = (104 + phase * 46) * scale * pose.scale
+                let alpha = pow(1 - phase, 1.6) * 0.42 * pose.sonar * min(phase * 8, 1)
+                context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius,
+                                                      width: radius * 2, height: radius * 2)),
+                               with: .color(tint.color(opacity: alpha)), lineWidth: max(1.4 * scale, 0.8))
+            }
         }
 
         // CARVIS's voice leaves echo rings travelling outwards.
@@ -266,12 +310,19 @@ final class DialAnimator {
             let ray = DialField.shape(index: index, pose: pose, length: length, rest: rests[index],
                                       opacity: opacities[index] * (1 + 0.3 * min(stretch, 1.5)), time: t)
             guard ray.opacity > 0.004 else { continue }
+            let drawn = rayStride > 1 ? min(0.5 + 0.6 * ray.opacity, 1) : ray.opacity
             let squeeze = DialField.convergence(sinceComplete: completeAge, delay: Double(index) * 0.003)
             let angle = Double(index) * DialGeometry.stepDegrees * .pi / 180 + rotation
-            let inner = ray.inner * scale * squeeze
-            let outer = ray.outer * scale * squeeze
+            var inner = ray.inner * scale * squeeze
+            var outer = ray.outer * scale * squeeze
+            if rayStride > 1 {
+                // A glyph exaggerates the artwork so it reads at icon size: the ring sits further in, bars are longer.
+                let (a, b) = DialMarkShape.glyphBar(inner: ray.inner, outer: ray.outer)
+                inner = a * scale * squeeze
+                outer = b * scale * squeeze
+            }
             let (c, s) = (cos(angle), sin(angle))
-            let bucket = min(Int((ray.opacity * Double(buckets)).rounded()), buckets)
+            let bucket = min(Int((drawn * Double(buckets)).rounded()), buckets)
             paths[bucket].move(to: CGPoint(x: center.x + c * inner, y: center.y + s * inner))
             paths[bucket].addLine(to: CGPoint(x: center.x + c * outer, y: center.y + s * outer))
         }

@@ -311,12 +311,18 @@ struct CarvisIconBadge: View {
     var fill: Color = CarvisColor.surface2
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: size * 0.45, weight: .regular))
-            .foregroundStyle(tint)
-            .frame(width: size, height: size)
-            .background(fill, in: Circle())
-            .accessibilityHidden(true)
+        Group {
+            if symbol == CarvisIcon.talk {
+                CarvisDialMark(size: size * 0.6)
+            } else {
+                Image(systemName: symbol)
+                    .font(.system(size: size * 0.45, weight: .regular))
+            }
+        }
+        .foregroundStyle(tint)
+        .frame(width: size, height: size)
+        .background(fill, in: Circle())
+        .accessibilityHidden(true)
     }
 }
 
@@ -499,11 +505,47 @@ struct SimulatedDataLabel: View {
     var text = "Simulated data · Not for repair"
 
     var body: some View {
+        // Secondary, so it stays one compact line: its type stops growing at xxLarge and shrinks a little if it must.
+        // It is short, so it stays legible, and VoiceOver reads it in full (G5).
         Text(text)
             .font(CarvisType.caption)
             .foregroundStyle(onVoiceSurface ? CarvisColor.onVoice.opacity(0.85) : CarvisColor.muted)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .dynamicTypeSize(...DynamicTypeSize.xxLarge)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
+    }
+}
+
+extension View {
+    /// Content never smears under the status bar or the navigation bar (G4): the top edge is solid paper, with a
+    /// hairline under a pushed screen's bar once content scrolls beneath it.
+    func carvisSolidTopEdge(_ color: Color = CarvisColor.background) -> some View {
+        modifier(SolidTopEdge(color: color))
+    }
+}
+
+private struct SolidTopEdge: ViewModifier {
+    let color: Color
+
+    func body(content: Content) -> some View {
+        let solid = content
+            .toolbarBackground(color, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            // The status bar's band on screens with a hidden navigation bar: a zero-height strip whose fill reaches up
+            // under the status bar.
+            .overlay(alignment: .top) {
+                Color.clear
+                    .frame(height: 0)
+                    .background(color.ignoresSafeArea(edges: .top))
+                    .allowsHitTesting(false)
+            }
+        if #available(iOS 26, *) {
+            solid.scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            solid
+        }
     }
 }
 
@@ -532,27 +574,26 @@ struct CarvisScreen<Content: View>: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background(CarvisColor.background.ignoresSafeArea())
+        .carvisSolidTopEdge()
         .onPreferenceChange(CarvisHeaderTitleKey.self) { headerTitle = $0 }
         .modifier(CollapsedTitle(title: headerTitle, collapsed: $collapsed))
         .background(TabRootReach())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 if simulated {
-                    // The label always sits on solid paper: content fades out above it, never runs under the words.
+                    // The label sits on a solid band with a hairline, like a bar: content ends cleanly at its edge and
+                    // never shows half-faded under the words (G7).
                     SimulatedDataLabel(text: "Simulated workspace · Not for repair")
-                        .padding(.top, 20)
-                        .padding(.bottom, 6)
+                        .padding(.top, 9)
+                        .padding(.bottom, 7)
                         .frame(maxWidth: .infinity)
-                        .background {
-                            VStack(spacing: 0) {
-                                LinearGradient(colors: [CarvisColor.background.opacity(0), CarvisColor.background],
-                                               startPoint: .top, endPoint: .bottom)
-                                    .frame(height: 18)
-                                CarvisColor.background
-                            }
+                        .background(CarvisColor.background)
+                        .overlay(alignment: .top) {
+                            Rectangle().fill(CarvisColor.line.opacity(0.5)).frame(height: 0.5)
                         }
                 }
-                Color.clear.frame(height: barInset)
+                // Solid under the mini call bar and the tab bar too, so no row shows around or behind them.
+                CarvisColor.background.frame(height: barInset)
             }
         }
     }
@@ -612,7 +653,8 @@ struct CarvisStateView: View {
                 .foregroundStyle(CarvisColor.text)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            if let message, !message.isEmpty {
+            // Offline says it in the title; the reason is not repeated underneath.
+            if let message, !message.isEmpty, kind != .offline {
                 Text(message)
                     .font(CarvisType.detail)
                     .foregroundStyle(CarvisColor.muted)
@@ -620,9 +662,13 @@ struct CarvisStateView: View {
             }
             if let actionTitle, let action {
                 Button(action: action) {
-                    Label(actionTitle, systemImage: actionIcon ?? defaultActionIcon)
+                    if actionIcon == CarvisIcon.talk {
+                        DialMarkLabel(title: actionTitle)
+                    } else {
+                        Label(actionTitle, systemImage: actionIcon ?? defaultActionIcon)
+                    }
                 }
-                .buttonStyle(kind == .empty || kind == .unavailable ? .carvisPrimary : .carvisSecondary)
+                .buttonStyle(.carvisPrimary)
                 .padding(.top, CarvisSpace.xs)
             }
         }

@@ -98,7 +98,8 @@ enum CallStage: String, CaseIterable, Equatable {
     }
 
     /// The petrol voice surface until the call has ended.
-    var usesVoiceSurface: Bool { self != .ended }
+    /// The call surface is petrol from connecting to ended: it never switches colour mid-call (fix pass A, G3).
+    var usesVoiceSurface: Bool { true }
 
     /// The dial's on-screen size: it gives way to the cards as the answer takes over (Figma 228 → 185 → 132).
     func dialSize(hasHistory: Bool) -> Double {

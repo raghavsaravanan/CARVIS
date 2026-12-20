@@ -312,7 +312,7 @@ struct ShopOwnersView: View {
         .task { await model.reload() }
         .refreshable { await model.reload() }
         .onDisappear { model.close() }
-        .confirmationDialog(confirmTitle, isPresented: confirming, titleVisibility: .visible, presenting: confirmingMember) { member in
+        .alert(confirmTitle, isPresented: confirming, presenting: confirmingMember) { member in
             Button("Confirm new owner") { Task { await model.confirm(member.userID) } }
             Button("Cancel", role: .cancel) { model.cancelPromotion() }
         } message: { _ in

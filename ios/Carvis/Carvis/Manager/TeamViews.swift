@@ -43,9 +43,8 @@ struct TeamView: View {
             if LabScreens.wants("invite") { inviting = true }
         }
         #endif
-            .confirmationDialog("Revoke this invitation?",
-                                isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
-                                titleVisibility: .visible) {
+            .alert("Revoke this invitation?",
+                                isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } })) {
                 Button("Revoke", role: .destructive) {
                     if let invitation = revoking { Task { await store.revoke(invitation) } }
                     revoking = nil
@@ -339,7 +338,7 @@ struct InviteSheet: View {
                 .foregroundStyle(CarvisColor.green)
                 .transition(.opacity)
         }
-        Button { dismiss() } label: { Label("Back to team", systemImage: "chevron.left") }
+        Button { dismiss() } label: { Label("Done", systemImage: "checkmark") }
             .buttonStyle(.carvisQuiet)
             .frame(maxWidth: .infinity)
     }

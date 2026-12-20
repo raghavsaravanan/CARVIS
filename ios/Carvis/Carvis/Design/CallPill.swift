@@ -24,11 +24,14 @@ struct CallPill: View {
     var kind: Kind = .plain
     /// Draws a slash through the icon (microphone off); animates in and out.
     var slashed = false
+    /// The icon is the CARVIS Dial mark: the one symbol for talking to CARVIS (Talk, Reconnect).
+    var dialMark = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            CallPillLabel(title: title, asset: asset, systemImage: systemImage, kind: kind, slashed: slashed)
+            CallPillLabel(title: title, asset: asset, systemImage: systemImage, kind: kind, slashed: slashed,
+                          dialMark: dialMark)
         }
         .buttonStyle(CallPillStyle(kind: kind))
     }
@@ -40,6 +43,7 @@ struct CallPillLabel: View {
     var systemImage: String?
     var kind: CallPill.Kind = .plain
     var slashed = false
+    var dialMark = false
     @Environment(\.callPillPressed) private var pressed
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -72,7 +76,9 @@ struct CallPillLabel: View {
 
     @ViewBuilder
     private var icon: some View {
-        if let systemImage {
+        if dialMark {
+            CarvisDialMark(size: 23, live: true, tint: foreground)
+        } else if let systemImage {
             Image(systemName: systemImage)
                 .font(.system(size: 18, weight: .semibold))
         } else {

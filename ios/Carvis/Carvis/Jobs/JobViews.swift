@@ -351,7 +351,7 @@ struct JobDetailView: View {
                     .transition(.opacity)
             }
             Button(action: talk) {
-                Label("Talk to CARVIS", systemImage: CarvisIcon.live)
+                DialMarkLabel(title: "Talk to CARVIS")
             }
             .buttonStyle(.carvisPrimary)
             .accessibilityHint("Opens the call with this job's vehicle")
@@ -651,7 +651,7 @@ struct JobNoteScreen: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             VStack(spacing: 10) {
-                Button { dismiss() } label: { Label("Back to job", systemImage: "chevron.left") }
+                Button { dismiss() } label: { Label("Done", systemImage: "checkmark") }
                     .buttonStyle(.carvisPrimary)
                     .accessibilityIdentifier("noteBack")
                 Button {
@@ -879,7 +879,7 @@ struct DictationDial: View {
     var body: some View {
         VStack(spacing: 10) {
             Button(action: tap) {
-                CarvisDial(state: dialState, tint: CarvisColor.text, size: CarvisMetrics.dial,
+                CarvisDial(state: dialState, tint: CarvisColor.petrol, size: CarvisMetrics.dial,
                            levelSource: face == .listening ? { pulse.level(at: $0) } : nil)
                     .scaleEffect(size / CarvisMetrics.dial)
                     .frame(width: size, height: size)

@@ -809,7 +809,7 @@ struct VehicleDetailsView: View {
                         CarvisRow(icon: "archivebox", title: "Archive vehicle", divider: false, titleColor: CarvisColor.red)
                     }
                     .buttonStyle(.carvisRow)
-                    .confirmationDialog("Archive \(shown.title)?", isPresented: $confirmArchive, titleVisibility: .visible) {
+                    .alert("Archive \(shown.title)?", isPresented: $confirmArchive) {
                         Button("Archive", role: .destructive) {
                             Task {
                                 await store.archive(shown)

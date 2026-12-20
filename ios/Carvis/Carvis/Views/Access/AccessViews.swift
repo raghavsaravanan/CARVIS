@@ -214,7 +214,7 @@ private struct AccessDial: View {
     var body: some View {
         let rect = target
         let size = CarvisMetrics.dial
-        CarvisDial(state: state, tint: stage.onPetrol ? CarvisColor.onVoice : CarvisColor.text, size: size,
+        CarvisDial(state: state, tint: stage.onPetrol ? CarvisColor.onVoice : CarvisColor.petrol, size: size,
                    levelSource: stage == .youreIn ? bloom : nil, opensFrom: .ready)
             .frame(width: size, height: size)
             .scaleEffect(max(rect.width, 1) / size)
@@ -796,7 +796,7 @@ struct WorkspaceCard: View {
                             .font(CarvisType.detail)
                             .foregroundStyle(CarvisColor.muted)
                         if workspace.demonstration || workspace.simulated == true {
-                            CarvisStatusChip(text: "Simulated", icon: CarvisIcon.simulated, tone: .neutral)
+                            CarvisStatusChip(text: "Simulated", tone: .neutral)
                         }
                     }
                 }
@@ -839,10 +839,15 @@ struct CoverageDisclosureView: View {
     var body: some View {
         CarvisScreen(simulated: simulated) {
             if store.workspaces.count > 1 {
+                // The same back as every pushed screen: a round chevron, no text (G10).
                 Button { store.chooseAnotherWorkspace() } label: {
-                    Label("Workspaces", systemImage: "chevron.left")
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(CarvisColor.text)
+                        .frame(width: 44, height: 44)
+                        .background(CarvisColor.surface, in: Circle())
                 }
-                .buttonStyle(.carvisQuiet)
+                .buttonStyle(.carvisObject)
                 .accessibilityLabel("Back to workspaces")
             }
             CarvisScreenHeader(title: "What CARVIS covers",

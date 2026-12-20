@@ -13,7 +13,7 @@ struct BayModeSetupSheet: View {
         let supported = Self.supported
         CarvisScreen(simulated: simulated) {
             // The dial previews the state Bay Mode puts it in: standby, breathing, waiting for "Hey CARVIS".
-            CarvisDial(state: enabling ? .activating : .standby, size: 150, opensFrom: enabling ? .standby : nil)
+            CarvisDial(state: enabling ? .activating : .standby, tint: CarvisColor.petrol, size: 150, opensFrom: enabling ? .standby : nil)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, CarvisSpace.s)
                 .accessibilityHidden(true)
@@ -134,7 +134,7 @@ struct BayModeWorkspaceSection: View {
                 .font(CarvisFont.detail)
                 .foregroundStyle(CarvisColor.muted)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            CarvisDial(state: state, size: 190)
+            CarvisDial(state: state, tint: CarvisColor.petrol, size: 190)
                 .frame(height: 210)
                 .accessibilityHidden(true)
             Text(state == .activating ? "Activating" : "Say \u{201C}Hey CARVIS\u{201D}")
@@ -173,7 +173,7 @@ struct BayModeWorkspaceSection: View {
                     .font(CarvisFont.detail)
                     .foregroundStyle(CarvisColor.muted)
             }
-            CarvisDial(state: .paused(detail), size: 170)
+            CarvisDial(state: .paused(detail), tint: CarvisColor.petrol, size: 170)
                 .frame(maxWidth: .infinity)
                 .frame(height: 190)
                 .accessibilityHidden(true)

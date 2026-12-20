@@ -201,8 +201,10 @@ nonisolated enum TranscriptRevision {
 /// for the confirmed vehicle), the record step resolves when the reply arrives, and the reply is shown a beat after
 /// the last step locked, so the result never flashes past. Presentation timing only: it never delays or alters data.
 nonisolated enum TypedPacing {
+    /// From sending to the vehicle step locking (the Dial's first segment), seconds.
+    static let vehicleLock: Double = 0.4
     /// The least time the checking card is on screen before the record step may lock, seconds.
-    static let minimumChecking: Double = 0.9
+    static let minimumChecking: Double = 1.2
     /// From the last step locking to the answer sheet, seconds.
     static let lockToAnswer: Double = 0.45
 

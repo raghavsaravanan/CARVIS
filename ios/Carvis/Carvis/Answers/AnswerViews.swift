@@ -8,32 +8,17 @@ import SwiftUI
 /// marking where the contract asks for one (roadmap 15: every synthetic answer, refusal and job record).
 struct SimulatedTag: View {
     var text = "Simulated data · Not for repair"
-    /// "Simulated · Not for repair", for a card's corner.
+    /// Kept for callers; the tag is always one quiet caption line now.
     var compact = false
-    @Environment(\.dynamicTypeSize) private var typeSize
+    var onVoiceSurface = false
 
     var body: some View {
-        // One line at standard sizes; at accessibility sizes it wraps inside the margins instead of widening its card.
-        let wraps = typeSize.isAccessibilitySize
-        Label(compact ? "Simulated · Not for repair" : text, systemImage: "flask")
-            .labelStyle(TagLabel())
-            .font(CarvisFont.ui(11, weight: .semibold, relativeTo: .caption2))
-            .foregroundStyle(CarvisColor.muted)
-            .lineLimit(wraps ? 3 : 1)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(CarvisColor.surface2, in: RoundedRectangle(cornerRadius: wraps ? 10 : 20, style: .continuous))
-            .fixedSize(horizontal: !wraps, vertical: true)
+        // One small neutral tag, as the card's last line in caption type: no chip, no glyph (fix pass A, G6 and G9).
+        Text(text)
+            .font(CarvisType.caption)
+            .foregroundStyle(onVoiceSurface ? CarvisColor.onVoice.opacity(0.75) : CarvisColor.muted)
+            .fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel("Simulated data, not for repair")
-    }
-
-    private struct TagLabel: LabelStyle {
-        func makeBody(configuration: Configuration) -> some View {
-            HStack(spacing: 4) {
-                configuration.icon.font(.system(size: 9, weight: .bold))
-                configuration.title
-            }
-        }
     }
 }
 
@@ -136,7 +121,7 @@ struct SourceDetailView: View {
                 .opacity(shown ? 1 : 0)
                 .accessibilityHidden(true)
                 CarvisScreenHeader(title: evidence.title ?? "Source \(evidence.ordinal)", subtitle: byline)
-                CarvisStatusChip(text: statusText, icon: isSimulated ? "flask" : "eye.slash", tone: .neutral)
+                CarvisStatusChip(text: statusText, icon: isSimulated ? nil : "eye.slash", tone: .neutral)
             }
             .carvisArrival(0)
             if let page = evidence.page {

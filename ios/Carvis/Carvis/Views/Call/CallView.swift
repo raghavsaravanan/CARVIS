@@ -28,12 +28,16 @@ struct CallView: View {
     @State private var keyboardUp = false
     /// Typed turns whose record step has locked, and those whose result may show (`TypedPacing`).
     @State private var locked: Set<String> = []
+    /// Typed turns whose vehicle step has locked (a beat after sending, with the Dial's first segment).
+    @State private var vehicleLocked: Set<String> = []
     @State private var shown: Set<String> = []
     @State private var pacing: Set<String> = []
     @State private var sentAt: [String: Date] = [:]
     /// A row tapped to read again; cleared when a new turn arrives.
     @State private var focusOverride: String?
     @State private var stepTicks = 0
+    /// Reconnect was tapped: the lost call is released, then a new one starts the usual way.
+    @State private var reconnecting = false
     @State private var answerTicks = 0
     @Namespace private var shapes
 
@@ -101,6 +105,11 @@ struct CallView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         .onChange(of: answers?.machine) { _, new in typedChanged(to: new) }
+        .onChange(of: callVisible) { _, visible in
+            guard !visible, reconnecting else { return }
+            reconnecting = false
+            talk()
+        }
         .onChange(of: answers?.machine.failedQuestion) { _, text in
             // A question that cannot be retried as it is goes back into the field, to edit and send again.
             if let text, draft.isEmpty { draft = text; composing = true }
@@ -113,7 +122,9 @@ struct CallView: View {
         .task {
             await answers?.loadVehicle()
             // What was answered before this screen appeared shows as it is; only new replies are paced.
-            for turn in typedTurns where turn.isSettled { shown.insert(turn.id); locked.insert(turn.id) }
+            for turn in typedTurns where turn.isSettled {
+                shown.insert(turn.id); locked.insert(turn.id); vehicleLocked.insert(turn.id)
+            }
         }
         #if DEBUG
         .task {
@@ -140,7 +151,7 @@ struct CallView: View {
         var callVisible: Bool
         var bay: BayModeState?
 
-        enum Form: Equatable { case none, words, query, answer, refusal, failure }
+        enum Form: Equatable { case none, words, thinking, query, answer, refusal, failure }
 
         var ink: Color { dark ? CarvisColor.onVoice : CarvisColor.text }
         var cardFill: Color { dark ? CarvisColor.background : CarvisColor.surface }
@@ -174,14 +185,17 @@ struct CallView: View {
         }
         if !visible, form == .query, let focus {
             // A typed question in flight: the server is checking it, so the dial may say so.
-            thinking = DialThinking(steps: 2, resolved: locked.contains(focus.id) ? 2 : 1)
+            // Each step locks a Dial segment as it locks on the card.
+            thinking = DialThinking(steps: 2, resolved: locked.contains(focus.id) ? 2 : vehicleLocked.contains(focus.id) ? 1 : 0)
             dial = .checking
         }
-        let dark = visible || bayState != nil
+        // The Call tab *is* the stage: petrol always, idle included, so it never switches colour mid-call (G3).
+        let dark = true
         var size: CGFloat
         switch form {
         case .none: size = CarvisMetrics.dial
         case .words: size = turns.count > 1 ? 185 : 228
+        case .thinking: size = 185
         case .query: size = 160
         case .answer, .refusal, .failure: size = 120
         }
@@ -191,7 +205,7 @@ struct CallView: View {
         let words = words(dial: dial, form: form, bay: bayState, visible: visible)
         let scale: CGFloat = switch form {
         case .none, .words: 1
-        case .query: 0.74
+        case .thinking, .query: 0.74
         case .answer, .refusal, .failure: 0.5
         }
         return Scene(dial: dial, dialSize: size, thinking: thinking, dark: dark, title: words.title, detail: words.detail,
@@ -202,7 +216,10 @@ struct CallView: View {
     private func form(of turn: StageTurn?) -> Scene.Form {
         guard let turn else { return .none }
         switch turn.status {
-        case .hearing, .asked: return .words
+        case .hearing: return .words
+        // A spoken question, final, before CARVIS speaks: the thinking card, never a checklist (no evidence reaches
+        // the app during a call).
+        case .asked: return .thinking
         case .checking: return .query
         case .answered, .spoken, .refused, .failed:
             if turn.origin == .typed, !shown.contains(turn.id) { return .query }
@@ -221,13 +238,15 @@ struct CallView: View {
             switch dial {
             case .muted, .paused, .unavailable, .waiting: return (dial.title, dial.detail)
             case .activating: return ("Connecting", nil)
-            default: return (form == .answer ? "Speaking" : dial.title, nil)
+            default:
+                if form == .thinking { return (nil, nil) }
+                return (form == .answer ? "Speaking" : dial.title, nil)
             }
         }
         if composing && keyboardUp { return (nil, nil) }
         switch form {
         case .query: return ("Checking", nil)
-        case .answer, .refusal, .failure: return (nil, nil)
+        case .answer, .refusal, .failure, .thinking: return (nil, nil)
         case .none, .words: break
         }
         switch bay {
@@ -302,7 +321,8 @@ struct CallView: View {
 
     private func dial(_ scene: Scene) -> some View {
         Button(action: dialTapped) {
-            CarvisDial(state: scene.dial, tint: scene.ink, size: CarvisMetrics.dial, thinking: scene.thinking)
+            CarvisDial(state: scene.dial, tint: scene.ink, size: CarvisMetrics.dial, thinking: scene.thinking,
+                       pondering: scene.form == .thinking)
                 .scaleEffect(scene.dialSize / CarvisMetrics.dial)
                 .frame(width: scene.dialSize, height: scene.dialSize)
         }
@@ -322,6 +342,12 @@ struct CallView: View {
     }
 
     private var answersBusy: Bool { answers?.machine.isSending == true }
+
+    /// A new call once the lost one is released: End, then the usual start when the call is no longer visible.
+    private func reconnect() {
+        reconnecting = true
+        assistant.endConversation()
+    }
 
     private func dialTapped() {
         fieldFocused = false
@@ -358,40 +384,45 @@ struct CallView: View {
 
     // MARK: The focused turn
 
+    /// The focused turn is one object (`TurnMorph`) through every form: the words as heard become the card, the card
+    /// grows into the answer. Only its content changes; the paper morphs on the card spring.
     @ViewBuilder
     private func focus(_ scene: Scene) -> some View {
-        if let turn = scene.focus {
-            switch scene.form {
-            case .words:
-                LiveWords(text: turn.question, ink: scene.ink, revealOnAppear: false)
-                    .padding(.horizontal, 4)
-                    .matchedGeometryEffect(id: turn.id, in: shapes)
-                    .transition(.carvisHandoff())
-            case .query:
-                StageQueryCard(turn: turn, vehicle: nil, recordsDone: locked.contains(turn.id),
-                               fill: scene.cardFill)
-                    .matchedGeometryEffect(id: turn.id, in: shapes)
-                    .transition(.carvisHandoff())
-            case .answer:
-                StageAnswerCard(turn: turn, fill: scene.cardFill)
-                    .matchedGeometryEffect(id: turn.id, in: shapes)
-                    .transition(.carvisHandoff())
-            case .refusal:
-                if case .refused(let reason) = turn.status {
-                    StageRefusalCard(turn: turn, reason: reason, fill: scene.cardFill, reply: compose)
-                        .matchedGeometryEffect(id: turn.id, in: shapes)
-                        .transition(.carvisHandoff())
-                }
-            case .failure:
-                if case .failed(let problem) = turn.status {
-                    StageFailureCard(turn: turn, problem: problem, fill: scene.cardFill,
-                                     retry: { Task { await answers?.retry() } }, openGarage: openGarage)
-                        .matchedGeometryEffect(id: turn.id, in: shapes)
-                        .transition(.carvisHandoff())
-                }
-            case .none:
-                EmptyView()
+        if let turn = scene.focus, scene.form != .none {
+            TurnMorph(paper: scene.form != .words, fill: scene.cardFill) {
+                focusContent(turn, scene)
+                    .id(scene.form)
+                    .transition(.turnContent(reduceMotion: reduceMotion))
             }
+            .matchedGeometryEffect(id: turn.id, in: shapes)
+            .transition(.carvisHandoff())
+            .id(turn.id)
+        }
+    }
+
+    @ViewBuilder
+    private func focusContent(_ turn: StageTurn, _ scene: Scene) -> some View {
+        switch scene.form {
+        case .words:
+            LiveWords(text: turn.question, ink: scene.ink, revealOnAppear: false)
+        case .thinking:
+            ThinkingCard(question: turn.question)
+        case .query:
+            StageQueryCard(turn: turn, vehicle: nil, vehicleDone: vehicleLocked.contains(turn.id) || reduceMotion,
+                           recordsDone: locked.contains(turn.id), chrome: false)
+        case .answer:
+            StageAnswerCard(turn: turn, chrome: false)
+        case .refusal:
+            if case .refused(let reason) = turn.status {
+                StageRefusalCard(turn: turn, reason: reason, reply: compose, chrome: false)
+            }
+        case .failure:
+            if case .failed(let problem) = turn.status {
+                StageFailureCard(turn: turn, problem: problem, retry: { Task { await answers?.retry() } },
+                                 openGarage: openGarage, chrome: false)
+            }
+        case .none:
+            EmptyView()
         }
     }
 
@@ -460,8 +491,8 @@ struct CallView: View {
                     .accessibilityHint("Ask CARVIS in writing about the confirmed vehicle.")
                     .accessibilityIdentifier("carvisTypeQuestion")
             }
-            CallPill(title: retryCall ? "Retry" : "Talk", asset: "", systemImage: retryCall ? CarvisIcon.retry : "waveform",
-                     kind: .primary, action: dialTapped)
+            CallPill(title: retryCall ? "Retry" : "Talk", asset: "", systemImage: retryCall ? CarvisIcon.retry : nil,
+                     kind: .primaryOnVoice, dialMark: !retryCall, action: dialTapped)
                 .disabled(answersBusy)
                 .accessibilityIdentifier("carvisPhoneCallAction")
             CallPill(title: "Bay Mode", asset: "", systemImage: CarvisIcon.bayMode) { showBaySetup = true }
@@ -480,7 +511,7 @@ struct CallView: View {
                     CallPill(title: "Type", asset: "", systemImage: CarvisIcon.keyboard, action: compose)
                         .disabled(answers?.vehicle == nil)
                 }
-                CallPill(title: "Talk", asset: "", systemImage: "waveform", kind: .primaryOnVoice, action: dialTapped)
+                CallPill(title: "Talk", asset: "", kind: .primaryOnVoice, dialMark: true, action: dialTapped)
                     .accessibilityIdentifier("bayModeStartCallFromCall")
                 CallPill(title: "Pause", asset: "", systemImage: "pause.fill", action: bay.pause)
                     .accessibilityIdentifier("bayModePauseFromCall")
@@ -514,6 +545,15 @@ struct CallView: View {
             }
         case .endOnly:
             endCall
+        case .reconnect:
+            HStack(spacing: 7) {
+                CallPill(title: reconnecting ? "Reconnecting" : "Reconnect", asset: "", kind: .primaryOnVoice,
+                         dialMark: true, action: reconnect)
+                    .disabled(reconnecting)
+                    .accessibilityHint("Ends this call and starts a new one")
+                    .accessibilityIdentifier("carvisReconnect")
+                endCall
+            }
         case .releasing:
             CallPill(title: "Ending call", asset: "IconEndCall", kind: .plain, action: {})
                 .disabled(true)
@@ -602,6 +642,14 @@ struct CallView: View {
         if case .sending(let pending) = new.phase, sentAt[pending.key] == nil {
             sentAt[pending.key] = Date()
             focusOverride = nil
+            // The vehicle is already confirmed (a question is only sent for it): it locks first, with one tick.
+            let key = pending.key
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(reduceMotion ? 0 : TypedPacing.vehicleLock))
+                withAnimation(.carvisStep) { _ = vehicleLocked.insert(key) }
+                stepTicks += 1
+                MomentCues.play(.step)
+            }
         }
         for turn in CallFeed.typed(new) where turn.isSettled && !shown.contains(turn.id) && !pacing.contains(turn.id) {
             pacing.insert(turn.id)
@@ -614,6 +662,7 @@ struct CallView: View {
                     withAnimation(.carvisCard) { _ = shown.insert(id) }
                     return
                 }
+                vehicleLocked.insert(id)
                 try? await Task.sleep(for: .seconds(reduceMotion ? 0 : delay))
                 withAnimation(.carvisStep) { _ = locked.insert(id) }
                 stepTicks += 1

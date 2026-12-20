@@ -26,6 +26,10 @@ struct LiveCallTurn: Equatable, Identifiable {
     var condition: String
     var source: String
     var sourceDetail: String
+    /// What CARVIS said, as a call's transcript carries it (digits, not words): what the stage shows. The fields
+    /// `topic`, `steps`, `condition`, `source` and `sourceDetail` are illustrative only. A real voice turn carries no
+    /// evidence, so the stage no longer draws them (fix pass A, C10); the script keeps them for its timing.
+    var transcript: String = ""
 }
 
 struct EvidenceStep: Equatable {

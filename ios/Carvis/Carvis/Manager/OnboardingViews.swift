@@ -32,7 +32,7 @@ struct CreateShopView: View {
         ManagerTextField(title: "Shop name, for example Northline Auto", text: $name)
         CarvisRowGroup(title: "Kind of shop") {
             kindOption(true, "Simulated shop", "Rehearse with fictional data. Its invitations admit only to it. At most three.",
-                       icon: "theatermasks")
+                       icon: CarvisIcon.simulated)
             kindOption(false, "Real shop", "Your actual shop: real vehicles and jobs, never simulated.", icon: CarvisIcon.shop,
                        divider: false)
         }
@@ -116,7 +116,7 @@ struct JoinShopView: View {
                 }
                 CarvisRowGroup(title: "Joining") {
                     CarvisRow(icon: "wrench.and.screwdriver", title: "As a technician", detail: "In that one shop only")
-                    CarvisRow(icon: "theatermasks", title: "Simulated shops stay simulated",
+                    CarvisRow(icon: CarvisIcon.simulated, title: "Simulated shops stay simulated",
                               detail: "An invitation to one admits only to it", divider: false)
                 }
                 if let problem = store.joinProblem {

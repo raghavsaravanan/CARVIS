@@ -36,7 +36,7 @@ struct ManagerHomeView: View {
                 if let problem = store.problem, !store.loaded {
                     let offline = problem.message.contains("offline")
                     CarvisStateView(kind: offline ? .offline : .error,
-                                    title: offline ? "You're offline" : "Shop not loaded",
+                                    title: offline ? "Offline" : "Shop not loaded",
                                     message: problem.message, actionTitle: problem.isRetryable ? "Try again" : nil,
                                     action: problem.isRetryable ? { Task { await store.reload() } } : nil)
                 } else {
@@ -287,7 +287,7 @@ struct ManagerJobsTab: View {
                                     icon: CarvisIcon.shop)
                 } else if let problem = store.problem, !store.loaded {
                     CarvisStateView(kind: problem.message.contains("offline") ? .offline : .error,
-                                    title: problem.message.contains("offline") ? "You’re offline" : "Jobs not loaded",
+                                    title: problem.message.contains("offline") ? "Offline" : "Jobs not loaded",
                                     message: problem.message, actionTitle: problem.isRetryable ? "Try again" : nil,
                                     action: problem.isRetryable ? { Task { await store.reload() } } : nil)
                 } else {
@@ -560,9 +560,8 @@ struct ManagerJobDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
         .refreshable { await model.load() }
-        .confirmationDialog(pendingChoice.map { $0.userID == nil ? "Unassign this job?" : "Assign to \($0.title)?" } ?? "",
-                            isPresented: Binding(get: { pendingChoice != nil }, set: { if !$0 { pendingChoice = nil } }),
-                            titleVisibility: .visible) {
+        .alert(pendingChoice.map { $0.userID == nil ? "Unassign this job?" : "Assign to \($0.title)?" } ?? "",
+                            isPresented: Binding(get: { pendingChoice != nil }, set: { if !$0 { pendingChoice = nil } })) {
             Button(pendingChoice?.userID == nil ? "Unassign" : "Assign") {
                 if let choice = pendingChoice { Task { await model.assign(choice) } }
                 pendingChoice = nil
@@ -571,7 +570,7 @@ struct ManagerJobDetailView: View {
         } message: {
             Text(job.status == .inProgress ? "They continue it on the same confirmed vehicle." : "The job stays scheduled.")
         }
-        .confirmationDialog("Cancel this job?", isPresented: $confirmCancel, titleVisibility: .visible) {
+        .alert("Cancel this job?", isPresented: $confirmCancel) {
             Button("Cancel job", role: .destructive) { Task { await model.cancel() } }
             Button("Keep job", role: .cancel) {}
         } message: {
@@ -792,7 +791,7 @@ struct ObservationReviewView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             CarvisRow(icon: "checkmark.shield", title: "Work authorization", detail: "Unchanged · No extra work approved",
                       divider: false)
-            Button(action: backToWorkspace) { Label("Back to overview", systemImage: "chevron.left") }
+            Button(action: backToWorkspace) { Label("Done", systemImage: "checkmark") }
                 .buttonStyle(.carvisPrimary)
                 .accessibilityIdentifier("backToOverview")
         }
@@ -851,7 +850,7 @@ struct IntegrationsView: View {
             CarvisScreenHeader(title: "Connected tools")
             IntegrationsList(items: items, problem: problem) { Task { await load() } }
             if let back {
-                Button(action: back) { Label("Back to workspace", systemImage: "chevron.left") }
+                Button(action: back) { Label("Done", systemImage: "checkmark") }
                     .buttonStyle(.carvisSecondary)
             }
         }

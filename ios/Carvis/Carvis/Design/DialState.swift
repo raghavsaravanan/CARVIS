@@ -25,8 +25,12 @@ enum DialState: Equatable {
     case paused(String?)
     /// The call is being released.
     case ending
-    /// Nothing technical was sent; the reason is in the detail.
+    /// Nothing technical was sent; the reason is in the detail. Offline, a lost line, a call that could not connect:
+    /// a broken, dimmed ring.
     case unavailable(String?)
+    /// CARVIS answered with a fault (the server failed). Never produced by a call; screens choose it from a request's
+    /// own error. A fractured ring.
+    case error(String?)
 
     /// What the assistant is doing inside a connected call, as reported by the voice transport.
     enum CallActivity: Equatable {
@@ -74,7 +78,7 @@ enum DialState: Equatable {
     var usesVoiceSurface: Bool {
         switch self {
         case .activating, .listening, .checking, .speaking, .waiting, .muted, .ending: true
-        case .ready, .standby, .paused, .unavailable: false
+        case .ready, .standby, .paused, .unavailable, .error: false
         }
     }
 
@@ -82,7 +86,7 @@ enum DialState: Equatable {
     var microphoneLive: Bool {
         switch self {
         case .standby, .listening, .checking, .speaking, .waiting: true
-        case .ready, .activating, .muted, .paused, .ending, .unavailable: false
+        case .ready, .activating, .muted, .paused, .ending, .unavailable, .error: false
         }
     }
 
@@ -99,6 +103,7 @@ enum DialState: Equatable {
         case .paused: "Paused"
         case .ending: "Ending call"
         case .unavailable: "Unavailable"
+        case .error: "Error"
         }
     }
 
@@ -115,13 +120,14 @@ enum DialState: Equatable {
         case .paused(let reason): reason ?? "Microphone off"
         case .ending: "Releasing the call audio"
         case .unavailable(let reason): reason ?? "Connection interrupted"
+        case .error(let reason): reason ?? "CARVIS can't be reached"
         }
     }
 
     var motion: DialMotion {
         switch self {
-        case .ready, .muted, .paused, .unavailable: .still
-        case .standby: .breathing
+        case .muted, .paused, .unavailable, .error: .still
+        case .ready, .standby: .breathing
         case .activating: .expanding
         case .listening, .speaking: .audio
         case .checking: .sequential
@@ -176,8 +182,11 @@ struct AudioEnvelope: Equatable {
 enum CallControls: Equatable {
     /// Mute, Audio, End call.
     case inCall
-    /// End call alone, while the call is being set up, is recovering, or has failed but is not released.
+    /// End call alone, while the call is being set up.
     case endOnly
+    /// The line was lost or the call failed but is still visible: Reconnect (a new call, once this one is released)
+    /// and End call. Mute and Audio mean nothing without a line, so they are not offered.
+    case reconnect
     /// Nothing to press while the call audio is being released.
     case releasing
     /// Start a call (or retry after a failure that has already ended the call).
@@ -188,6 +197,7 @@ enum CallControls: Equatable {
         if callVisible {
             switch state {
             case .listening, .checking, .speaking, .waiting, .muted: return .inCall
+            case .unavailable, .error: return .reconnect
             default: return .endOnly
             }
         }
@@ -195,5 +205,5 @@ enum CallControls: Equatable {
         return .start(retry: false)
     }
 
-    var includesEndCall: Bool { self == .inCall || self == .endOnly }
+    var includesEndCall: Bool { self == .inCall || self == .endOnly || self == .reconnect }
 }

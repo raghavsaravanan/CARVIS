@@ -88,7 +88,21 @@ struct WorkHome: View {
     private var dialState: DialState {
         if blooming { return .activating }
         if assistant.isPhoneCallVisible { return assistant.callDialState }
-        return bay.isOn ? (bay.machine.dialState ?? .listening) : .ready
+        if bay.isOn { return bay.machine.dialState ?? .standby }
+        return reach.dialState ?? .ready
+    }
+
+    /// Offline or a fault, from what this screen's own reads reported (no request of its own).
+    private var reach: HomeReach {
+        HomeReach.from(problems: [jobs?.problem?.message, garage?.loaded == false ? garage?.notice : nil])
+    }
+
+    private func retry() {
+        Task {
+            async let reloadJobs: Void = jobs?.reload() ?? ()
+            async let reloadGarage: Void = garage?.reload() ?? ()
+            _ = await (reloadJobs, reloadGarage)
+        }
     }
 
     private var dialSize: CGFloat { typeSize.isAccessibilitySize ? 150 : CarvisMetrics.dial }
@@ -96,7 +110,8 @@ struct WorkHome: View {
     private var hero: some View {
         VStack(spacing: 0) {
             Button(action: dialTapped) {
-                CarvisDial(state: dialState, tint: CarvisColor.text, size: CarvisMetrics.dial)
+                CarvisDial(state: dialState, tint: CarvisColor.petrol, size: CarvisMetrics.dial,
+                           disc: CarvisColor.accentSoft.opacity(0.55))
                     .scaleEffect(dialSize / CarvisMetrics.dial)
                     .frame(width: dialSize, height: dialSize)
                     .padding(.vertical, 8)
@@ -126,8 +141,15 @@ struct WorkHome: View {
             .padding(.top, 10)
             .accessibilityElement(children: .combine)
             .animation(.carvisStatus, value: title)
-            bayChips
-                .padding(.top, 14)
+            if reach != .reachable && !assistant.isPhoneCallVisible && !bay.isOn {
+                // The one action, right under the title, above the fold.
+                HomeChip(title: "Try again", icon: CarvisIcon.retry, tone: .on, action: retry)
+                    .padding(.top, 14)
+                    .accessibilityIdentifier("carvisHomeRetry")
+            } else {
+                bayChips
+                    .padding(.top, 14)
+            }
             if let current = currentJob, jobs?.isShop == true {
                 nowCard(current)
                     .padding(.top, 22)
@@ -142,6 +164,7 @@ struct WorkHome: View {
 
     private var canTalk: Bool {
         if assistant.isPhoneCallVisible { return true }
+        if reach != .reachable && !bay.isOn { return false }
         if bay.isOn { return bay.state == .standby || bay.state == .inCall }
         return true
     }
@@ -163,7 +186,7 @@ struct WorkHome: View {
     private var title: String {
         if assistant.isPhoneCallVisible { return "In a call" }
         switch bay.state {
-        case .off: return "Tap to talk"
+        case .off: return reach.title ?? "Tap to talk"
         case .standby: return "Say \u{201C}Hey CARVIS\u{201D}"
         case .activating: return "Activating"
         case .inCall: return "In a call"
@@ -378,11 +401,8 @@ struct WorkHome: View {
         let rest = openJobs.filter { $0.id != next?.job.id }
         CarvisSectionHeader(title: switchView == nil ? "Your work today" : "Your assigned jobs")
             .carvisArrival(3)
-        if let problem = jobs.problem {
-            CarvisStateView(kind: problem.message.contains("offline") ? .offline : .error, title: "Jobs not loaded",
-                            message: problem.message, actionTitle: problem.isRetryable ? "Try again" : nil,
-                            action: problem.isRetryable ? { Task { await jobs.reload() } } : nil)
-        } else if !jobs.loaded && jobs.loading {
+        // A failed read is said once, under the Dial, with Try again above the fold (`HomeReach`).
+        if !jobs.loaded && jobs.loading && jobs.problem == nil {
             CarvisSkeleton(rows: 3, label: "Loading your jobs")
         }
         VStack(spacing: 0) {

@@ -500,10 +500,10 @@ nonisolated struct ManagerProblem: Equatable, Sendable {
                 message: "Too many changes in a short time. Wait a moment, then try again.", next: .retry)
         case .transport:
             return operation == .invite ? invitationUncertain : ManagerProblem(
-                message: "You appear to be offline. Nothing more is sent until you tap Try again.", next: .retry)
+                message: "You're offline. Connect and try again.", next: .retry)
         case .unavailable(_, true):
             return operation == .invite ? invitationUncertain : ManagerProblem(
-                message: "CARVIS is unavailable right now. Nothing more is sent until you tap Try again.", next: .retry)
+                message: "CARVIS can't be reached right now. Try again in a moment.", next: .retry)
         case .unsupportedClient:
             return ManagerProblem(message: "This version of CARVIS is no longer supported. Update the app.", next: .none)
         case .unavailable, .malformedResponse:

@@ -111,6 +111,17 @@ struct CallFeedTests {
         // MARK: Pacing
 
         check(TypedPacing.lockDelay(sentAt: 0, arrived: 0.3) == TypedPacing.minimumChecking - 0.3, "fast reply waits")
+        check(TypedPacing.vehicleLock < TypedPacing.minimumChecking, "the vehicle step locks before the records step")
+
+        // Home reach: the Dial never invites "Tap to talk" when a call could not work.
+        check(HomeReach.from(problems: [nil, nil]) == .reachable && HomeReach.reachable.dialState == nil, "reachable")
+        check(HomeReach.from(problems: ["You're offline. Connect and try again.", nil]) == .offline, "offline")
+        check(HomeReach.from(problems: [nil, "CARVIS can't be reached right now. Try again in a moment."]) == .fault, "fault")
+        check(HomeReach.from(problems: ["CARVIS could not do this", "You're offline."]) == .offline, "offline wins")
+        check(HomeReach.from(problems: [""]) == .reachable, "an empty notice is no problem")
+        check(HomeReach.offline.dialState == .unavailable("Offline") && HomeReach.fault.dialState == .error(nil),
+              "offline is the broken ring, a fault the fractured one")
+        check(HomeReach.offline.title == "Offline" && HomeReach.fault.title == "CARVIS can't be reached", "short titles")
         check(TypedPacing.lockDelay(sentAt: 0, arrived: 4) == 0, "slow reply locks at once")
 
         // MARK: Work context

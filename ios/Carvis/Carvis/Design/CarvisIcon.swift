@@ -59,8 +59,11 @@ enum CarvisIcon {
     static let offline = "wifi.slash"
     static let empty = "tray"
     static let unavailable = "minus.circle"
-    static let simulated = "testtube.2"
+    static let simulated = "circle.dashed"
     static let live = "waveform"
+    /// Talk to CARVIS: not an SF Symbol. Views that see it draw the Dial mark (`CarvisDialMark`), the one symbol for
+    /// starting a conversation (G8).
+    static let talk = "carvis.dial"
     static let muted = "mic.slash"
 
     /// Every symbol name, for the test that they are distinct per meaning and spelled as SF Symbols.

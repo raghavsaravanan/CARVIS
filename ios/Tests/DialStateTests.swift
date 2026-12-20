@@ -101,8 +101,14 @@ struct DialStateTests {
             check(CallControls.for(state: state, callVisible: true).includesEndCall, "end call reachable: \(state)")
         }
         check(CallControls.for(state: .ending, callVisible: true) == .releasing, "nothing to press while releasing")
-        check(CallControls.for(state: .unavailable("Route lost"), callVisible: true) == .endOnly,
-              "route lost in a call offers End call, not Retry")
+        check(CallControls.for(state: .unavailable("Route lost"), callVisible: true) == .reconnect,
+              "route lost in a call offers Reconnect and End call, never Mute or Audio")
+        check(CallControls.reconnect.includesEndCall, "reconnect keeps End call")
+        check(CallControls.for(state: .activating, callVisible: true) == .endOnly, "connecting offers End call only")
+        check(!DialState.error(nil).usesVoiceSurface && !DialState.error(nil).microphoneLive, "error claims nothing")
+        check(DialState.error(nil).detail == "CARVIS can't be reached", "default error copy")
+        check(DialState.ready.motion == .breathing && DialState.ready.motion.resolved(reduceMotion: true) == .still,
+              "ready breathes, still with Reduce Motion")
         check(CallControls.for(state: .listening, callVisible: true) == .inCall, "live call controls")
         check(CallControls.for(state: .unavailable("Call failed"), callVisible: false) == .start(retry: true),
               "retry only after the call is gone")
