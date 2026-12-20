@@ -34,7 +34,7 @@ final class CarvisConversationCoordinator {
             case .idle: "Ready to talk"
             case .connecting: "Connecting"
             case .listening: "Listening"
-            case .speaking: "Carvis is speaking"
+            case .speaking: "CARVIS is speaking"
             case .reconnecting: "Checking audio route"
             case .ending: "Ending call"
             case .ended: "Call ended"
@@ -323,7 +323,7 @@ final class CarvisConversationCoordinator {
                 return
             }
             guard api != nil else {
-                phoneOutcome = .failed("Set a Carvis server address first.")
+                phoneOutcome = .failed("Set a CARVIS server address first.")
                 return
             }
         }
@@ -436,7 +436,7 @@ final class CarvisConversationCoordinator {
             glasses.disarmWakeListener()
             Task { await listener.start() }
         case .paused:
-            send(.wakeUnavailable("Put your glasses on and keep Carvis open."))
+            send(.wakeUnavailable("Put your glasses on and keep CARVIS open."))
         case .disarmed, .requestingPermission, .waitingForSession, .starting, .stopping:
             break
         }
@@ -589,10 +589,10 @@ final class CarvisConversationCoordinator {
     /// Says why a question can't be asked right now, so the screen never looks broken.
     var disabledReason: String? {
         if isWorking { return nil }
-        if isInConversation { return "You're in a conversation with Carvis." }
+        if isInConversation { return "You're in a conversation with CARVIS." }
         if vehicle == nil { return "Add your car's year, make, and model first." }
         if client == nil { return "The server address is missing." }
-        if !glasses.isConnected { return "Connect your glasses so Carvis can see." }
+        if !glasses.isConnected { return "Connect your glasses so CARVIS can see." }
         if !glasses.isLive { return "Waiting for live video from your glasses." }
         if question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Type a question first." }
         return nil
@@ -661,9 +661,9 @@ final class CarvisConversationCoordinator {
         }
         switch conversationPhase {
         case .off, .muted:
-            return VoiceDisplay(title: "Hey Carvis is muted", subtitle: "Unmute to talk to Carvis hands-free", isOn: false, isLive: false)
+            return VoiceDisplay(title: "Hey CARVIS is muted", subtitle: "Unmute to talk to CARVIS hands-free", isOn: false, isLive: false)
         case .waiting(let reason):
-            return VoiceDisplay(title: "Hey Carvis isn't listening", subtitle: reason, isOn: false, isLive: false)
+            return VoiceDisplay(title: "Hey CARVIS isn't listening", subtitle: reason, isOn: false, isLive: false)
         case .arming:
             if wakeSource == .glassesSpeech, wake.state == .requestingPermission {
                 return VoiceDisplay(title: "Allow the glasses microphone", subtitle: "Approve it in the Meta AI app", isOn: true, isLive: false)
@@ -671,7 +671,7 @@ final class CarvisConversationCoordinator {
             return VoiceDisplay(title: "Starting to listen", subtitle: "One moment", isOn: true, isLive: false)
         case .listening:
             let source = wakeSource == .glassesSpeech ? "Listening through your glasses" : "Listening through your glasses' Bluetooth microphone"
-            return VoiceDisplay(title: "Say \u{201C}Hey Carvis\u{201D} when you need help",
+            return VoiceDisplay(title: "Say \u{201C}Hey CARVIS\u{201D} when you need help",
                                 subtitle: lastFailure.map { "That didn\u{2019}t connect. \($0)" } ?? source, isOn: true, isLive: true)
         case .releasingWake, .startingCall:
             return VoiceDisplay(title: "Connecting", subtitle: "One moment", isOn: true, isLive: false)
@@ -688,9 +688,9 @@ final class CarvisConversationCoordinator {
                 return VoiceDisplay(title: "Listening", subtitle: "\u{201C}\(partial)\u{201D}", isOn: true, isLive: true)
             }
             if agent?.state == .speaking {
-                return VoiceDisplay(title: "Carvis is talking", subtitle: "Just talk to interrupt", isOn: true, isLive: false)
+                return VoiceDisplay(title: "CARVIS is talking", subtitle: "Just talk to interrupt", isOn: true, isLive: false)
             }
-            return VoiceDisplay(title: "Talking with Carvis", subtitle: "Go ahead", isOn: true, isLive: true)
+            return VoiceDisplay(title: "Talking with CARVIS", subtitle: "Go ahead", isOn: true, isLive: true)
         case .routeLost(let reason):
             return VoiceDisplay(title: "Paused until your glasses reconnect", subtitle: reason, isOn: true, isLive: false)
         case .endingCall, .shuttingDown:

@@ -49,7 +49,7 @@ struct WakeTestView: View {
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
-                GroupBox("Speak: Hi Carvis or Hey Carvis") {
+                GroupBox("Speak: Hi CARVIS or Hey CARVIS") {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("wakeDetected events received: \(receivedEvents)")
                             .font(.title3.bold()).accessibilityIdentifier("wakeEventCount")

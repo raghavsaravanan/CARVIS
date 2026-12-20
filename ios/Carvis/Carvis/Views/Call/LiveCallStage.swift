@@ -133,7 +133,7 @@ struct LiveCallStage: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                     .id(title)
-                    .transition(.carvisText(reduceMotion: reduceMotion))
+                    .transition(.carvisHandoff(.carvisText(reduceMotion: reduceMotion)))
             }
             .scaleEffect(titleScale)
             .frame(height: 50 * titleScale)
@@ -172,13 +172,16 @@ struct LiveCallStage: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 4)
                     .matchedGeometryEffect(id: index, in: shapes)
+                    .transition(.carvisHandoff())
                     .accessibilityLabel(turn.question.prefix(snapshot.heardWords).joined(separator: " "))
             case .query:
                 QueryCard(turn: turn, steps: snapshot.steps)
                     .matchedGeometryEffect(id: index, in: shapes)
+                    .transition(.carvisHandoff())
             case .answer:
                 AnswerSheet(turn: turn, snapshot: snapshot)
                     .matchedGeometryEffect(id: index, in: shapes)
+                    .transition(.carvisHandoff())
             case .hidden, .historyRow, .summaryRow:
                 EmptyView()
             }
@@ -192,6 +195,7 @@ struct LiveCallStage: View {
             ForEach(content.turns.prefix(snapshot.answered).filter { snapshot.form(of: $0.id) == .historyRow }) { turn in
                 AnswerRow(turn: turn, onVoice: true)
                     .matchedGeometryEffect(id: turn.id, in: shapes)
+                    .transition(.carvisHandoff())
             }
         }
         .padding(.bottom, snapshot.answered > 0 ? 6 : 0)
@@ -210,6 +214,7 @@ struct LiveCallStage: View {
                 ForEach(content.turns.prefix(snapshot.answered)) { turn in
                     AnswerRow(turn: turn, onVoice: false)
                         .matchedGeometryEffect(id: turn.id, in: shapes)
+                    .transition(.carvisHandoff())
                 }
             }
             Button(action: onAgain) {

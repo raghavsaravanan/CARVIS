@@ -144,7 +144,7 @@ struct NewJobSheet: View {
 
             VStack(alignment: .leading, spacing: 12) {
                 Tip(symbol: "rectangle.stack.fill", text: "Each step shows as a card on your phone. Swipe it when you're done.")
-                Tip(symbol: "speaker.wave.2.fill", text: "Carvis reads every step out loud.")
+                Tip(symbol: "speaker.wave.2.fill", text: "CARVIS reads every step out loud.")
             }
 
             Spacer(minLength: 0)

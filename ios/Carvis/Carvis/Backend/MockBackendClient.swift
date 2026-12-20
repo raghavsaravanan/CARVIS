@@ -82,7 +82,7 @@ struct MockBackendClient: BackendClient {
                 nextService: "Check your maintenance schedule for the next oil change.",
                 nextStep: NextStep(
                     title: "Tire rotation",
-                    detail: "Carvis will walk you through it.",
+                    detail: "CARVIS will walk you through it.",
                     cta: "Coming soon"
                 )
             )

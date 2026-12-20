@@ -25,6 +25,12 @@ enum Choreography {
     /// The voice surface turning from petrol to paper when a call ends (ease in-out, seconds).
     static let surface: Double = 0.55
 
+    /// A shape handing over to its next form (words → card, title → title): the old one leaves
+    /// quickly, the new one arrives just after, so the two never read as a muddle.
+    static let handoffOut: Double = 0.14
+    static let handoffIn: Double = 0.26
+    static let handoffDelay: Double = 0.1
+
     /// Delay between items entering together (evidence steps, summary rows), seconds.
     static let stagger: Double = 0.07
     /// Delay between characters of a revealed value ("100 N·m"), seconds.

@@ -307,7 +307,7 @@ struct ShopFloorView: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 6)
                         .background(Theme.card, in: Capsule())
-                    ShareLink(item: "Join my Carvis shop with code \(code)") {
+                    ShareLink(item: "Join my CARVIS shop with code \(code)") {
                         Image(systemName: "square.and.arrow.up")
                             .font(.headline)
                             .frame(width: 44, height: 44)

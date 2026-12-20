@@ -39,6 +39,12 @@ extension AnyTransition {
     static func carvisText(reduceMotion: Bool) -> AnyTransition {
         reduceMotion ? .opacity : .carvisText
     }
+
+    /// The old form leaves fast, the new one arrives a beat later (titles, matched shapes).
+    static func carvisHandoff(_ base: AnyTransition = .opacity) -> AnyTransition {
+        .asymmetric(insertion: base.animation(.easeOut(duration: Choreography.handoffIn).delay(Choreography.handoffDelay)),
+                    removal: base.animation(.easeIn(duration: Choreography.handoffOut)))
+    }
 }
 
 /// Words (or characters) that appear one at a time. The whole text is laid out from the start,

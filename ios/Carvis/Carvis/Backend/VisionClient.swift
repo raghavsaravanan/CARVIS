@@ -86,7 +86,7 @@ struct CarvisVisionClient: VisionClient {
         do {
             (data, response) = try await session.data(for: request)
         } catch {
-            throw VisionClientError(message: "Couldn't reach the Carvis server at \(baseURL.absoluteString). \(error.localizedDescription)")
+            throw VisionClientError(message: "Couldn't reach the CARVIS server at \(baseURL.absoluteString). \(error.localizedDescription)")
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let decoder = JSONDecoder()

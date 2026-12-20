@@ -159,8 +159,9 @@ struct CallView: View {
         switch CallControls.for(state: state, callVisible: assistant.isPhoneCallVisible) {
         case .inCall:
             HStack(spacing: 7) {
-                CallControl(title: assistant.isCallMuted ? "Unmute" : "Mute", asset: "IconMic",
-                            kind: assistant.isCallMuted ? .active : .plain, action: assistant.toggleCallMute)
+                CallPill(title: assistant.isCallMuted ? "Unmute" : "Mute", asset: "IconMic",
+                         kind: assistant.isCallMuted ? .active : .plain, slashed: assistant.isCallMuted,
+                         action: assistant.toggleCallMute)
                     .accessibilityValue(assistant.isCallMuted ? "Microphone muted" : "Microphone on")
                     .accessibilityHint(assistant.isCallMuted ? "Turns your microphone back on." : "Turns your microphone off. End call stays available.")
                     .accessibilityIdentifier("carvisCallMute")
@@ -215,63 +216,15 @@ struct CallView: View {
     }
 
     private var endCall: some View {
-        CallControl(title: "End call", asset: "IconEndCall", kind: .end, action: assistant.endConversation)
+        CallPill(title: "End call", asset: "IconEndCall", kind: .end, action: assistant.endConversation)
             .accessibilityIdentifier("carvisEndPhoneCall")
-    }
-}
-
-/// One of the three round-rect call controls on the voice surface (Mute, Audio, End call).
-private struct CallControl: View {
-    enum Kind { case plain, active, end }
-    let title: String
-    let asset: String
-    let kind: Kind
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            CallControlLabel(title: title, asset: asset, kind: kind)
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct CallControlLabel: View {
-    let title: String
-    let asset: String
-    let kind: CallControl.Kind
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        VStack(spacing: 3) {
-            Image(asset)
-                .renderingMode(.template)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(CarvisFont.ui(13, weight: .semibold, relativeTo: .footnote))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .foregroundStyle(kind == .plain ? CarvisColor.text : CarvisColor.white)
-        .frame(maxWidth: .infinity, minHeight: CarvisMetrics.callControl)
-        .background(background, in: Capsule())
-        .opacity(isEnabled ? 1 : 0.5)
-        .contentShape(Capsule())
-    }
-
-    private var background: Color {
-        switch kind {
-        case .plain: CarvisColor.surface2
-        case .active: CarvisColor.text
-        case .end: CarvisColor.red
-        }
     }
 }
 
 /// "Audio": the system route picker, so the technician changes the route with Apple's own UI.
 private struct AudioRouteControl: View {
     var body: some View {
-        CallControlLabel(title: "Audio", asset: "IconAudio", kind: .plain)
+        CallPillLabel(title: "Audio", asset: "IconAudio", kind: .plain)
             .overlay { RoutePicker().opacity(0.02) }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Audio route")

@@ -36,7 +36,7 @@ struct AskView: View {
         .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.interactively)
         .background { CarvisBackground() }
-        .navigationTitle("Ask Carvis")
+        .navigationTitle("Ask CARVIS")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         // Carvis listens and the camera stays live while this screen is open.
@@ -172,7 +172,7 @@ struct AskView: View {
         if assistant.client == nil {
             NoticeCard(
                 title: "Server address missing",
-                message: "Add CarvisBaseURL to Carvis-Info.plist so Carvis knows where to send questions.",
+                message: "Add CarvisBaseURL to Carvis-Info.plist so CARVIS knows where to send questions.",
                 systemImage: "exclamationmark.triangle.fill",
                 tint: Theme.safetyRed
             )
@@ -228,7 +228,7 @@ private struct ConversationCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 if agent.isInCall { LiveDot() }
-                Text("Talking with Carvis")
+                Text("Talking with CARVIS")
                     .font(.headline)
                 Spacer()
                 Text(status)
@@ -303,7 +303,7 @@ private struct Bubble: View {
             .background(fromCarvis ? Theme.pearl : Theme.ink,
                         in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
             .frame(maxWidth: .infinity, alignment: fromCarvis ? .leading : .trailing)
-            .accessibilityLabel((fromCarvis ? "Carvis: " : "You: ") + text)
+            .accessibilityLabel((fromCarvis ? "CARVIS: " : "You: ") + text)
     }
 }
 
@@ -369,7 +369,7 @@ private struct VoiceRow: View {
         }
         .buttonStyle(PressableCardStyle())
         .animation(reduceMotion ? nil : .spring(duration: 0.3, bounce: 0), value: display)
-        .accessibilityLabel("Hey Carvis")
+        .accessibilityLabel("Hey CARVIS")
         .accessibilityValue(display.isOn ? "On, \(display.title)" : "Off")
     }
 }
@@ -487,7 +487,7 @@ private struct AnswerCard: View {
 
             HStack(alignment: .firstTextBaseline) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Carvis sees")
+                    Text("CARVIS sees")
                         .font(.subheadline)
                         .foregroundStyle(Theme.inkSecondary)
                     Text(component.component)

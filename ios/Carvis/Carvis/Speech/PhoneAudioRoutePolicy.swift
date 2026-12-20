@@ -20,7 +20,7 @@ enum PhoneAudioPreference: Equatable {
 enum PhoneAudioRoutePolicy {
     static func status(permissionGranted: Bool, interrupted: Bool,
                        route: PhoneAudioSnapshot) -> VoiceRouteStatus {
-        guard permissionGranted else { return .unavailable("Allow microphone access for Carvis in Settings.") }
+        guard permissionGranted else { return .unavailable("Allow microphone access for CARVIS in Settings.") }
         if interrupted { return .unavailable("Audio was interrupted.") }
         guard let input = route.input, let output = route.output else {
             return .unavailable("Waiting for an audio input and output.")

@@ -110,7 +110,7 @@ final class VoiceSessionController {
             guard let self else { return }
             do {
                 guard let backend, let vehicle else {
-                    throw ConversationSetupError.message("Carvis needs a server address and your car's details first.")
+                    throw ConversationSetupError.message("CARVIS needs a server address and your car's details first.")
                 }
                 await warmupTask?.value
                 try current(token)

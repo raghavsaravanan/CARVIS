@@ -129,7 +129,7 @@ struct DashboardView: View {
                 .appearAnimation(index: 2)
 
                 // 3. Chat
-                DashboardSection(title: "Chat with Carvis") {
+                DashboardSection(title: "Chat with CARVIS") {
                     ChatCard(recent: Array(chats.entries.prefix(2)), onOpen: session.showAsk)
                         .scrollReveal()
                 }
@@ -213,7 +213,7 @@ struct DashboardView: View {
 
     private var shopName: String {
         let first = accounts.account?.name.split(separator: " ").first.map(String.init)
-        return first.map { "\($0)'s Garage" } ?? "Carvis Garage"
+        return first.map { "\($0)'s Garage" } ?? "CARVIS Garage"
     }
 
     /// Start the job only after the sheet has fully closed, so the zoom has a clear stage.
@@ -253,7 +253,7 @@ private struct PhoneVoiceCard: View {
                     assistant.startPhoneConversation()
                 }
             } label: {
-                Label(assistant.isPhoneCallVisible ? "End call" : "Talk to Carvis",
+                Label(assistant.isPhoneCallVisible ? "End call" : "Talk to CARVIS",
                       systemImage: assistant.isPhoneCallVisible ? "phone.down.fill" : "mic.fill")
                     .font(Theme.buttonFont)
                     .frame(maxWidth: .infinity, minHeight: Theme.primaryButtonHeight)
@@ -683,7 +683,7 @@ private struct ChatCard: View {
             .accessibilityElement(children: .combine)
 
             if recent.isEmpty {
-                Text("Tap Talk to Carvis above for an iPhone call, or open chat to type a question. Verified answers come from your service manual.")
+                Text("Tap Talk to CARVIS above for an iPhone call, or open chat to type a question. Verified answers come from your service manual.")
                     .font(.subheadline)
                     .foregroundStyle(Theme.inkSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -752,7 +752,7 @@ private struct ChatBubble: View {
             .background(mine ? Theme.ink : Theme.pearl,
                         in: RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
             .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
-            .accessibilityLabel((mine ? "You asked: " : "Carvis: ") + text)
+            .accessibilityLabel((mine ? "You asked: " : "CARVIS: ") + text)
     }
 }
 
@@ -1026,7 +1026,7 @@ private struct HistoryCard: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("No finished jobs yet")
                         .font(.body.weight(.semibold))
-                    Text("Tap New job and Carvis will guide you through your glasses.")
+                    Text("Tap New job and CARVIS will guide you through your glasses.")
                         .font(.subheadline)
                         .foregroundStyle(Theme.inkSecondary)
                         .fixedSize(horizontal: false, vertical: true)

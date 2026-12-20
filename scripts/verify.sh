@@ -64,6 +64,21 @@ swiftc -module-cache-path /tmp/carvis-dial-swift-cache \
   -o /tmp/carvis-dial-tests
 /tmp/carvis-dial-tests
 
+echo "== Design Lab: dial poses, choreography, cues and the scripted call =="
+swiftc -D DEBUG -module-cache-path /tmp/carvis-lab-swift-cache \
+  ios/Carvis/Carvis/Assistant/ConversationMachine.swift \
+  ios/Carvis/Carvis/Design/DialState.swift \
+  ios/Carvis/Carvis/Design/DialGeometry.swift \
+  ios/Carvis/Carvis/Design/DialPose.swift \
+  ios/Carvis/Carvis/Design/CallChoreography.swift \
+  ios/Carvis/Carvis/Design/CarvisCue.swift \
+  ios/Carvis/Carvis/Design/CueSynthesis.swift \
+  ios/Carvis/Carvis/Views/Call/LiveCallModel.swift \
+  ios/Carvis/Carvis/Lab/DesignLabScript.swift \
+  ios/Tests/DesignLabTests.swift \
+  -o /tmp/carvis-lab-tests
+/tmp/carvis-lab-tests
+
 echo "== Bay Mode and wake feasibility =="
 swiftc -module-cache-path /tmp/carvis-bay-swift-cache \
   ios/Carvis/Carvis/Assistant/ConversationMachine.swift \

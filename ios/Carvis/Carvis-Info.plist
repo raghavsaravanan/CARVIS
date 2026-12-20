@@ -2,6 +2,10 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>CFBundleDisplayName</key>
+	<string>CARVIS</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -40,17 +44,17 @@
 		<true/>
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Carvis connects to your Meta glasses over Bluetooth.</string>
+	<string>CARVIS connects to your Meta glasses over Bluetooth.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
-	<string>Carvis connects to your Meta glasses over Bluetooth.</string>
+	<string>CARVIS connects to your Meta glasses over Bluetooth.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_bonjour._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Carvis sees through your Meta glasses. The iPhone camera stays off, but the calling library requires this entry.</string>
+	<string>CARVIS sees through your Meta glasses. The iPhone camera stays off, but the calling library requires this entry.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Carvis uses your local network to reach your glasses and the Carvis server.</string>
+	<string>CARVIS uses your local network to reach your glasses and the CARVIS server.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>CARVIS uses the microphone for calls you start, for Hey CARVIS, and to dictate job notes. Job note speech is recognized on this iPhone; only the text you review and confirm is sent.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

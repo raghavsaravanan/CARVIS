@@ -64,11 +64,11 @@ final class VoiceListener {
         state = .starting
 
         guard await Self.requestSpeechPermission() == .authorized else {
-            state = .unavailable("Allow speech recognition for Carvis in Settings.")
+            state = .unavailable("Allow speech recognition for CARVIS in Settings.")
             return
         }
         guard await AVAudioApplication.requestRecordPermission() else {
-            state = .unavailable("Allow microphone access for Carvis in Settings.")
+            state = .unavailable("Allow microphone access for CARVIS in Settings.")
             return
         }
         guard let recognizer, recognizer.isAvailable else {

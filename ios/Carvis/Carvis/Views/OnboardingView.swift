@@ -70,7 +70,7 @@ struct OnboardingView: View {
     private var welcome: some View {
         VStack(alignment: .leading, spacing: 18) {
             FeatureRow(symbol: "mic.fill", title: "Talk on your iPhone",
-                       detail: "Tap Talk to Carvis for a voice conversation. Glasses are optional.", index: 0)
+                       detail: "Tap Talk to CARVIS for a voice conversation. Glasses are optional.", index: 0)
             FeatureRow(symbol: "book.closed.fill", title: "Straight from the manual",
                        detail: "Torque specs and steps come only from your service manual.", index: 1)
             FeatureRow(symbol: "gauge.with.dots.needle.67percent", title: "Your car at a glance",
@@ -121,7 +121,7 @@ struct OnboardingView: View {
                 }
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("How will you use Carvis?")
+                    Text("How will you use CARVIS?")
                         .font(.headline)
                     ForEach(Account.Mode.allCases) { option in
                         ModeOption(mode: option, isSelected: mode == option) {
@@ -219,7 +219,7 @@ private struct ShowroomStage: View {
                         .foregroundStyle(Theme.ink)
                         .frame(width: 26, height: 26)
                         .background(Theme.lime, in: Circle())
-                    Text("Carvis")
+                    Text("CARVIS")
                         .font(.system(.headline, design: .rounded, weight: .semibold))
                         .foregroundStyle(.white)
                 }

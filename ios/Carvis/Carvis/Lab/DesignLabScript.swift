@@ -195,10 +195,11 @@ enum DesignLabScript {
     }
 
     private static let replies = [
-        Reply(sentence: "Front wheel nuts are one hundred newton metres. Star pattern, two passes.",
-              valueWords: 4..<8, conditionWord: 8),
-        Reply(sentence: "Those are one hundred twenty newton metres. Use new bolts with threadlocker.",
-              valueWords: 2..<7, conditionWord: 7)
+        // Answer first: the value, then the condition. Nothing a technician has to wait through.
+        Reply(sentence: "One hundred newton metres. Star pattern, two passes.",
+              valueWords: 0..<4, conditionWord: 4),
+        Reply(sentence: "One hundred twenty newton metres. New bolts, with threadlocker.",
+              valueWords: 0..<5, conditionWord: 5)
     ]
 
     static let timeline: LabTimeline = build()

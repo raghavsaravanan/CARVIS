@@ -16,7 +16,7 @@ struct PhoneAudioRoutePolicyTests {
         }
         let phone = PhoneAudioSnapshot(input: .builtIn, output: .speaker)
         check(PhoneAudioRoutePolicy.status(permissionGranted: false, interrupted: false, route: phone)
-              == .unavailable("Allow microphone access for Carvis in Settings."), "denied microphone")
+              == .unavailable("Allow microphone access for CARVIS in Settings."), "denied microphone")
         check(PhoneAudioRoutePolicy.status(permissionGranted: true, interrupted: false, route: phone) == .ready,
               "built-in mic and speaker")
         check(PhoneAudioRoutePolicy.status(permissionGranted: true, interrupted: true, route: phone)

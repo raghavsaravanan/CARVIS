@@ -16,7 +16,7 @@ final class PhoneAudioRoute: VoiceAudioRoute {
 
     func acquire() async throws {
         guard await AVAudioApplication.requestRecordPermission() else {
-            throw ConversationSetupError.message("Allow microphone access for Carvis in Settings.")
+            throw ConversationSetupError.message("Allow microphone access for CARVIS in Settings.")
         }
         permissionGranted = true
         // Daily activates/deactivates the session for its call. This only sets the desired

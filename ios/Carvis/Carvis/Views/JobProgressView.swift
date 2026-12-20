@@ -75,7 +75,7 @@ private struct AssistantPanel: View {
                     .fill(Theme.lime)
                     .frame(width: 9, height: 9)
                     .phaseAnimator([false, true]) { dot, on in dot.opacity(on ? 1 : 0.35) } animation: { _ in .easeInOut(duration: 0.9) }
-                Text("Carvis")
+                Text("CARVIS")
                     .font(.headline)
                 Spacer()
                 let isOn = assistant.voiceDisplay.isOn
@@ -102,7 +102,7 @@ private struct AssistantPanel: View {
                         .contentTransition(.opacity)
                 }
                 .buttonStyle(PressableCardStyle())
-                .accessibilityLabel(isOn ? "Mute Hey Carvis" : "Turn on Hey Carvis")
+                .accessibilityLabel(isOn ? "Mute Hey CARVIS" : "Turn on Hey CARVIS")
                 }
             }
             .foregroundStyle(.white)
@@ -163,10 +163,10 @@ private struct AssistantPanel: View {
                     .resizable()
                     .scaledToFill()
                     .transition(.opacity)
-                    .accessibilityLabel(assistant.photo == nil ? "Live view from your glasses" : "What Carvis looked at")
+                    .accessibilityLabel(assistant.photo == nil ? "Live view from your glasses" : "What CARVIS looked at")
             } else if !glasses.isConnected {
                 VStack(spacing: 12) {
-                    Text("Connect your glasses so Carvis can see what you see")
+                    Text("Connect your glasses so CARVIS can see what you see")
                         .font(.headline)
                         .foregroundStyle(.white)
                         .multilineTextAlignment(.center)
@@ -202,7 +202,7 @@ private struct AssistantPanel: View {
                         Text("Live from your glasses")
                     } else {
                         Image(systemName: "camera.fill")
-                        Text("What Carvis looked at")
+                        Text("What CARVIS looked at")
                     }
                 }
                 .font(.caption.weight(.semibold))
