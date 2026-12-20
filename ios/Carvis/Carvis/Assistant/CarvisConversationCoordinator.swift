@@ -8,8 +8,13 @@ import UIKit
 /// Presents the current glasses entry path and camera state to SwiftUI.
 /// One instance, above the views.
 ///
-/// VoiceSessionController owns the provider, server call, and injected audio route;
-/// ConversationMachine defines the transitions. Meta supplies wake and camera events here.
+/// Two voice transports, one rulebook (ConversationMachine):
+/// - signed in to a workspace, the Call screen uses the vendor-free Apple loop (ADR-0013, VC-1):
+///   `VoiceSessionController` with a `VoiceTurnEngine` on the shared `VoiceAudioEngine`; each spoken turn goes
+///   through the existing typed-question transaction (`AnswerStore.askByVoice`), with no provider and no audio egress;
+/// - otherwise (the local glasses path, or the Debug `/v1` Vapi switch) `VapiCallController` owns the provider,
+///   server call, and injected audio route, unchanged and dormant until VC-13.
+/// Meta supplies wake and camera events here.
 @Observable
 @MainActor
 final class CarvisConversationCoordinator {
@@ -28,6 +33,10 @@ final class CarvisConversationCoordinator {
     enum VoiceMode { case glasses, phone }
     enum PhoneCallState: Equatable {
         case idle, connecting, listening, speaking, reconnecting(String), ending, ended, failed(String)
+        /// Apple loop: a spoken turn is in the typed-question transaction.
+        case thinking
+        /// Apple loop: the session is open; the next turn needs "Hey CARVIS" or a tap.
+        case sessionIdle
 
         var title: String {
             switch self {
@@ -39,6 +48,8 @@ final class CarvisConversationCoordinator {
             case .ending: "Ending call"
             case .ended: "Call ended"
             case .failed: "Call failed"
+            case .thinking: "Checking"
+            case .sessionIdle: "Session open"
             }
         }
 
@@ -51,6 +62,8 @@ final class CarvisConversationCoordinator {
             case .reconnecting(let reason), .failed(let reason): reason
             case .ending: "Releasing the call audio."
             case .ended: "Tap to start another conversation."
+            case .thinking: "Looking for approved evidence."
+            case .sessionIdle: "Say \u{201C}Hey CARVIS\u{201D} or tap the dial."
             }
         }
     }
@@ -73,6 +86,16 @@ final class CarvisConversationCoordinator {
     private(set) var reasons: Set<Reason> = []
     /// Why the last conversation failed, shown until the next "Hey Carvis".
     private(set) var lastFailure: String?
+    /// Apple loop: the spoken turn shown as current on the Call screen. Set only for a reply the session accepted
+    /// (never a late one, gate A13) and cleared when the session ends. The development voice speaks only this turn's
+    /// recorded text (`ApprovedSpeech`).
+    private(set) var voiceExchange: VoiceExchange?
+    /// Why the current spoken turn got no answer, shown with it ("The reason is on screen").
+    var voiceProblem: String? {
+        if case .problem(let problem) = voiceExchange?.answer { problem.message } else { nil }
+    }
+    /// Typed questions of the signed-in workspace; with it the Call screen's voice uses the Apple loop. Set by the app root.
+    var answers: AnswerStore?
 
     var voiceOn: Bool {
         didSet { UserDefaults.standard.set(voiceOn, forKey: Self.voiceKey) }
@@ -90,6 +113,8 @@ final class CarvisConversationCoordinator {
     /// The `/v1` voice backend of the signed-in workspace, set by the app root; used only when `usesV1Voice`.
     var v1Voice: V1VoiceBackend?
     var isInConversation: Bool { machine.isInCallPhase }
+    /// The vendor-free Apple loop carries the phone call: signed in, unless the Debug `/v1` Vapi switch is on.
+    var usesAppleVoice: Bool { !usesV1Voice && answers != nil }
     var client: CarvisVisionClient? { accounts.visionClient }
     var vehicle: Vehicle? { garage.profile.vehicle }
     var isActive: Bool { !reasons.isEmpty }
@@ -111,6 +136,13 @@ final class CarvisConversationCoordinator {
         guard voiceMode == .phone else { return phoneOutcome }
         switch conversationPhase {
         case .releasingWake, .startingCall, .verifyingRoute: return .connecting
+        case .inCall where transport == .apple:
+            switch machine.turn {
+            case .listening, .heard, .stopped, .followUp: return .listening
+            case .thinking: return .thinking
+            case .speaking, .ducked: return .speaking
+            case .idle: return .sessionIdle
+            }
         case .inCall:
             switch agent?.state {
             case .speaking: return .speaking
@@ -124,16 +156,39 @@ final class CarvisConversationCoordinator {
         }
     }
 
+    /// What the dial shows inside a call: the Apple loop's turn (`DialState.CallActivity.from(turn:)`), or what the
+    /// Vapi agent reports.
+    var callActivity: DialState.CallActivity {
+        if transport == .apple, voiceMode == .phone, conversationPhase == .inCall {
+            return .from(turn: machine.turn)
+        }
+        switch phoneCallState {
+        case .listening: return .listening
+        case .speaking: return .speaking
+        case .failed(let reason): return .failed(reason)
+        default: return .connecting
+        }
+    }
+
     // MARK: Private
+
+    private enum Transport { case vapi, apple }
 
     @ObservationIgnored private let accounts: AccountStore
     @ObservationIgnored private let chats: ChatHistory
     @ObservationIgnored private let garage: CarProfileStore
     @ObservationIgnored private let speech: SystemSpeechOutput
-    @ObservationIgnored private var voiceSession: VoiceSessionController?
+    @ObservationIgnored private var voiceSession: VapiCallController?
+    /// The Apple loop's session (ADR-0013, VC-1).
+    @ObservationIgnored private var appleSession: VoiceSessionController!
+    /// Which transport the current phone call uses; chosen when it starts.
+    private var transport: Transport = .vapi
+    /// The confirmed snapshot the Apple session started on. A different one (a vehicle switch) closes the session.
+    @ObservationIgnored private var voiceSnapshotID: String?
     @ObservationIgnored private var metaAudioRoute: MetaGlassesAudioRoute?
     @ObservationIgnored private var phoneAudioRoute: PhoneAudioRoute?
     @ObservationIgnored private let cue = ThinkingCue()
+    @ObservationIgnored private let relay = VoiceAnswerRelay()
     @ObservationIgnored private var sessionID = UUID().uuidString
     @ObservationIgnored private var cancellables = Set<AnyCancellable>()
     @ObservationIgnored private var cameraTask: Task<Void, Never>?
@@ -170,36 +225,8 @@ final class CarvisConversationCoordinator {
             let glassesRoute = MetaGlassesAudioRoute(glasses: glasses, provider: agent)
             metaAudioRoute = glassesRoute
             phoneAudioRoute = PhoneAudioRoute(provider: agent)
-            let session = VoiceSessionController(provider: agent, route: glassesRoute)
-            session.onEvent = { [weak self] event in
-                guard let self else { return }
-                switch event {
-                case .connected: self.mark("assistant connected"); self.send(.callConnected)
-                case .ended(let error): self.send(.callEnded(error: error))
-                case .startFailed(let reason): self.send(.callStartFailed(reason))
-                case .routeReady: self.mark("route verified"); self.send(.routeVerified)
-                case .routeLost(let reason): self.send(.routeLost(reason))
-                case .shutdownComplete:
-                    if self.voiceMode == .phone {
-                        self.send(.deactivate)
-                        self.voiceMode = .glasses
-                        if let glassesRoute = self.metaAudioRoute { _ = self.voiceSession?.selectRoute(glassesRoute) }
-                        self.send(.shutdownComplete)
-                        if self.isActive {
-                            self.voiceSession?.activate(backend: self.voiceBackend,
-                                                        ownerName: self.accounts.account?.name ?? "",
-                                                        vehicle: self.voiceVehicle)
-                            self.glasses.startPreview()
-                            self.send(.activate)
-                        } else {
-                            self.finishDeactivating()
-                        }
-                    } else {
-                        self.send(.shutdownComplete)
-                        if !self.isActive { self.finishDeactivating() }
-                    }
-                }
-            }
+            let session = VapiCallController(provider: agent, route: glassesRoute)
+            session.onEvent = { [weak self] event in self?.transportEvent(event) }
             session.onCallStarted = { [weak self] handle, generation in
                 // The camera and state channels are legacy session routes; a /v1 call has neither.
                 guard self?.usesV1Voice == false else { return }
@@ -209,6 +236,15 @@ final class CarvisConversationCoordinator {
             session.onState = { [weak self] state in self?.serverState = state }
             voiceSession = session
         }
+        appleSession = Self.makeAppleSession(relay: relay)
+        relay.owner = self
+        appleSession.onEvent = { [weak self] event in self?.transportEvent(event) }
+        appleSession.onTurn = { [weak self] phase in self?.send(.turn(phase)) }
+        appleSession.engine.onPresent = { [weak self] exchange in
+            self?.voiceExchange = exchange
+            self?.answers?.recordSpoken(exchange)
+        }
+        appleSession.engine.shownTurnID = { [weak self] in self?.voiceExchange?.reply?.turn?.id }
 
         let wake = glasses.wakeListener
         wake.wakeDetected
@@ -230,6 +266,11 @@ final class CarvisConversationCoordinator {
             self?.voiceSession?.refreshRoute()
         }
         watch({ [weak self] in self?.garage.profile.vehicle }) { [weak self] _ in self?.retryWakeIfWaiting() }
+        // A vehicle switch (or a lost confirmation) closes the Apple session: a reply for the old vehicle is dropped.
+        watch({ [weak self] in self?.answers?.confirmedSnapshotID }) { [weak self] snapshot in
+            guard let self, self.transport == .apple, self.isInConversation, snapshot != self.voiceSnapshotID else { return }
+            self.appleSession.close(.vehicleSwitched)
+        }
         NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)
             .sink { [weak self] _ in
                 guard let self, self.isPhoneCallVisible else { return }
@@ -304,6 +345,10 @@ final class CarvisConversationCoordinator {
             phoneOutcome = .failed("Finish the current conversation first.")
             return
         }
+        if usesAppleVoice {
+            startAppleSession()
+            return
+        }
         guard let voiceSession, let phoneAudioRoute, agent != nil else {
             phoneOutcome = .failed("Add your Vapi public key and assistant ID to start voice calls.")
             return
@@ -339,7 +384,97 @@ final class CarvisConversationCoordinator {
         if !isActive {
             voiceSession.activate(backend: voiceBackend, ownerName: accounts.account?.name ?? "", vehicle: voiceVehicle)
         }
+        transport = .vapi
         send(.startDirectCall)
+    }
+
+    /// The Apple loop's start (ADR-0013, VC-1): the confirmed vehicle snapshot is required and pinned for the whole
+    /// session; no technical answer is asked without it (the typed transaction enforces the same).
+    private func startAppleSession() {
+        guard let answers else { return }
+        guard let snapshot = answers.confirmedSnapshotID else {
+            phoneOutcome = .failed("Choose and confirm the vehicle in Garage first.")
+            return
+        }
+        guard !appleSession.isBusy else {
+            phoneOutcome = .failed("Finish the current conversation first.")
+            return
+        }
+        earlyWake?.cancel()
+        earlyWake = nil
+        speech.stop()
+        voiceSnapshotID = snapshot
+        voiceExchange = nil
+        phoneOutcome = .idle
+        transport = .apple
+        voiceMode = .phone
+        send(.startDirectCall)
+    }
+
+    /// Tap to talk inside an Apple session: opens a turn when idle, or stops CARVIS speaking.
+    func tapToTalk() {
+        guard transport == .apple, conversationPhase == .inCall else { return }
+        appleSession.tap()
+    }
+
+    /// Sign-out or a workspace change: the Apple session closes, and nothing of it stays shown as current.
+    func sessionEnded() {
+        voiceExchange = nil
+        guard isPhoneCallVisible else { return }
+        endConversation()
+    }
+
+    /// Events of either transport, as ConversationMachine events.
+    private func transportEvent(_ event: VoiceSessionEvent) {
+        switch event {
+        case .connected: mark("assistant connected"); send(.callConnected)
+        case .ended(let error): send(.callEnded(error: error))
+        case .startFailed(let reason): send(.callStartFailed(reason))
+        case .routeReady:
+            mark("route verified")
+            send(.routeVerified)
+            if transport == .apple { send(.turn(appleSession.engine.phase)) }
+        case .routeLost(let reason): send(.routeLost(reason))
+        case .shutdownComplete:
+            if transport == .apple {
+                voiceExchange = nil
+                voiceSnapshotID = nil
+                transport = .vapi
+            }
+            if voiceMode == .phone {
+                send(.deactivate)
+                voiceMode = .glasses
+                if let glassesRoute = metaAudioRoute { _ = voiceSession?.selectRoute(glassesRoute) }
+                send(.shutdownComplete)
+                if isActive {
+                    voiceSession?.activate(backend: voiceBackend, ownerName: accounts.account?.name ?? "",
+                                           vehicle: voiceVehicle)
+                    glasses.startPreview()
+                    send(.activate)
+                } else {
+                    finishDeactivating()
+                }
+            } else {
+                send(.shutdownComplete)
+                if !isActive { finishDeactivating() }
+            }
+        }
+    }
+
+    private static func makeAppleSession(relay: VoiceAnswerRelay) -> VoiceSessionController {
+        let stt = AppleSTTStream()
+        let audio = VoiceAudioEngine.shared
+        let engine = VoiceTurnEngine(stt: stt, player: AppleSpeechPlayer(engine: audio), earcons: AppleEarcons(engine: audio),
+                                     scheduler: TaskVoiceScheduler(), submitter: relay)
+        return VoiceSessionController(audio: AppleSessionAudio(engine: audio, stt: stt), engine: engine)
+    }
+
+    /// A spoken turn into the typed-question transaction, pinned to the session's confirmed snapshot.
+    fileprivate func askByVoice(_ text: String) async -> VoiceAnswer {
+        guard let answers, let voiceSnapshotID else {
+            return .problem(QuestionProblem(message: "Choose and confirm the vehicle in Garage first.", next: .reconfirmVehicle))
+        }
+        return await answers.askByVoice(text, snapshotID: voiceSnapshotID)
     }
 
     /// Show live video again instead of the last photo.
@@ -370,6 +505,10 @@ final class CarvisConversationCoordinator {
     }
 
     private func run(_ effect: ConversationEffect) {
+        if transport == .apple {
+            runApple(effect)
+            return
+        }
         switch effect {
         case .startWake: startWake()
         case .stopWake: stopWake()
@@ -382,6 +521,22 @@ final class CarvisConversationCoordinator {
         case .deliverQuestion(let question): voiceSession?.deliver(question: question)
         case .endCall: voiceSession?.end()
         case .shutdownCall: shutdownCall()
+        }
+    }
+
+    /// The same effects on the Apple session. It has no opening question: every Apple start is a tap or Bay Mode's
+    /// bare wake, and the first turn opens when the route is verified.
+    private func runApple(_ effect: ConversationEffect) {
+        switch effect {
+        case .startWake: startWake()
+        case .stopWake: stopWake()
+        case .releaseWake: releaseWake()
+        case .startCall: appleSession.start()
+        case .verifyRoute: appleSession.verifyRoute()
+        case .setMicMuted(let muted): appleSession.setMicrophoneMuted(muted)
+        case .deliverQuestion: break
+        case .endCall: appleSession.end()
+        case .shutdownCall: appleSession.shutdown()
         }
     }
 
@@ -726,5 +881,18 @@ final class CarvisConversationCoordinator {
             }
         }
         track()
+    }
+}
+
+/// Hands the Apple loop's spoken turns to the coordinator without the engine owning it.
+@MainActor
+private final class VoiceAnswerRelay: VoiceQuestionSubmitter {
+    weak var owner: CarvisConversationCoordinator?
+
+    func askByVoice(_ text: String) async -> VoiceAnswer {
+        guard let owner else {
+            return .problem(QuestionProblem(message: "CARVIS could not answer right now. Try again later.", next: .none))
+        }
+        return await owner.askByVoice(text)
     }
 }

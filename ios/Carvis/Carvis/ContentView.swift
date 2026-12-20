@@ -59,8 +59,7 @@ struct ContentView: View {
             // Signing out or switching workspace turns Bay Mode off and ends any call first.
             store.onSessionEnded = { [weak assistant, weak bay] in
                 bay?.disable()
-                guard let assistant, assistant.isPhoneCallVisible else { return }
-                assistant.endConversation()
+                assistant?.sessionEnded()
             }
             _account = State(initialValue: store)
         }
@@ -141,6 +140,8 @@ struct ContentView: View {
             shellView = .manageShop
             // Voice over /v1 uses the same conversation as typed questions; only read with the M4-6b switch on.
             assistant.v1Voice = answers.map { V1VoiceBackend(answers: $0, client: store.client) }
+            // The Apple voice loop (ADR-0013, VC-1) sends each spoken turn through these typed questions.
+            assistant.answers = answers
         }
         .onChange(of: store.role) { _, _ in tab = .workspace }
         .onChange(of: shellView) { _, _ in tab = .workspace }

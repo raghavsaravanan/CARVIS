@@ -27,15 +27,44 @@ swiftc -module-cache-path /tmp/carvis-conversation-swift-cache \
   -o /tmp/carvis-conversation-tests
 /tmp/carvis-conversation-tests
 
-echo "== Voice session controller =="
-swiftc -module-cache-path /tmp/carvis-voice-swift-cache \
-  ios/Carvis/Carvis/Assistant/VoiceSessionController.swift \
+echo "== Vapi call controller (dormant until VC-13) =="
+swiftc -module-cache-path /tmp/carvis-vapi-swift-cache \
+  ios/Carvis/Carvis/Assistant/VapiCallController.swift \
+  ios/Carvis/Carvis/Assistant/VoiceRoute.swift \
   ios/Carvis/Carvis/Assistant/ConversationCall.swift \
   ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
   ios/Carvis/Carvis/Backend/V1/V1Client.swift \
   ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
   ios/Carvis/Carvis/Backend/V1/V1Calls.swift \
-  ios/Tests/VoiceSessionControllerTests.swift \
+  ios/Tests/VapiCallControllerTests.swift \
+  -o /tmp/carvis-vapi-call-tests
+/tmp/carvis-vapi-call-tests
+
+echo "== Voice turns, end of turn and audio claims =="
+swiftc -module-cache-path /tmp/carvis-voice-turn-swift-cache \
+  ios/Carvis/Carvis/Assistant/ConversationMachine.swift \
+  ios/Carvis/Carvis/Voice/EndOfTurn.swift \
+  ios/Carvis/Carvis/Voice/VoiceTurnMachine.swift \
+  ios/Carvis/Carvis/Voice/ApprovedSpeech.swift \
+  ios/Carvis/Carvis/Voice/AudioClaims.swift \
+  ios/Tests/VoiceTurnTests.swift \
+  -o /tmp/carvis-voice-turn-tests
+/tmp/carvis-voice-turn-tests
+
+echo "== Voice session =="
+swiftc -module-cache-path /tmp/carvis-voice-swift-cache \
+  ios/Carvis/Carvis/Assistant/ConversationMachine.swift \
+  ios/Carvis/Carvis/Assistant/VoiceRoute.swift \
+  ios/Carvis/Carvis/Assistant/VoiceSessionController.swift \
+  ios/Carvis/Carvis/Voice/EndOfTurn.swift \
+  ios/Carvis/Carvis/Voice/VoiceTurnMachine.swift \
+  ios/Carvis/Carvis/Voice/ApprovedSpeech.swift \
+  ios/Carvis/Carvis/Voice/VoiceTurnEngine.swift \
+  ios/Carvis/Carvis/Glasses/WakePhraseMatcher.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+  ios/Tests/VoiceSessionTests.swift \
   -o /tmp/carvis-voice-session-tests
 /tmp/carvis-voice-session-tests
 

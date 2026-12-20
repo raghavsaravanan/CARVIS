@@ -255,8 +255,25 @@ microphone and speaker, or a connected headset. It does not arm a wake listener 
 Meta setup. The call status and persistent End Call control follow real provider and route
 events. Physical iPhone audio and a live Vapi call still require device validation.
 
+**Vendor-free Apple loop (ADR-0013, VC-1).** Signed in to a workspace, the Call screen's voice no
+longer uses Vapi. `VoiceSessionController` owns one voice session on the shared `VoiceAudioEngine`
+(`.playAndRecord`, `.voiceChat`, HFP, voice processing; Bay Mode's wake listener and the session
+share its tap through `AudioClaims`, and the session preempts the wake listener). A
+`VoiceTurnEngine` runs the turns: Apple on-device recognition (`AppleSTTStream`,
+`requiresOnDeviceRecognition`), patient end of turn (`EndOfTurnDetector`: 0.7 s after a complete
+utterance, 2.5 s after an incomplete one, longer after a filler, fragments merged, "go ahead" or a tap
+ends it; configurable, logged per turn with device timestamps and no text), then the finished turn's
+text through the existing typed-question transaction (`AnswerStore.askByVoice`, pinned to the
+confirmed snapshot). The development voice (`AppleSpeechPlayer`) speaks only `ApprovedSpeech`: the
+shown turn's recorded reply text verbatim, or a bundled fixed phrase; earcons are synthesized tones.
+A reply for a stale generation, or one arriving after End, sign-out, a vehicle switch or an audio
+interruption, is never shown or spoken (A13). No audio leaves the phone. Pure and fake-driven checks:
+`ios/Tests/VoiceTurnTests.swift`, `ios/Tests/VoiceSessionTests.swift`; device behaviour (recognition,
+echo cancellation, barge-in, routes, timings) needs the owner's iPhone.
+
 `CarvisConversationCoordinator` presents the phone and glasses entry paths and camera state.
-`ConversationMachine` defines the transitions. `VoiceSessionController` now owns the Vapi
+`ConversationMachine` defines the transitions for both transports. On the local path, and behind
+the Debug `/v1` Vapi switch, `VapiCallController` (dormant until VC-13) owns the Vapi
 call, backend session/generation, route verification, and audio release through injected
 provider, backend, and audio-route interfaces. `PhoneAudioRoute` configures the iOS call
 category before Vapi joins, then lets Vapi/Daily select speakerphone, wired, or Bluetooth

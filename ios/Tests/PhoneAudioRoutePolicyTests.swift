@@ -1,6 +1,6 @@
 import Foundation
 
-// The real status type is in VoiceSessionController; this stand-in keeps route checks SDK-free.
+// The real status type is in VoiceRoute.swift; this stand-in keeps route checks SDK-free.
 enum VoiceRouteStatus: Equatable {
     case ready
     case unavailable(String)

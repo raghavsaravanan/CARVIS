@@ -25,17 +25,13 @@ final class ThinkingCue {
         player = nil
     }
 
-    /// 0.9 seconds of 16-bit mono audio: one short, faded tone, then silence.
+    /// 0.9 seconds of 16-bit mono audio: one short, faded tone (`ToneSynth.tick`, shared with the voice loop's
+    /// thinking earcon), then silence.
     private static func tickWAV() -> Data {
         let rate = 16_000.0
-        let total = Int(rate * 0.9)
-        let toneLength = Int(rate * 0.09)
-        var samples = [Int16](repeating: 0, count: total)
-        for i in 0..<toneLength {
-            let progress = Double(i) / Double(toneLength)
-            let envelope = sin(.pi * progress)
-            samples[i] = Int16(envelope * 9_000 * sin(2 * .pi * 720 * Double(i) / rate))
-        }
+        let samples = ToneSynth.samples(ToneSynth.tick, rate: rate, level: 9_000.0 / 32_767.0, silence: 0.81)
+            .map { Int16($0 * 32_767) }
+        let total = samples.count
         let bytes = UInt32(total * 2)
         var data = Data()
         func append(_ text: String) { data.append(Data(text.utf8)) }

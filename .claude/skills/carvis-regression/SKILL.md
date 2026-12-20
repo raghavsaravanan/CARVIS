@@ -42,7 +42,9 @@ Pure Swift checks (source plus test compiled together, then executed):
 | Check | Source | Test |
 | --- | --- | --- |
 | Conversation state machine | `ios/Carvis/Carvis/Assistant/ConversationMachine.swift` | `ios/Tests/ConversationMachineTests.swift` |
-| Voice session controller | `ios/Carvis/Carvis/Assistant/VoiceSessionController.swift` | `ios/Tests/VoiceSessionControllerTests.swift` |
+| Vapi call controller (dormant until VC-13) | `ios/Carvis/Carvis/Assistant/VapiCallController.swift` | `ios/Tests/VapiCallControllerTests.swift` |
+| Voice turns, end of turn and audio claims (VC-1) | `ios/Carvis/Carvis/Voice/` (pure files) | `ios/Tests/VoiceTurnTests.swift` |
+| Voice session (VC-1) | `ios/Carvis/Carvis/Assistant/VoiceSessionController.swift`, `Voice/VoiceTurnEngine.swift` | `ios/Tests/VoiceSessionTests.swift` |
 | Phone audio route policy | `ios/Carvis/Carvis/Speech/PhoneAudioRoutePolicy.swift` | `ios/Tests/PhoneAudioRoutePolicyTests.swift` |
 | Wake phrase matcher | `ios/Carvis/Carvis/Glasses/WakePhraseMatcher.swift` | `ios/Tests/WakePhraseMatcherTests.swift` |
 
