@@ -199,24 +199,28 @@ struct StageAnswerCard: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(value.original)
             }
-            if let reply = turn.reply {
-                Text(verbatim: reply)
-                    .font(turn.value == nil ? CarvisFont.heading(21, relativeTo: .title3) : CarvisType.body)
-                    .foregroundStyle(CarvisColor.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .padding(.top, turn.value == nil ? 8 : 6)
-            } else if !turn.textAvailable {
-                Text(HistoryText.textUnavailable)
-                    .font(CarvisType.body)
-                    .foregroundStyle(CarvisColor.muted)
-                    .padding(.top, 8)
-            }
-            if !turn.conditions.isEmpty {
-                Label(turn.conditions.joined(separator: " · "), systemImage: "info.circle")
-                    .font(CarvisFont.ui(14, weight: .medium, relativeTo: .subheadline))
-                    .foregroundStyle(CarvisColor.muted)
-                    .padding(.top, 10)
+            if turn.value != nil {
+                // Value first, then the condition it holds under; CARVIS's full words stay one tap away, verbatim.
+                conditionsLine
+                if let reply = turn.reply {
+                    SaidLine(reply: reply)
+                        .padding(.top, 12)
+                }
+            } else {
+                if let reply = turn.reply {
+                    Text(verbatim: reply)
+                        .font(CarvisFont.heading(21, relativeTo: .title3))
+                        .foregroundStyle(CarvisColor.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .padding(.top, 8)
+                } else if !turn.textAvailable {
+                    Text(HistoryText.textUnavailable)
+                        .font(CarvisType.body)
+                        .foregroundStyle(CarvisColor.muted)
+                        .padding(.top, 8)
+                }
+                conditionsLine
             }
             if !turn.evidence.isEmpty {
                 Rectangle().fill(CarvisColor.line.opacity(0.8)).frame(height: 0.5).padding(.top, 16)
@@ -247,6 +251,62 @@ struct StageAnswerCard: View {
                 }
             }
         }
+    }
+}
+
+
+extension StageAnswerCard {
+    @ViewBuilder
+    fileprivate var conditionsLine: some View {
+        if !turn.conditions.isEmpty {
+            Label(turn.conditions.joined(separator: " · "), systemImage: "info.circle")
+                .font(CarvisFont.ui(15, weight: .semibold, relativeTo: .subheadline))
+                .foregroundStyle(CarvisColor.text)
+                .padding(.top, 10)
+        }
+    }
+}
+
+/// "What CARVIS said": the full reply, verbatim, collapsed to one quiet line under the value. Tap to read it all;
+/// the words are never shortened or rewritten, only folded.
+struct SaidLine: View {
+    let reply: String
+    @State private var open = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            withAnimation(reduceMotion ? .carvisFade : .carvisStatus) { open.toggle() }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "quote.opening")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("What CARVIS said")
+                        .font(CarvisType.label)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                        .rotationEffect(.degrees(open ? 180 : 0))
+                }
+                .foregroundStyle(CarvisColor.muted)
+                Text(verbatim: reply)
+                    .font(CarvisType.detail)
+                    .foregroundStyle(CarvisColor.muted)
+                    .lineLimit(open ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: open)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(.vertical, 10)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(CarvisColor.surface2.opacity(0.55), in: RoundedRectangle(cornerRadius: CarvisRadius.small, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.carvisRow)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("What CARVIS said: \(reply)")
+        .accessibilityHint(open ? "Folds the reply" : "Shows the full reply")
     }
 }
 

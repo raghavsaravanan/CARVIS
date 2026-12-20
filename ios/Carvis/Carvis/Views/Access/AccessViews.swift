@@ -935,9 +935,13 @@ struct AccountWorkspaceHome: View {
     var shellView: Binding<ShellView> = .constant(.myWork)
     var openGarage: () -> Void = {}
     var openJobs: () -> Void = {}
+    /// A job opened from a `carvis://job/<id>` link, pushed in this tab once it has been read.
+    var linkedJob: Binding<V1.Job?> = .constant(nil)
     @State private var showProfile = false
     @State private var showSwitch = false
     @State private var path: [JobRoute] = []
+    /// Home rows grow into their job (iOS 18 zoom).
+    @Namespace private var zoom
 
     var body: some View {
         Group {
@@ -945,7 +949,7 @@ struct AccountWorkspaceHome: View {
                 ManagerHomeView(store: manager, openJobs: openJobs, switchView: { showSwitch = true },
                                 profile: { showProfile = true }, showProfile: $showProfile, showSwitch: $showSwitch,
                                 profileScreen: { AnyView(ProfileView(store: store)) },
-                                switchScreen: { AnyView(switchScreen) }, avatarName: personName)
+                                switchScreen: { AnyView(switchScreen) }, avatarName: personName, linkedJob: linkedJob)
             } else {
                 workHome
             }
@@ -953,6 +957,14 @@ struct AccountWorkspaceHome: View {
         .onChange(of: shellView.wrappedValue) { _, _ in
             showSwitch = false
             showProfile = false
+        }
+        .onChange(of: linkedJob.wrappedValue) { _, job in
+            // A manager in Manage shop opens it in the overview's own stack (ManagerHomeView).
+            guard let job, !(store.role == .manager && shellView.wrappedValue == .manageShop && manager != nil) else { return }
+            showProfile = false
+            showSwitch = false
+            path = [.job(job)]
+            linkedJob.wrappedValue = nil
         }
         #if DEBUG
         .onAppear {
@@ -977,7 +989,7 @@ struct AccountWorkspaceHome: View {
         NavigationStack(path: $path) {
             WorkHome(store: store, garage: garage, jobs: jobs, openGarage: openGarage,
                      openProfile: { showProfile = true },
-                     switchView: store.role == .manager ? { showSwitch = true } : nil)
+                     switchView: store.role == .manager ? { showSwitch = true } : nil, zoom: zoom)
             .task(id: garage.map(ObjectIdentifier.init)) {
                 await garage?.reload()
                 await jobs?.reload()
@@ -992,6 +1004,7 @@ struct AccountWorkspaceHome: View {
             .navigationDestination(isPresented: $showProfile) { ProfileView(store: store) }
             .navigationDestination(isPresented: $showSwitch) { switchScreen }
         }
+        .environment(\.jobFlow, JobFlowNavigation(backToWork: { path = [] }, open: { path = [.job($0)] }))
     }
 
     @ViewBuilder
@@ -1005,6 +1018,7 @@ struct AccountWorkspaceHome: View {
             }
         case .job(let job):
             JobDetailView(store: jobs, job: job, openGarage: openGarage)
+                .carvisZoomDestination(id: job.id, in: zoom)
         }
     }
 

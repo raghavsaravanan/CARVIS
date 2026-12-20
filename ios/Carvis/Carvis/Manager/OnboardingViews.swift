@@ -228,7 +228,7 @@ struct JobLinkView: View {
         NavigationStack {
             CarvisScreen(simulated: job?.simulated == true) {
                 if let job {
-                    CarvisScreenHeader(title: job.reference.map { "RO \($0) · \(job.title)" } ?? job.title,
+                    CarvisScreenHeader(title: job.heading,
                                        subtitle: job.status.title)
                     if job.simulated {
                         SimulatedDataLabel(text: "Simulated job · not synchronized anywhere")

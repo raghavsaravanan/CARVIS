@@ -33,15 +33,12 @@ nonisolated enum WorkContext {
     /// "RO 1042 · Brake service": the repair order once (a reference that already says RO is not prefixed again) and
     /// the title as the server wrote it.
     static func label(_ job: V1.Job) -> String {
-        guard let reference = job.reference, !reference.isEmpty else { return job.title }
-        let ro = reference.uppercased().contains("RO") ? reference : "RO \(reference)"
-        return "\(ro) · \(job.title)"
+        job.heading
     }
 
     /// The repair order alone ("RO 1042"), for the context line.
     static func reference(_ job: V1.Job) -> String? {
-        guard let reference = job.reference, !reference.isEmpty else { return nil }
-        return reference.uppercased().contains("RO") ? reference : "RO \(reference)"
+        job.roLabel
     }
 
     /// True when choosing this job means confirming its vehicle first.

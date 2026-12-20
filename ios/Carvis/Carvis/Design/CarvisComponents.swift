@@ -75,7 +75,7 @@ enum CarvisStatusTone: Equatable {
         case .positive: CarvisColor.green
         case .neutral: CarvisColor.muted
         case .negative: CarvisColor.red
-        case .warning: CarvisColor.warning
+        case .warning: CarvisColor.petrol   // attention, never amber (phase 4)
         }
     }
 

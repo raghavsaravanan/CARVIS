@@ -17,6 +17,8 @@ struct WorkHome: View {
     var openProfile: () -> Void = {}
     /// A manager's way back to Manage shop; nil for everyone else.
     var switchView: (() -> Void)?
+    /// The stack's zoom namespace: a job row grows into its job.
+    var zoom: Namespace.ID?
     @Environment(BayModeController.self) private var bay
     @Environment(CarvisConversationCoordinator.self) private var assistant
     @Environment(\.carvisTalk) private var talk
@@ -126,8 +128,13 @@ struct WorkHome: View {
             .animation(.carvisStatus, value: title)
             bayChips
                 .padding(.top, 14)
-            contextLine
-                .padding(.top, 18)
+            if let current = currentJob, jobs?.isShop == true {
+                nowCard(current)
+                    .padding(.top, 22)
+            } else {
+                contextLine
+                    .padding(.top, 18)
+            }
         }
         .frame(maxWidth: .infinity)
         .carvisArrival(1)
@@ -278,6 +285,75 @@ struct WorkHome: View {
         .accessibilityIdentifier("carvisWorkContext")
     }
 
+    /// What you're on, as one object: the vehicle (tap to change), the job, and the one thing to do next. Replaces
+    /// the context line and the "Resume" card, which used to say the same job twice.
+    private func nowCard(_ job: V1.Job) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { showPicker = true } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "car.side.fill")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(vehicle?.title ?? "Vehicle")
+                        .font(CarvisFont.ui(14, weight: .semibold, relativeTo: .subheadline))
+                        .lineLimit(2)
+                    if vehicle != nil {
+                        Image(systemName: "checkmark.seal.fill")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(CarvisColor.green)
+                            .accessibilityHidden(true)
+                    }
+                    Spacer(minLength: 6)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(CarvisColor.muted)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.carvisRow)
+            .accessibilityLabel(vehicle.map { "\($0.title), confirmed" } ?? "Choose a vehicle")
+            .accessibilityHint("Change the job or the vehicle")
+            .accessibilityIdentifier("carvisWorkContext")
+            Rectangle().fill(CarvisColor.line.opacity(0.6)).frame(height: 0.5).padding(.horizontal, 16)
+            NavigationLink(value: JobRoute.job(job)) {
+                HStack(spacing: 14) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(job.title)
+                            .font(CarvisFont.heading(21, relativeTo: .title3))
+                            .foregroundStyle(CarvisColor.text)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 8) {
+                            if let ro = job.roLabel {
+                                Text(ro).font(CarvisType.numeral(13, relativeTo: .footnote)).foregroundStyle(CarvisColor.muted)
+                            }
+                            CarvisStatusChip(text: job.status.title, icon: job.status == .inProgress ? "wrench.adjustable.fill" : "calendar",
+                                             tone: job.status == .inProgress ? .positive : .neutral)
+                        }
+                    }
+                    Spacer(minLength: 6)
+                    Image(systemName: job.status == .inProgress ? "play.fill" : "arrow.right")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(CarvisColor.white)
+                        .frame(width: 54, height: 54)
+                        .background(CarvisColor.petrol, in: Circle())
+                        .accessibilityHidden(true)
+                }
+                .padding(16)
+                .contentShape(Rectangle())
+                .zoomSourceIfAny(id: job.id, in: zoom)
+            }
+            .buttonStyle(.carvisObject)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(job.status == .inProgress ? "Resume" : "Start") \(job.heading)")
+            .accessibilityHint("Opens the job")
+            .accessibilityIdentifier("carvisNextStep")
+        }
+        .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisRadius.card, style: .continuous))
+        .carvisStatusChange(job.id)
+    }
+
     private var contextAccessibility: String {
         guard let vehicle else { return "Choose a vehicle" }
         if let job = currentJob { return "\(vehicle.title), \(WorkContext.label(job))" }
@@ -289,9 +365,11 @@ struct WorkHome: View {
     @ViewBuilder
     private func work(_ jobs: JobStore) -> some View {
         let next = WorkContext.next(current: currentJob, open: openJobs, me: jobs.userID)
-        if let next {
+        // The current job already sits in the card under the dial; only a different suggestion gets its own row.
+        if let next, currentJob == nil {
             NavigationLink(value: JobRoute.job(next.job)) {
                 NextStepRow(next: next, vehicle: vehicleTitle(next.job))
+                    .zoomSourceIfAny(id: next.job.id, in: zoom)
             }
             .buttonStyle(.carvisObject)
             .padding(.top, CarvisSpace.s)
@@ -311,6 +389,7 @@ struct WorkHome: View {
             ForEach(Array(rest.prefix(6).enumerated()), id: \.element.id) { index, job in
                 NavigationLink(value: JobRoute.job(job)) {
                     HomeJobRow(job: job, vehicle: vehicleTitle(job), current: job.id == currentJob?.id)
+                        .zoomSourceIfAny(id: job.id, in: zoom)
                 }
                 .buttonStyle(.carvisRow)
                 .carvisArrival(4 + index)
@@ -403,6 +482,14 @@ private struct NextStepRow: View {
     }
 
     private var verb: String { next.verb == .resume ? "Resume" : "Start" }
+}
+
+extension View {
+    /// `carvisZoomSource` when the stack has a zoom namespace.
+    @ViewBuilder
+    func zoomSourceIfAny(id: String, in namespace: Namespace.ID?) -> some View {
+        if let namespace { carvisZoomSource(id: id, in: namespace) } else { self }
+    }
 }
 
 /// One open job: a status glyph, the title, the vehicle, and a status chip.

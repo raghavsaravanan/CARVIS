@@ -11,8 +11,8 @@ enum ManagerRoute: Hashable {
 
 // MARK: M03 · Workspace overview
 
-/// The Workspace tab of a manager in "Manage shop": the shop at a glance, the observations that need review, the active
-/// work, connected tools and the role switch.
+/// The Workspace tab of a manager in "Manage shop" (phase 4): the shop at a glance as rolling numbers, the
+/// technicians' words that wait for review (quoted), the work in progress with who is on it, then quiet rows.
 struct ManagerHomeView: View {
     let store: ManagerStore
     var openJobs: () -> Void
@@ -24,105 +24,203 @@ struct ManagerHomeView: View {
     var profileScreen: () -> AnyView = { AnyView(EmptyView()) }
     var switchScreen: () -> AnyView = { AnyView(EmptyView()) }
     var avatarName: String?
+    /// A job opened from a link, pushed here.
+    var linkedJob: Binding<V1.Job?> = .constant(nil)
     @State private var path: [ManagerRoute] = []
+    @Namespace private var zoom
 
     var body: some View {
         NavigationStack(path: $path) {
             CarvisScreen(simulated: store.simulated) {
-                HStack(alignment: .top) {
-                    CarvisScreenHeader(title: store.shopName, subtitle: subtitle)
-                    Button(action: profile) {
-                        CarvisAvatar(name: avatarName)
+                header
+                if let problem = store.problem, !store.loaded {
+                    CarvisStateView(kind: problem.isRetryable ? .offline : .error,
+                                    title: problem.isRetryable ? "You're offline" : "Shop not loaded",
+                                    message: problem.message, actionTitle: problem.isRetryable ? "Try again" : nil,
+                                    action: problem.isRetryable ? { Task { await store.reload() } } : nil)
+                } else {
+                    if let problem = store.problem {
+                        ManagerProblemBanner(problem: problem, retry: problem.isRetryable ? { Task { await store.reload() } } : nil)
                     }
-                    .buttonStyle(.carvisObject)
-                    .accessibilityLabel("Profile")
-                }
-                if let label = store.kind.label {
-                    SimulatedDataLabel(text: label)
-                }
-                if let problem = store.problem {
-                    ManagerProblemBanner(problem: problem,
-                                         retry: problem.isRetryable ? { Task { await store.reload() } } : nil)
-                }
-                glance
-                ManagerSectionTitle(text: "Needs attention")
-                let attention = store.overview.attention
-                if store.loaded && attention.isEmpty {
-                    CarvisCard(title: "Nothing to review", detail: "No observation is waiting for you in the open jobs.", tone: .neutral)
-                }
-                ForEach(attention.prefix(5)) { item in
-                    NavigationLink(value: ManagerRoute.observation(item.job, item.observation)) {
-                        CarvisCard(title: ObservationCopy.text(item.observation),
-                                   detail: [item.job.heading, ManagerTime.text(item.observation.createdAt)].joined(separator: " · "),
-                                   status: "Review observation", tone: .warning) { chevron }
-                    }
-                    .buttonStyle(.plain)
-                }
-                ManagerSectionTitle(text: "Active work")
-                if store.loaded && store.groups.inProgress.isEmpty {
-                    CarvisCard(title: "No job in progress", detail: "Started jobs show here.", tone: .neutral)
-                }
-                ForEach(store.groups.inProgress.prefix(5)) { job in
-                    NavigationLink(value: ManagerRoute.job(job)) { ManagerJobRow(job: job, store: store) }
-                        .buttonStyle(.plain)
-                }
-                Button("View all jobs", action: openJobs)
-                    .buttonStyle(.carvisPrimary)
-                NavigationLink(value: ManagerRoute.integrations) {
-                    CarvisCard(title: "Connected tools", detail: "What CARVIS uses for this shop", status: "Fixed list · Nothing is synchronized",
-                               tone: .neutral) { chevron }
-                }
-                .buttonStyle(.plain)
-                if store.access.canSwitchView {
-                    Button(RoleSwitchCopy.title, action: switchView)
-                        .buttonStyle(.carvisSecondary)
-                        .accessibilityHint("Choose Manage shop or My work")
+                    glance
+                    review
+                    active
+                    more
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .task { await store.reload() }
+            .task {
+                await store.reload()
+                if store.access.canListMembers, store.members == nil { await store.loadMembers() }
+            }
             .refreshable { await store.reload() }
             .navigationDestination(for: ManagerRoute.self) { route in
                 ManagerDestination(route: route, store: store, path: $path)
+                    .modifier(ZoomIn(route: route, zoom: zoom))
             }
             .navigationDestination(isPresented: showProfile) { profileScreen() }
             .navigationDestination(isPresented: showSwitch) { switchScreen() }
         }
+        .onChange(of: linkedJob.wrappedValue) { _, job in
+            guard let job else { return }
+            path = [.job(job)]
+            linkedJob.wrappedValue = nil
+        }
     }
 
-    private var subtitle: String {
-        let role = MemberRole.title(store.workspace?.role)
-        if let name = store.greetingName, !name.isEmpty { return "\(name) · \(role)" }
-        return role
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(store.shopName)
+                    .font(CarvisType.display)
+                    .foregroundStyle(CarvisColor.text)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityAddTraits(.isHeader)
+                Text("\(Greeting.text(hour: Calendar.current.component(.hour, from: Date()), name: store.greetingName)) · \(MemberRole.title(store.workspace?.role))")
+                    .font(CarvisType.detail)
+                    .foregroundStyle(CarvisColor.muted)
+            }
+            Spacer(minLength: 8)
+            Button(action: profile) { CarvisAvatar(name: avatarName, size: 44) }
+                .buttonStyle(.carvisObject)
+                .accessibilityLabel("Profile")
+        }
+        .carvisArrival(0)
     }
 
     private var glance: some View {
         let overview = store.overview
-        return HStack(spacing: 8) {
-            GlanceTile(value: overview.inProgress, label: "In progress")
-            GlanceTile(value: overview.needsReview, label: "Needs review")
-            GlanceTile(value: overview.completed, label: "Completed")
-        }
-        .opacity(store.loaded ? 1 : 0.4)
+        return CarvisStatStrip(stats: [
+            .init(id: "active", value: overview.inProgress, label: "In progress", icon: "wrench.adjustable", action: openJobs),
+            .init(id: "review", value: overview.needsReview, label: "Needs review", icon: "text.bubble", emphasis: true,
+                  action: openJobs),
+            .init(id: "done", value: overview.completed, label: "Completed", icon: "checkmark", action: openJobs),
+        ], loaded: store.loaded)
+        .carvisArrival(1)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Today at a glance")
+        .accessibilityLabel("Shop at a glance")
+    }
+
+    @ViewBuilder
+    private var review: some View {
+        let attention = store.overview.attention
+        CarvisRowGroup(title: "Needs review") {
+            if !store.loaded && store.loading {
+                CarvisSkeleton(rows: 2, label: "Loading observations")
+            } else if attention.isEmpty {
+                CarvisRow(icon: "checkmark.circle", title: "All read", detail: "No note is waiting for you.", divider: false)
+            }
+            ForEach(Array(attention.prefix(5).enumerated()), id: \.element.id) { index, item in
+                NavigationLink(value: ManagerRoute.observation(item.job, item.observation)) {
+                    ReviewRow(observation: item.observation, job: item.job, author: author(item.observation),
+                              divider: index < min(attention.count, 5) - 1)
+                }
+                .buttonStyle(.carvisRow)
+                .carvisArrival(2 + index)
+            }
+        }
+        .animation(.carvisList, value: attention.map(\.id))
+    }
+
+    @ViewBuilder
+    private var active: some View {
+        let jobs = store.groups.inProgress
+        CarvisRowGroup(title: "Active work") {
+            if store.loaded && jobs.isEmpty {
+                CarvisRow(icon: "pause.circle", title: "Nothing in progress", divider: false)
+            }
+            ForEach(Array(jobs.prefix(6).enumerated()), id: \.element.id) { index, job in
+                NavigationLink(value: ManagerRoute.job(job)) {
+                    ManagerJobRow(job: job, store: store, divider: index < min(jobs.count, 6) - 1)
+                        .carvisZoomSource(id: job.id, in: zoom)
+                }
+                .buttonStyle(.carvisRow)
+                .carvisArrival(4 + index)
+            }
+        }
+    }
+
+    private var more: some View {
+        VStack(spacing: 0) {
+            Button(action: openJobs) {
+                CarvisRow(icon: CarvisIcon.jobs, title: "All jobs", accessory: store.loaded ? .value("\(store.jobs.count)") : .chevron)
+            }
+            .buttonStyle(.carvisRow)
+            NavigationLink(value: ManagerRoute.integrations) {
+                CarvisRow(icon: CarvisIcon.tools, title: "Connected tools", accessory: .chevron,
+                          divider: store.access.canSwitchView)
+            }
+            .buttonStyle(.carvisRow)
+            if store.access.canSwitchView {
+                Button(action: switchView) {
+                    CarvisRow(icon: CarvisIcon.switchView, title: RoleSwitchCopy.title, detail: "Manage shop · My work",
+                              accessory: .chevron, divider: false)
+                }
+                .buttonStyle(.carvisRow)
+                .accessibilityHint("Choose Manage shop or My work")
+            }
+        }
+        .padding(.top, CarvisSpace.s)
+    }
+
+    private func author(_ observation: V1.Observation) -> String {
+        AssigneeText.text(observation.authorUserID, me: store.userID, members: store.members)
     }
 }
 
-private struct GlanceTile: View {
-    let value: Int
-    let label: String
+/// The job detail zooms out of the row it was opened from (iOS 18).
+private struct ZoomIn: ViewModifier {
+    let route: ManagerRoute
+    let zoom: Namespace.ID
+
+    func body(content: Content) -> some View {
+        if case .job(let job) = route {
+            content.carvisZoomDestination(id: job.id, in: zoom)
+        } else {
+            content
+        }
+    }
+}
+
+/// A technician's note waiting for review: who, their words quoted, and where.
+private struct ReviewRow: View {
+    let observation: V1.Observation
+    let job: V1.Job
+    let author: String
+    var divider = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("\(value)").font(CarvisFont.value(28)).foregroundStyle(CarvisColor.text)
-            Text(label).font(CarvisFont.caption).foregroundStyle(CarvisColor.muted)
-                .lineLimit(2).minimumScaleFactor(0.8)
+        HStack(alignment: .top, spacing: CarvisSpace.m) {
+            CarvisAvatar(name: author == "A technician" ? nil : author, size: 36)
+                .overlay(alignment: .bottomTrailing) {
+                    Circle().fill(CarvisColor.petrol).frame(width: 10, height: 10)
+                        .overlay(Circle().stroke(CarvisColor.background, lineWidth: 2))
+                }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: "“\(ObservationCopy.text(observation))”")
+                    .font(CarvisFont.ui(16, weight: .medium, relativeTo: .body))
+                    .foregroundStyle(CarvisColor.text)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text([author, job.roLabel ?? job.title, ManagerTime.short(observation.createdAt)].joined(separator: " · "))
+                    .font(CarvisType.detail)
+                    .foregroundStyle(CarvisColor.muted)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: 4)
+            Image(systemName: CarvisIcon.chevron)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(CarvisColor.muted.opacity(0.7))
+                .padding(.top, 4)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
+        .padding(.vertical, 13)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+            if divider { Rectangle().fill(CarvisColor.line.opacity(0.7)).frame(height: 0.5).padding(.leading, 52) }
+        }
         .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the note to review")
     }
 }
 
@@ -148,81 +246,150 @@ struct ManagerDestination: View {
         case .history(let vehicleID, let title):
             ServiceHistoryView(store: store, vehicleID: vehicleID, title: title)
         case .integrations:
-            IntegrationsView(client: store.client, workspaceID: store.workspace?.id, simulated: store.simulated) {
-                path.removeAll()
-            }
+            IntegrationsView(client: store.client, workspaceID: store.workspace?.id, simulated: store.simulated)
         }
     }
 }
 
 // MARK: M04 · Job list
 
-/// The Jobs tab of a manager: every job of the shop, grouped, and "Assign work".
+/// The Jobs tab of a manager: every job of the shop behind one-tap filters with counts, and a new job.
 struct ManagerJobsTab: View {
     let store: ManagerStore
     @State private var path: [ManagerRoute] = []
+    @State private var filter: ManagerJobFilter?
+    @Namespace private var zoom
 
     var body: some View {
         NavigationStack(path: $path) {
             CarvisScreen(simulated: store.simulated) {
-                CarvisScreenHeader(title: "Jobs", subtitle: "Every job in \(store.shopName)")
+                HStack(alignment: .center) {
+                    CarvisScreenHeader(title: "Jobs")
+                    if store.access.canManageJobs {
+                        NavigationLink(value: ManagerRoute.new) {
+                            Image(systemName: CarvisIcon.add)
+                                .font(.system(size: 20, weight: .semibold))
+                                .foregroundStyle(CarvisColor.white)
+                                .frame(width: 52, height: 52)
+                                .background(CarvisColor.petrol, in: Circle())
+                        }
+                        .buttonStyle(.carvisObject)
+                        .accessibilityLabel("New job")
+                        .accessibilityIdentifier("managerNewJob")
+                    }
+                }
                 if !store.access.canManageJobs {
-                    CarvisCard(title: "Jobs need a shop", detail: ManagerUnavailable.jobs(store.kind),
-                               status: ManagerUnavailable.status(store.kind), tone: .neutral)
+                    CarvisStateView(kind: .unavailable, title: "Jobs need a shop", message: ManagerUnavailable.jobs(store.kind),
+                                    icon: CarvisIcon.shop)
+                } else if let problem = store.problem, !store.loaded {
+                    CarvisStateView(kind: problem.isRetryable ? .offline : .error,
+                                    title: problem.isRetryable ? "You're offline" : "Jobs not loaded",
+                                    message: problem.message, actionTitle: problem.isRetryable ? "Try again" : nil,
+                                    action: problem.isRetryable ? { Task { await store.reload() } } : nil)
+                } else {
+                    if let problem = store.problem {
+                        ManagerProblemBanner(problem: problem, retry: problem.isRetryable ? { Task { await store.reload() } } : nil)
+                    }
+                    list
                 }
-                if let problem = store.problem {
-                    ManagerProblemBanner(problem: problem,
-                                         retry: problem.isRetryable ? { Task { await store.reload() } } : nil)
-                }
-                if !store.loaded && store.loading {
-                    ProgressView("Loading jobs").font(CarvisFont.detail)
-                }
-                if store.access.canManageJobs {
-                    NavigationLink(value: ManagerRoute.new) { Label("Assign work", systemImage: "plus") }
-                        .buttonStyle(.carvisPrimary)
-                }
-                let groups = store.groups
-                if store.loaded && store.jobs.isEmpty {
-                    CarvisCard(title: "No jobs yet", detail: "Create a job and assign it to a technician.", tone: .neutral)
-                }
-                section("In progress", groups.inProgress)
-                section("Upcoming", groups.upcoming)
-                section("Completed", groups.completed)
-                section("Cancelled", groups.cancelled)
             }
             .toolbar(.hidden, for: .navigationBar)
             .task { await store.reload() }
             .refreshable { await store.reload() }
             .navigationDestination(for: ManagerRoute.self) { route in
                 ManagerDestination(route: route, store: store, path: $path)
+                    .modifier(ZoomIn(route: route, zoom: zoom))
             }
         }
     }
 
     @ViewBuilder
-    private func section(_ title: String, _ jobs: [V1.Job]) -> some View {
-        if !jobs.isEmpty {
-            ManagerSectionTitle(text: title)
-            ForEach(jobs) { job in
-                NavigationLink(value: ManagerRoute.job(job)) { ManagerJobRow(job: job, store: store) }
-                    .buttonStyle(.plain)
+    private var list: some View {
+        let current = filter ?? ManagerJobFilter.landing(store.jobs)
+        let pills = ManagerJobFilter.allCases.map { option in
+            CarvisFilterPills<ManagerJobFilter>.Pill(value: option, title: option.title,
+                                                     count: store.loaded ? option.jobs(store.jobs, observations: store.observations).count : nil)
+        }
+        CarvisFilterPills(pills: pills, selection: Binding(get: { current }, set: { filter = $0 }))
+            .carvisArrival(0)
+        let jobs = current.jobs(store.jobs, observations: store.observations)
+        VStack(spacing: 0) {
+            if !store.loaded && store.loading {
+                CarvisSkeleton(rows: 4, label: "Loading jobs")
+            } else if store.loaded && jobs.isEmpty {
+                CarvisStateView(kind: .empty, title: emptyTitle(current), icon: current == .review ? "checkmark.circle" : CarvisIcon.empty)
             }
+            ForEach(Array(jobs.enumerated()), id: \.element.id) { index, job in
+                NavigationLink(value: ManagerRoute.job(job)) {
+                    ManagerJobRow(job: job, store: store, showStatus: current == .all || current == .review || current == .done,
+                                  divider: index < jobs.count - 1)
+                        .carvisZoomSource(id: job.id, in: zoom)
+                }
+                .buttonStyle(.carvisRow)
+                .carvisArrival(1 + index)
+            }
+        }
+        .id(current)
+        .transition(.opacity)
+        .animation(.carvisList, value: current)
+    }
+
+    private func emptyTitle(_ filter: ManagerJobFilter) -> String {
+        switch filter {
+        case .active: "Nothing in progress"
+        case .upcoming: "Nothing scheduled"
+        case .review: "Nothing to review"
+        case .done: "Nothing done yet"
+        case .all: "No jobs yet"
         }
     }
 }
 
+/// One job, open row: who is on it (initials), the title, RO and vehicle, and what needs you.
 struct ManagerJobRow: View {
     let job: V1.Job
     let store: ManagerStore
+    var showStatus = false
+    var divider = true
 
     var body: some View {
         let pending = (store.observations[job.id] ?? []).filter { !$0.isAcknowledged }.count
-        CarvisCard(title: job.heading,
-                   detail: [store.vehicle(job)?.title ?? "Vehicle in this shop's Garage", store.assignee(job)].joined(separator: " · "),
-                   status: pending > 0 ? "\(job.status.title) · \(pending == 1 ? "Observation" : "\(pending) observations") to review"
-                                       : (job.simulated ? "\(job.status.title) · Simulated" : job.status.title),
-                   tone: pending > 0 ? .warning : .neutral) { chevron }
-            .accessibilityHint("Opens the job")
+        let assignee = store.assignee(job)
+        HStack(spacing: CarvisSpace.m) {
+            if job.assigneeUserID == nil || assignee == "A technician" {
+                Image(systemName: job.assigneeUserID == nil ? "person.crop.circle.badge.questionmark" : "person.crop.circle")
+                    .font(.system(size: 22, weight: .light))
+                    .foregroundStyle(CarvisColor.muted)
+                    .frame(width: 36, height: 36)
+            } else {
+                CarvisAvatar(name: assignee == "You" ? store.greetingName ?? "You" : assignee, size: 36)
+            }
+            VStack(alignment: .leading, spacing: 3) {
+                Text(job.title)
+                    .font(CarvisType.headline)
+                    .foregroundStyle(CarvisColor.text)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text([job.roLabel, store.vehicle(job)?.title, assignee].compactMap { $0 }.joined(separator: " · "))
+                    .font(CarvisType.detail)
+                    .foregroundStyle(CarvisColor.muted)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: CarvisSpace.xs)
+            if pending > 0 {
+                CarvisStatusChip(text: pending == 1 ? "1 note" : "\(pending) notes", icon: "text.bubble.fill", tone: .neutral)
+            } else if showStatus {
+                CarvisStatusChip(text: job.status.title, tone: job.status == .completed ? .positive : .neutral)
+            }
+        }
+        .padding(.vertical, 12)
+        .frame(minHeight: 60)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+            if divider { Rectangle().fill(CarvisColor.line.opacity(0.7)).frame(height: 0.5).padding(.leading, 52) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens the job")
     }
 }
 
@@ -235,50 +402,89 @@ struct NewManagerJobView: View {
     @State private var title = ""
     @State private var reference = ""
     @State private var assignee: AssigneeChoice = .nobody
+    @FocusState private var titleFocused: Bool
 
     var body: some View {
         CarvisScreen(simulated: store.simulated) {
-            CarvisScreenHeader(title: "Assign work", subtitle: "The job is saved as scheduled. The technician starts it on a confirmed vehicle.")
-            if store.garage.vehicles.isEmpty {
-                CarvisCard(title: "No vehicles in this Garage",
-                           detail: "A job is always for one of this shop's vehicles. Switch to My work and add it in Garage first.",
-                           status: "Vehicle needed", tone: .warning)
+            CarvisScreenHeader(title: "New job")
+            if store.garage.vehicles.isEmpty, store.garage.loaded {
+                CarvisStateView(kind: .empty, title: "Add the vehicle first",
+                                message: "A job is for a vehicle in this Garage. Switch to My work to add it.", icon: CarvisIcon.vehicle)
             } else {
-                ManagerSectionTitle(text: "Vehicle")
-                ForEach(store.garage.vehicles) { vehicle in
-                    Button { vehicleID = vehicle.id } label: {
-                        CarvisCard(title: vehicle.title, detail: vehicle.summary, tone: .neutral) {
-                            Image(systemName: vehicleID == vehicle.id ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(vehicleID == vehicle.id ? CarvisColor.green : CarvisColor.muted)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(vehicleID == vehicle.id ? [.isButton, .isSelected] : .isButton)
+                VStack(alignment: .leading, spacing: 8) {
+                    FieldLabel(text: "What's the job?")
+                    TextField("Front brake service", text: $title)
+                        .font(CarvisFont.heading(22, relativeTo: .title2))
+                        .focused($titleFocused)
+                        .carvisField(focused: titleFocused)
+                    FieldLabel(text: "Repair order").padding(.top, 6)
+                    TextField("Optional", text: $reference)
+                        .font(CarvisType.numeral(17, relativeTo: .body))
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .carvisField()
                 }
-            }
-            ManagerSectionTitle(text: "Job")
-            ManagerTextField(title: "Job title, for example Front brake service", text: $title)
-            ManagerTextField(title: "Repair-order number (optional)", text: $reference)
-            ManagerSectionTitle(text: "Assign to")
-            AssigneePicker(choices: store.access.assigneeChoices(members: store.members), selection: $assignee)
-            if let note = store.access.assigneeLimitNote {
-                Text(note).font(CarvisFont.caption).foregroundStyle(CarvisColor.muted)
-            }
-            if let problem = store.create.problem {
-                ManagerProblemBanner(problem: problem, retry: nil)
-            }
-            Button(store.create.isSending ? "Saving…" : (store.create.problem?.isRetryable == true ? "Try again" : "Save job")) {
-                Task { if let result = await store.createJob(draft) { opened(result.job, result.accepted) } }
-            }
-            .buttonStyle(.carvisPrimary)
-            .disabled(draft == nil || store.create.isSending)
-            if draft == nil {
-                Text(vehicleID == nil ? "Choose the vehicle." : "A title is 1 to 120 characters; a repair-order number at most 40.")
-                    .font(CarvisFont.caption).foregroundStyle(CarvisColor.muted)
+                .carvisArrival(0)
+                CarvisRowGroup(title: "Vehicle") {
+                    ForEach(Array(store.garage.vehicles.enumerated()), id: \.element.id) { index, vehicle in
+                        Button { vehicleID = vehicle.id } label: {
+                            CarvisRow(icon: "car.side", title: vehicle.title, accessory: .selected(vehicleID == vehicle.id),
+                                      divider: index < store.garage.vehicles.count - 1)
+                        }
+                        .buttonStyle(.carvisRow)
+                    }
+                }
+                .carvisArrival(1)
+                CarvisRowGroup(title: "Assign to") {
+                    let choices = store.access.assigneeChoices(members: store.members)
+                    ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
+                        Button { assignee = choice } label: {
+                            HStack(spacing: CarvisSpace.m) {
+                                if choice.userID == nil {
+                                    Image(systemName: "person.crop.circle.badge.questionmark")
+                                        .font(.system(size: 22, weight: .light)).foregroundStyle(CarvisColor.muted)
+                                        .frame(width: 32, height: 32)
+                                } else {
+                                    CarvisAvatar(name: choice.title, size: 32)
+                                }
+                                Text(choice.title).font(CarvisType.headline).foregroundStyle(CarvisColor.text)
+                                Spacer()
+                                CarvisRowCheck(on: assignee == choice)
+                            }
+                            .padding(.vertical, 10)
+                            .frame(minHeight: 54)
+                            .contentShape(Rectangle())
+                            .overlay(alignment: .bottom) {
+                                if index < choices.count - 1 {
+                                    Rectangle().fill(CarvisColor.line.opacity(0.7)).frame(height: 0.5).padding(.leading, 48)
+                                }
+                            }
+                        }
+                        .buttonStyle(.carvisRow)
+                        .accessibilityAddTraits(assignee == choice ? [.isButton, .isSelected] : .isButton)
+                    }
+                    if let note = store.access.assigneeLimitNote {
+                        Text(note).font(CarvisType.caption).foregroundStyle(CarvisColor.muted).padding(.top, 6)
+                    }
+                }
+                .carvisArrival(2)
+                if let problem = store.create.problem {
+                    ManagerProblemBanner(problem: problem, retry: nil)
+                }
+                Button {
+                    Task { if let result = await store.createJob(draft) { opened(result.job, result.accepted) } }
+                } label: {
+                    if store.create.isSending {
+                        HStack(spacing: 10) { ProgressView().tint(CarvisColor.white); Text("Saving") }
+                    } else {
+                        Label(store.create.problem?.isRetryable == true ? "Try again" : "Save job", systemImage: "checkmark")
+                    }
+                }
+                .buttonStyle(.carvisPrimary)
+                .disabled(draft == nil || store.create.isSending)
             }
         }
-        .navigationTitle("New job")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             store.beginCreate()
@@ -296,29 +502,15 @@ struct NewManagerJobView: View {
     }
 }
 
-private struct AssigneePicker: View {
-    let choices: [AssigneeChoice]
-    @Binding var selection: AssigneeChoice
-
+/// A row's selected mark.
+struct CarvisRowCheck: View {
+    let on: Bool
     var body: some View {
-        VStack(spacing: 8) {
-            ForEach(choices) { choice in
-                Button { selection = choice } label: {
-                    HStack {
-                        Text(choice.title).font(CarvisFont.body).foregroundStyle(CarvisColor.text)
-                        Spacer()
-                        Image(systemName: selection == choice ? "checkmark.circle.fill" : "circle")
-                            .foregroundStyle(selection == choice ? CarvisColor.green : CarvisColor.muted)
-                            .accessibilityHidden(true)
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: CarvisMetrics.control)
-                    .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selection == choice ? [.isButton, .isSelected] : .isButton)
-            }
-        }
+        Image(systemName: on ? "checkmark.circle.fill" : "circle")
+            .font(.system(size: 22, weight: .regular))
+            .foregroundStyle(on ? CarvisColor.petrol : CarvisColor.line)
+            .contentTransition(.symbolEffect(.replace))
+            .accessibilityHidden(true)
     }
 }
 
@@ -327,7 +519,6 @@ private struct AssigneePicker: View {
 struct ManagerJobDetailView: View {
     @State private var model: ManagerJobModel
     @Environment(\.dismiss) private var dismiss
-    @State private var reassigning = false
     @State private var pendingChoice: AssigneeChoice?
     @State private var confirmCancel = false
 
@@ -340,46 +531,13 @@ struct ManagerJobDetailView: View {
     var body: some View {
         CarvisScreen(simulated: job.simulated) {
             if model.gone {
-                CarvisUnavailableView(title: "Job not available", message: "This job is no longer available to you.",
-                                      actionTitle: "Back to jobs") { dismiss() }
+                CarvisStateView(kind: .unavailable, title: "Job not available", message: "It may have been removed.",
+                                actionTitle: "Back to jobs", actionIcon: "chevron.left", action: { dismiss() })
             } else {
-                CarvisScreenHeader(title: job.reference.map { "RO \($0)" } ?? job.title,
-                                   subtitle: [model.vehicle?.title, job.title].compactMap { $0 }.joined(separator: " · "))
-                CarvisCard(title: model.assignee, detail: statusLine, status: job.simulated ? "Simulated data · Not for repair" : nil,
-                           tone: .neutral)
-                if let problem = model.gate.problem {
-                    ManagerProblemBanner(problem: problem, retry: model.canRetryPatch ? { Task { await model.retryPatch() } } : nil)
-                }
-                if let done = model.done {
-                    CarvisCard(title: done, status: "Saved in CARVIS")
-                }
-                if model.canReassign { assignment }
-                if job.status == .completed {
-                    CarvisCard(title: "Completion summary", detail: job.completionSummary ?? "Completed without a summary.",
-                               status: "Completed \(ManagerTime.text(job.completedAt))", tone: .positive)
-                }
-                observationsSection
-                CarvisCard(title: "External sync", detail: model.sync.detail,
-                           status: job.simulated ? "Simulated provider · No external write" : "No shop system connected", tone: .neutral)
-                NavigationLink(value: ManagerRoute.history(vehicleID: job.vehicleID, title: model.vehicle?.title ?? "This vehicle")) {
-                    CarvisCard(title: "Service history", detail: "Completed jobs on \(model.vehicle?.title ?? "this vehicle")",
-                               tone: .neutral) { chevron }
-                }
-                .buttonStyle(.plain)
-                if model.canCancel {
-                    Button("Cancel job") { confirmCancel = true }
-                        .buttonStyle(.carvisDestructive)
-                        .disabled(model.gate.isSending)
-                        .confirmationDialog("Cancel this job?", isPresented: $confirmCancel, titleVisibility: .visible) {
-                            Button("Cancel job", role: .destructive) { Task { await model.cancel() } }
-                            Button("Keep job", role: .cancel) {}
-                        } message: {
-                            Text("A cancelled job cannot be started or changed again.")
-                        }
-                }
+                content
             }
         }
-        .navigationTitle(job.reference.map { "RO \($0)" } ?? "Job")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
         .refreshable { await model.load() }
@@ -392,53 +550,152 @@ struct ManagerJobDetailView: View {
             }
             Button("Keep as it is", role: .cancel) { pendingChoice = nil }
         } message: {
-            Text(job.status == .inProgress ? "The job is in progress. The new assignee continues it on the same confirmed vehicle." : "The job stays scheduled.")
+            Text(job.status == .inProgress ? "They continue it on the same confirmed vehicle." : "The job stays scheduled.")
+        }
+        .confirmationDialog("Cancel this job?", isPresented: $confirmCancel, titleVisibility: .visible) {
+            Button("Cancel job", role: .destructive) { Task { await model.cancel() } }
+            Button("Keep job", role: .cancel) {}
+        } message: {
+            Text("A cancelled job can't be started or changed again.")
         }
     }
 
-    private var statusLine: String {
-        var parts = [job.status.title]
-        if let started = job.startedAt { parts.append("Started \(ManagerTime.text(started))") }
-        return parts.joined(separator: " · ")
+    @ViewBuilder
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if let ro = job.roLabel {
+                    Text(ro).font(CarvisType.numeral(13, relativeTo: .footnote)).foregroundStyle(CarvisColor.muted)
+                }
+                CarvisStatusChip(text: job.status.title, tone: job.status == .completed ? .positive : .neutral)
+            }
+            Text(job.title)
+                .font(CarvisType.display)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isHeader)
+                .preference(key: CarvisHeaderTitleKey.self, value: job.title)
+        }
+        .carvisArrival(0)
+        VStack(spacing: 0) {
+            CarvisRow(icon: "car.side", title: model.vehicle?.title ?? "This shop's vehicle",
+                      status: job.vehicleSnapshotID != nil ? "Confirmed for this job" : nil, tone: .positive)
+            assigneeRow
+        }
+        .carvisArrival(1)
+        JobLifecycleTrack(status: job.status).carvisArrival(2)
+        if let problem = model.gate.problem {
+            ManagerProblemBanner(problem: problem, retry: model.canRetryPatch ? { Task { await model.retryPatch() } } : nil)
+        }
+        if let done = model.done {
+            CarvisStatusLine(text: done, tone: .positive).transition(.opacity)
+        }
+        if job.status == .completed {
+            if let summary = job.completionSummary {
+                CarvisQuote(text: summary, byline: "Summary · \(ManagerTime.short(job.completedAt))")
+            } else {
+                CarvisStatusLine(text: "Completed without a summary · \(ManagerTime.short(job.completedAt))", tone: .positive)
+            }
+        }
+        notes
+        CarvisRowGroup(title: "Activity") {
+            CarvisTimeline(items: JobActivity.timeline(job: job, observations: model.observations).map(JobTimelineItem.make))
+                .padding(.top, 8)
+        }
+        VStack(spacing: 0) {
+            NavigationLink(value: ManagerRoute.history(vehicleID: job.vehicleID, title: model.vehicle?.title ?? "This vehicle")) {
+                CarvisRow(icon: "clock.arrow.circlepath", title: "Service history", detail: model.vehicle?.title, accessory: .chevron)
+            }
+            .buttonStyle(.carvisRow)
+            CarvisRow(icon: "arrow.triangle.2.circlepath", title: "Shop system",
+                      detail: job.simulated ? "Simulated · Nothing is sent" : "None connected", divider: false)
+        }
+        .padding(.top, CarvisSpace.s)
+        if model.canCancel {
+            Button(role: .destructive) { confirmCancel = true } label: {
+                Label("Cancel job", systemImage: "xmark.circle")
+            }
+            .buttonStyle(CarvisButtonStyle(kind: .quiet))
+            .foregroundStyle(CarvisColor.red)
+            .tint(CarvisColor.red)
+            .disabled(model.gate.isSending)
+            .frame(maxWidth: .infinity)
+            .padding(.top, CarvisSpace.l)
+        }
     }
 
-    private var assignment: some View {
-        VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
-            Button(reassigning ? "Close" : (job.assigneeUserID == nil ? "Assign" : "Reassign")) { reassigning.toggle() }
-                .buttonStyle(.carvisSecondary)
-                .disabled(model.gate.isSending)
-            if reassigning {
+    @ViewBuilder
+    private var assigneeRow: some View {
+        let name = model.assignee
+        let row = HStack(spacing: CarvisSpace.m) {
+            if job.assigneeUserID == nil {
+                Image(systemName: "person.crop.circle.badge.questionmark")
+                    .font(.system(size: 19)).foregroundStyle(CarvisColor.muted).frame(width: 26)
+            } else {
+                CarvisAvatar(name: name == "A technician" ? nil : name, size: 28).frame(width: 26)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).font(CarvisType.headline).foregroundStyle(CarvisColor.text)
+                if let started = job.startedAt {
+                    Text("Started \(ManagerTime.short(started))").font(CarvisType.detail).foregroundStyle(CarvisColor.muted)
+                }
+            }
+            Spacer()
+            if model.canReassign {
+                Text(job.assigneeUserID == nil ? "Assign" : "Change")
+                    .font(CarvisType.label).foregroundStyle(CarvisColor.petrol)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(CarvisColor.muted)
+            }
+        }
+        .padding(.vertical, 12)
+        .frame(minHeight: 56)
+        .contentShape(Rectangle())
+        if model.canReassign {
+            Menu {
                 ForEach(model.choices) { choice in
-                    let current = choice.userID == job.assigneeUserID
-                    Button { pendingChoice = choice; reassigning = false } label: {
-                        CarvisCard(title: choice.title, status: current ? "Current" : nil, tone: .neutral)
+                    Button {
+                        pendingChoice = choice
+                    } label: {
+                        if choice.userID == job.assigneeUserID {
+                            Label(choice.title, systemImage: "checkmark")
+                        } else {
+                            Text(choice.title)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .disabled(current || model.gate.isSending)
-                    .accessibilityAddTraits(current ? [.isButton, .isSelected] : .isButton)
+                    .disabled(choice.userID == job.assigneeUserID)
                 }
-                if let note = model.access.assigneeLimitNote {
-                    Text(note).font(CarvisFont.caption).foregroundStyle(CarvisColor.muted)
-                }
-            }
+            } label: { row }
+            .disabled(model.gate.isSending)
+            .accessibilityLabel("Assigned to \(name)")
+            .accessibilityHint("Choose who does this job")
+        } else {
+            row.accessibilityElement(children: .combine)
         }
     }
 
-    private var observationsSection: some View {
-        VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
-            ManagerSectionTitle(text: "Observations")
-            if model.observations.isEmpty {
-                CarvisCard(title: model.loading ? "Loading observations" : "No observations",
-                           detail: model.loading ? nil : "The technician's observations show here once sent.", tone: .neutral)
-            }
-            ForEach(model.observations) { observation in
-                NavigationLink(value: ManagerRoute.observation(job, observation)) {
-                    CarvisCard(title: ObservationCopy.text(observation), detail: ManagerTime.text(observation.createdAt),
-                               status: ObservationCopy.status(observation),
-                               tone: observation.isAcknowledged ? .positive : .warning) { chevron }
+    @ViewBuilder
+    private var notes: some View {
+        if !model.observations.isEmpty {
+            CarvisRowGroup(title: "Notes") {
+                ForEach(Array(model.observations.enumerated()), id: \.element.id) { index, observation in
+                    NavigationLink(value: ManagerRoute.observation(job, observation)) {
+                        HStack(alignment: .top, spacing: CarvisSpace.m) {
+                            CarvisQuote(text: ObservationCopy.text(observation),
+                                        byline: "\(observation.isAcknowledged ? "Acknowledged" : "Needs review") · \(ManagerTime.short(observation.createdAt))")
+                            Spacer(minLength: 4)
+                            Image(systemName: observation.isAcknowledged ? CarvisIcon.confirmed : CarvisIcon.chevron)
+                                .font(.system(size: observation.isAcknowledged ? 17 : 13, weight: .semibold))
+                                .foregroundStyle(observation.isAcknowledged ? CarvisColor.green : CarvisColor.muted.opacity(0.7))
+                        }
+                        .padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.carvisRow)
+                    .carvisArrival(index)
                 }
-                .buttonStyle(.plain)
             }
+        } else if model.loading {
+            CarvisSkeleton(rows: 1, label: "Loading notes")
         }
     }
 }
@@ -460,41 +717,70 @@ struct ObservationReviewView: View {
 
     private var observation: V1.Observation { model.observation(observationID) ?? initial }
     private var name: String { "ack-\(observationID)" }
+    private var author: String { AssigneeText.text(observation.authorUserID, me: model.store.userID, members: model.store.members) }
 
     var body: some View {
         CarvisScreen(simulated: observation.simulated) {
-            if observation.isAcknowledged {
-                CarvisScreenHeader(title: "Acknowledged", subtitle: "\(model.job.heading) · Manager review")
-                CarvisCard(title: "Observation reviewed",
-                           detail: [ObservationCopy.text(observation), ManagerTime.text(observation.acknowledgedAt)].joined(separator: " · "),
-                           status: "Saved to job")
-                CarvisCard(title: "Work authorization", detail: "Unchanged · Additional work not approved",
-                           status: "Acknowledging authorizes nothing", tone: .neutral)
-                Button("Back to workspace", action: backToWorkspace)
-                    .buttonStyle(.carvisSecondary)
-            } else {
-                CarvisScreenHeader(title: "Needs review", subtitle: "\(model.job.heading) · \(AssigneeText.text(observation.authorUserID, me: model.store.userID, members: model.store.members))")
-                CarvisCard(title: ObservationCopy.text(observation),
-                           detail: "Technician observation · \(ManagerTime.text(observation.createdAt))",
-                           status: "Not an AI diagnosis", tone: .neutral)
-                Text(ObservationCopy.reviewNote).font(CarvisFont.body).foregroundStyle(CarvisColor.text)
-                if let problem = model.gate.problem {
-                    ManagerProblemBanner(problem: problem,
-                                         retry: model.gate.canRetry(name) ? { Task { await model.retryAcknowledge(observation) } } : nil)
+            Group {
+                if observation.isAcknowledged {
+                    acknowledged
+                } else {
+                    review
                 }
-                if model.access.canAcknowledge {
-                    Button(model.gate.isSending ? "Acknowledging…" : "Acknowledge observation") {
-                        Task { await model.acknowledge(observation) }
-                    }
-                    .buttonStyle(.carvisPrimary)
-                    .disabled(model.gate.isSending)
-                }
-                CarvisCard(title: "Ask for details", detail: ObservationCopy.noMessaging, status: "Not available in CARVIS", tone: .neutral)
             }
+            .transition(.carvisPush())
         }
-        .navigationTitle("Observation")
+        .animation(.carvisCard, value: observation.isAcknowledged)
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
+    }
+
+    private var review: some View {
+        VStack(alignment: .leading, spacing: CarvisSpace.l) {
+            FlowHeading(title: "Needs review", context: model.job.heading)
+            HStack(alignment: .top, spacing: 12) {
+                CarvisAvatar(name: author == "A technician" ? nil : author, size: 40)
+                CarvisQuote(text: ObservationCopy.text(observation), large: true,
+                            byline: "\(author) · \(ManagerTime.short(observation.createdAt))")
+            }
+            Label("A technician's observation, not an AI diagnosis.", systemImage: "person.badge.shield.checkmark")
+                .font(CarvisType.detail).foregroundStyle(CarvisColor.muted)
+            Text("Acknowledging records that you read it. It approves no extra work. Talk it through in the shop.")
+                .font(CarvisType.body).foregroundStyle(CarvisColor.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if let problem = model.gate.problem {
+                ManagerProblemBanner(problem: problem,
+                                     retry: model.gate.canRetry(name) ? { Task { await model.retryAcknowledge(observation) } } : nil)
+            }
+            if model.access.canAcknowledge {
+                Button { Task { await model.acknowledge(observation) } } label: {
+                    if model.gate.isSending {
+                        HStack(spacing: 10) { ProgressView().tint(CarvisColor.white); Text("Acknowledging") }
+                    } else {
+                        Label("Acknowledge", systemImage: "checkmark")
+                    }
+                }
+                .buttonStyle(.carvisPrimary)
+                .disabled(model.gate.isSending)
+                .accessibilityIdentifier("acknowledge")
+            }
+        }
+    }
+
+    private var acknowledged: some View {
+        VStack(spacing: CarvisSpace.l) {
+            CarvisMoment(title: "Acknowledged", detail: [model.job.roLabel, ManagerTime.short(observation.acknowledgedAt)]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                .padding(.top, CarvisSpace.xl)
+            CarvisQuote(text: ObservationCopy.text(observation), byline: author)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            CarvisRow(icon: "checkmark.shield", title: "Work authorization", detail: "Unchanged · No extra work approved",
+                      divider: false)
+            Button(action: backToWorkspace) { Label("Back to overview", systemImage: "chevron.left") }
+                .buttonStyle(.carvisPrimary)
+                .accessibilityIdentifier("backToOverview")
+        }
     }
 }
 
@@ -511,20 +797,23 @@ struct ServiceHistoryView: View {
 
     var body: some View {
         CarvisScreen(simulated: model.jobs.contains(where: \.simulated)) {
-            CarvisScreenHeader(title: "Service history", subtitle: title)
+            FlowHeading(title: "Service history", context: title)
             if let problem = model.problem {
                 ManagerProblemBanner(problem: problem, retry: problem.isRetryable ? { Task { await model.load() } } : nil)
             }
-            if model.loaded && model.jobs.isEmpty {
-                CarvisCard(title: "No completed jobs", detail: "Completed jobs on this vehicle show here.", tone: .neutral)
-            }
-            ForEach(model.jobs) { job in
-                CarvisCard(title: job.heading, detail: job.completionSummary ?? "Completed without a summary.",
-                           status: "Completed \(ManagerTime.text(job.completedAt))\(job.simulated ? " · Simulated" : "")",
-                           tone: .positive)
+            if !model.loaded {
+                CarvisSkeleton(rows: 3, label: "Loading history")
+            } else if model.jobs.isEmpty {
+                CarvisStateView(kind: .empty, title: "No completed jobs", icon: "clock.arrow.circlepath")
+            } else {
+                CarvisTimeline(items: model.jobs.map { job in
+                    CarvisTimeline.Item(id: job.id, icon: "flag.checkered", title: job.heading,
+                                        detail: job.completionSummary ?? "No summary",
+                                        time: ManagerTime.short(job.completedAt), tone: .positive)
+                })
             }
         }
-        .navigationTitle("History")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.load() }
         .refreshable { await model.load() }
@@ -544,13 +833,14 @@ struct IntegrationsView: View {
 
     var body: some View {
         CarvisScreen(simulated: simulated) {
-            CarvisScreenHeader(title: "Connected tools", subtitle: "Sources and shop integrations for this workspace")
+            CarvisScreenHeader(title: "Connected tools")
             IntegrationsList(items: items, problem: problem) { Task { await load() } }
             if let back {
-                Button("Back to workspace", action: back).buttonStyle(.carvisSecondary)
+                Button(action: back) { Label("Back to workspace", systemImage: "chevron.left") }
+                    .buttonStyle(.carvisSecondary)
             }
         }
-        .navigationTitle("Connected tools")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
     }
@@ -578,14 +868,41 @@ struct IntegrationsList: View {
             ManagerProblemBanner(problem: problem, retry: problem.isRetryable ? retry : nil)
         }
         if let items {
-            ForEach(items.items) { item in
-                CarvisCard(title: IntegrationCopy.category(item), detail: IntegrationCopy.name(item),
-                           status: IntegrationCopy.status(item), tone: IntegrationCopy.tone(item).tone)
+            VStack(spacing: 0) {
+                ForEach(Array(items.items.enumerated()), id: \.element.id) { index, item in
+                    HStack(spacing: CarvisSpace.m) {
+                        Image(systemName: icon(IntegrationCopy.category(item)))
+                            .font(.system(size: 19)).foregroundStyle(CarvisColor.muted).frame(width: 26)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(IntegrationCopy.category(item)).font(CarvisType.headline)
+                            Text(IntegrationCopy.name(item)).font(CarvisType.detail).foregroundStyle(CarvisColor.muted)
+                        }
+                        Spacer(minLength: 6)
+                        CarvisStatusChip(text: IntegrationCopy.status(item), tone: IntegrationCopy.tone(item).tone)
+                    }
+                    .padding(.vertical, 13)
+                    .overlay(alignment: .bottom) {
+                        if index < items.items.count - 1 {
+                            Rectangle().fill(CarvisColor.line.opacity(0.7)).frame(height: 0.5).padding(.leading, 42)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .carvisArrival(index)
+                }
             }
-            Text(IntegrationCopy.footer).font(CarvisFont.caption).foregroundStyle(CarvisColor.muted)
+            Text(IntegrationCopy.footer).font(CarvisType.caption).foregroundStyle(CarvisColor.muted)
         } else if problem == nil {
-            ProgressView().frame(maxWidth: .infinity)
+            CarvisSkeleton(rows: 3, label: "Loading tools")
         }
+    }
+
+    private func icon(_ category: String) -> String {
+        let lower = category.lowercased()
+        if lower.contains("manual") || lower.contains("source") || lower.contains("repair") { return CarvisIcon.source }
+        if lower.contains("shop") || lower.contains("management") { return "building.2" }
+        if lower.contains("vin") || lower.contains("decod") { return CarvisIcon.vin }
+        if lower.contains("voice") || lower.contains("call") { return CarvisIcon.live }
+        return CarvisIcon.tools
     }
 }
 
@@ -600,112 +917,79 @@ struct RoleSwitchSheet: View {
 
     var body: some View {
         CarvisScreen(simulated: simulated) {
-            CarvisScreenHeader(title: RoleSwitchCopy.title, subtitle: [shopName, person].compactMap { $0 }.joined(separator: " · "))
-            option(.manageShop, RoleSwitchCopy.manageTitle, RoleSwitchCopy.manageDetail)
-            option(.myWork, RoleSwitchCopy.myWorkTitle, RoleSwitchCopy.myWorkDetail)
-            Text(RoleSwitchCopy.footer).font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
+            CarvisScreenHeader(title: RoleSwitchCopy.title, subtitle: shopName)
+            VStack(spacing: 10) {
+                option(.manageShop, RoleSwitchCopy.manageTitle, RoleSwitchCopy.manageDetail, CarvisIcon.shop)
+                option(.myWork, RoleSwitchCopy.myWorkTitle, RoleSwitchCopy.myWorkDetail, CarvisIcon.jobs)
+            }
+            Text("Same sign-in and role. Only this iPhone's view changes.")
+                .font(CarvisType.caption).foregroundStyle(CarvisColor.muted)
         }
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func option(_ value: ShellView, _ title: String, _ detail: String) -> some View {
-        Button {
+    private func option(_ value: ShellView, _ title: String, _ detail: String, _ icon: String) -> some View {
+        let on = view == value
+        return Button {
             view = value
             dismiss()
         } label: {
-            CarvisRow(icon: value == .manageShop ? CarvisIcon.shop : CarvisIcon.jobs, title: title, detail: detail,
-                      accessory: .selected(view == value))
-        }
-        .buttonStyle(.carvisRow)
-        .accessibilityAddTraits(view == value ? [.isButton, .isSelected] : .isButton)
-    }
-}
-
-/// "My work" for a manager: the Workspace home's own jobs (only those assigned to them), with the way back.
-struct MyWorkJobsSection: View {
-    let jobs: JobStore
-    var switchView: () -> Void
-
-    var body: some View {
-        let mine = MyWork.jobs(jobs.jobs, me: jobs.userID)
-        VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
-            ManagerSectionTitle(text: "Your assigned jobs")
-            if !jobs.isShop {
-                CarvisCard(title: "Jobs need a shop",
-                           detail: "Jobs are kept in a shop workspace. Switch to your shop from Profile to see your work.",
-                           status: "Not available in a personal workspace", tone: .neutral)
-            }
-            if let problem = jobs.problem {
-                Text(problem.message).font(CarvisFont.detail).foregroundStyle(CarvisColor.warning)
-            }
-            if jobs.loaded && mine.isEmpty {
-                CarvisCard(title: "No jobs assigned to you", detail: "Assign a job to yourself from Manage shop.", tone: .neutral)
-            }
-            ForEach(mine.prefix(8)) { job in
-                NavigationLink(value: JobRoute.job(job)) {
-                    CarvisCard(title: job.heading, detail: job.status.title, tone: .neutral) { chevron }
+            HStack(spacing: CarvisSpace.m) {
+                Image(systemName: icon)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(on ? CarvisColor.white : CarvisColor.text)
+                    .frame(width: 48, height: 48)
+                    .background(on ? CarvisColor.petrol : CarvisColor.surface2, in: Circle())
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(CarvisType.title3).foregroundStyle(CarvisColor.text)
+                    Text(detail).font(CarvisType.detail).foregroundStyle(CarvisColor.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.plain)
+                Spacer(minLength: 6)
+                CarvisRowCheck(on: on)
             }
-            if jobs.isShop {
-                Button(RoleSwitchCopy.title, action: switchView)
-                    .buttonStyle(.carvisSecondary)
-            }
+            .padding(CarvisSpace.m)
+            .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisRadius.card, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: CarvisRadius.card, style: .continuous))
         }
-        .task { await jobs.reload() }
+        .buttonStyle(.carvisObject)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 }
 
 // MARK: Small pieces
 
+/// A manager request that did not go through, as a calm notice (no amber).
 struct ManagerProblemBanner: View {
     let problem: ManagerProblem
     var retry: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(problem.message)
-                .font(CarvisFont.detail)
-                .foregroundStyle(CarvisColor.warning)
-                .fixedSize(horizontal: false, vertical: true)
-            if let retry {
-                Button("Try again", action: retry).buttonStyle(.carvisSecondary)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CarvisColor.accentSoft, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
-        .accessibilityElement(children: .contain)
+        CarvisNotice(kind: problem.isRetryable ? .offline : .error, message: problem.message,
+                     actionTitle: retry == nil ? nil : "Try again", action: retry)
     }
 }
 
 struct ManagerSectionTitle: View {
     let text: String
-    var body: some View {
-        Text(text).font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
-            .accessibilityAddTraits(.isHeader)
-            .padding(.top, 4)
-    }
+    var body: some View { CarvisSectionHeader(title: text) }
 }
 
 struct ManagerTextField: View {
     let title: String
     @Binding var text: String
     var autocapitalize = true
+    @FocusState private var focused: Bool
 
     var body: some View {
         TextField(title, text: $text)
-            .font(CarvisFont.body)
+            .font(CarvisType.body)
             .textInputAutocapitalization(autocapitalize ? .sentences : .never)
             .autocorrectionDisabled(!autocapitalize)
-            .padding(.horizontal, 16)
-            .frame(minHeight: CarvisMetrics.control)
-            .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
+            .focused($focused)
+            .carvisField(focused: focused)
     }
-}
-
-private var chevron: some View {
-    Image(systemName: "chevron.right").foregroundStyle(CarvisColor.muted).accessibilityHidden(true)
 }
 
 extension CarvisStatusToneName {
@@ -725,5 +1009,11 @@ enum ManagerTime {
         guard let stamp else { return "" }
         guard let date = V1.date(stamp) else { return stamp }
         return date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    /// "10:36 AM" today, "Dec 19, 10:36 AM" otherwise.
+    static func short(_ stamp: String?) -> String {
+        guard let stamp else { return "" }
+        return JobTime.text(stamp) ?? stamp
     }
 }

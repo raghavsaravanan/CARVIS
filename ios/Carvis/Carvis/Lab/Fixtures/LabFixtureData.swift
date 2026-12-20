@@ -102,8 +102,11 @@ nonisolated enum LabWorkspaces {
     static let shopID = LabID.make("workspace/simmotors")
     static func personalID(_ person: LabPerson) -> String { LabID.make("workspace/personal/\(person.key)") }
 
-    static let shop = LabWorkspace(id: shopID, kind: "shop", name: "SimMotors", simulated: true, demonstration: false,
-                                   createdAt: "2026-09-01T08:00:00Z")
+    /// `-CARVISLabDemoShop YES` makes SimMotors a demonstration shop, which takes invitations (for the invite flow).
+    static var shop: LabWorkspace {
+        LabWorkspace(id: shopID, kind: "shop", name: "SimMotors", simulated: true,
+                     demonstration: UserDefaults.standard.bool(forKey: "CARVISLabDemoShop"), createdAt: "2026-09-01T08:00:00Z")
+    }
 
     static func personal(_ person: LabPerson) -> LabWorkspace {
         LabWorkspace(id: personalID(person), kind: "personal", name: "Personal", simulated: true, demonstration: false,
@@ -437,52 +440,52 @@ nonisolated struct LabWorld: Equatable, Sendable {
                                                acknowledgedAt: acknowledged, simulated: true))
         }
         // The fixture shop's jobs (simmotors-shop.jobs.json), assigned to the technician.
-        job("front-brake-pads", simOne.id, "Front brake pads (simulated job)", "SIM-RO-1001", jordan.id, "completed",
+        job("front-brake-pads", simOne.id, "Front brake pads", "SIM-RO-1001", jordan.id, "completed",
             created: "2026-09-14T08:05:00Z", started: "2026-09-14T09:10:00Z", completed: "2026-09-14T11:40:00Z",
             summary: "Simulated: replaced the front brake pads, cleaned the caliper slides and road tested the car.",
             snapshot: oneSnap, version: 3)
         observe("front-pads-worn", job: "front-brake-pads", author: jordan.id,
                 "Simulated: the front pads had worn down to the wear indicator.", at: "2026-09-14T09:35:00Z",
                 acknowledged: "2026-09-14T10:02:00Z")
-        job("oil-service", simOne.id, "Oil and filter service (simulated job)", "SIM-RO-1002", jordan.id, "completed",
+        job("oil-service", simOne.id, "Oil and filter service", "SIM-RO-1002", jordan.id, "completed",
             created: "2026-10-20T07:50:00Z", started: "2026-10-20T08:15:00Z", completed: "2026-10-20T09:00:00Z",
             summary: "Simulated: changed the oil and the filter, checked the fluid levels and reset the service reminder.",
             snapshot: oneSnap, version: 3)
-        job("battery-check", simTwo.id, "Battery check (simulated job)", "SIM-RO-1003", jordan.id, "completed",
+        job("battery-check", simTwo.id, "Battery check", "SIM-RO-1003", jordan.id, "completed",
             created: "2026-11-05T13:00:00Z", started: "2026-11-05T13:20:00Z", completed: "2026-11-05T14:05:00Z",
             summary: "Simulated: tested the battery, cleaned both terminals and refitted the clamps.", snapshot: twoSnap,
             version: 3)
         observe("terminal-corrosion", job: "battery-check", author: jordan.id,
                 "Simulated: white corrosion on the negative battery terminal.", at: "2026-11-05T13:40:00Z",
                 acknowledged: "2026-11-05T13:55:00Z")
-        job("wiper-blades", simTwo.id, "Wiper blades (simulated job)", "SIM-RO-1004", jordan.id, "cancelled",
+        job("wiper-blades", simTwo.id, "Wiper blades", "SIM-RO-1004", jordan.id, "cancelled",
             created: "2026-11-20T10:00:00Z", version: 2)
-        job("front-wheel-refit", simOne.id, "Front wheel removal and refit (simulated job)", "SIM-RO-1005", jordan.id,
+        job("front-wheel-refit", simOne.id, "Front wheel removal and refit", "SIM-RO-1005", jordan.id,
             "in_progress", created: LabTime.ago(now, hours: 3), started: LabTime.ago(now, hours: 2.5), snapshot: oneSnap,
             version: 2)
         observe("wheel-nuts-loose", job: "front-wheel-refit", author: jordan.id,
                 "Simulated: the front left wheel nuts were only hand tight when the car arrived.",
                 at: LabTime.ago(now, hours: 2.25))
-        job("tyre-rotation", simTwo.id, "Tyre rotation (simulated job)", "SIM-RO-1006", jordan.id, "scheduled",
+        job("tyre-rotation", simTwo.id, "Tyre rotation", "SIM-RO-1006", jordan.id, "scheduled",
             created: LabTime.ago(now, hours: 20))
         // More of the shop, so the manager sees several technicians and every status.
-        job("brake-fluid-check", simOne.id, "Brake fluid check (simulated job)", "SIM-RO-1007", jordan.id, "scheduled",
+        job("brake-fluid-check", simOne.id, "Brake fluid check", "SIM-RO-1007", jordan.id, "scheduled",
             created: LabTime.ago(now, hours: 1))
-        job("suspension-noise", simTwo.id, "Suspension noise check (simulated job)", "SIM-RO-1008", sam.id, "in_progress",
+        job("suspension-noise", simTwo.id, "Suspension noise check", "SIM-RO-1008", sam.id, "in_progress",
             created: LabTime.ago(now, hours: 4), started: LabTime.ago(now, hours: 1.5), snapshot: twoSnap, version: 2)
         observe("rear-knock", job: "suspension-noise", author: sam.id,
                 "Simulated: a knock from the rear right over bumps.", at: LabTime.ago(now, hours: 1))
         observe("rear-bush", job: "suspension-noise", author: sam.id,
                 "Simulated: the rear right bush looks split.", at: LabTime.ago(now, minutes: 40))
-        job("cabin-filter", simThree.id, "Cabin air filter (simulated job)", nil, nil, "scheduled",
+        job("cabin-filter", simThree.id, "Cabin air filter", nil, nil, "scheduled",
             created: LabTime.ago(now, minutes: 30))
-        job("headlamp-aim", simThree.id, "Headlamp aim check (simulated job)", "SIM-RO-1009", sam.id, "completed",
+        job("headlamp-aim", simThree.id, "Headlamp aim check", "SIM-RO-1009", sam.id, "completed",
             created: LabTime.ago(now, days: 1, hours: 2), started: LabTime.ago(now, days: 1, hours: 1),
             completed: LabTime.ago(now, days: 1), summary: "Simulated: checked and adjusted both headlamps.",
             snapshot: LabID.make("snapshot/sim-three/v1"), version: 3)
         observe("headlamp-note", job: "headlamp-aim", author: sam.id, nil, at: LabTime.ago(now, days: 1, minutes: 30),
                 acknowledged: LabTime.ago(now, days: 1, minutes: 10))
-        job("pre-delivery", simThree.id, "Pre-delivery inspection (simulated job)", "SIM-RO-1010", alex.id, "scheduled",
+        job("pre-delivery", simThree.id, "Pre-delivery inspection", "SIM-RO-1010", alex.id, "scheduled",
             created: LabTime.ago(now, hours: 6))
 
         let invitations = [

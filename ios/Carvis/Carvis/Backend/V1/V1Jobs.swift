@@ -87,8 +87,19 @@ nonisolated extension V1 {
             simulated = try c.decode(Bool.self, forKey: .simulated)
         }
 
-        /// "RO 1042 · Brake service": the repair-order number only when the job has one.
-        var heading: String { reference.map { "RO \($0) · \(title)" } ?? title }
+        /// "RO 1042 · Brake service": the repair-order number only when the job has one, and "RO" said once.
+        var heading: String { roLabel.map { "\($0) · \(title)" } ?? title }
+
+        /// The repair order as shown: "RO 1042", or the reference as written when it already names itself an RO
+        /// ("SIM-RO-1005", "RO-77"), so "RO" never appears twice.
+        var roLabel: String? { V1.Job.roLabel(reference) }
+
+        static func roLabel(_ reference: String?) -> String? {
+            guard let reference = reference?.trimmingCharacters(in: .whitespaces), !reference.isEmpty else { return nil }
+            let upper = reference.uppercased()
+            let named = upper.hasPrefix("RO") || upper.contains("-RO") || upper.contains("RO-") || upper.contains("RO ")
+            return named ? reference : "RO \(reference)"
+        }
     }
 
     /// An item of `GET /v1/jobs/{id}/observations`, and the 201 of its POST.
