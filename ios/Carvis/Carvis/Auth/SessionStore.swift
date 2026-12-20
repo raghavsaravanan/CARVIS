@@ -75,7 +75,9 @@ final class SessionStore {
     }
 
     var selectedWorkspace: V1.Workspace? { workspaces.first { $0.id == selectedWorkspaceID } }
-    var role: ShellRole { ShellRole(membershipRole: selectedWorkspace?.role) }
+    var role: ShellRole {
+        ShellRole(membershipRole: selectedWorkspace?.role, isShop: selectedWorkspace?.kind == .shop)
+    }
     var needsWorkspaceChoice: Bool { phase == .signedIn && selectedWorkspace == nil }
     var needsCoverage: Bool { phase == .signedIn && selectedWorkspace != nil && !coverageAcknowledged }
     var isReady: Bool { phase == .signedIn && selectedWorkspace != nil && coverageAcknowledged }
@@ -195,6 +197,27 @@ final class SessionStore {
         onSessionEnded?()
         selectedWorkspaceID = nil
         defaults.removeObject(forKey: Self.selectionKey)
+    }
+
+    /// Reads the memberships again after creating or joining a shop (M4-10). The selection is kept while it is still
+    /// listed; nothing is selected for the user. False when the list could not be read (the old list stays).
+    @discardableResult
+    func refreshWorkspaces() async -> Bool {
+        guard phase == .signedIn else { return false }
+        do {
+            let page: V1.Page<V1.Workspace> = try await client.send(.get, "/v1/workspaces",
+                                                                     query: [URLQueryItem(name: "limit", value: "100")])
+            workspaces = page.items
+            if let selected = selectedWorkspaceID, !page.items.contains(where: { $0.id == selected }) {
+                chooseAnotherWorkspace()
+            }
+            return true
+        } catch let failure as V1.Failure {
+            await handle(failure)
+            return false
+        } catch {
+            return false
+        }
     }
 
     func acknowledgeCoverage() {
