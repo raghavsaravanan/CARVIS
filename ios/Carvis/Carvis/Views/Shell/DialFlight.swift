@@ -115,7 +115,7 @@ final class DialFlight {
     static func homeHero(in screen: CGRect) -> CGRect {
         if let frame = lastHeroFrame, frame.width > 0 { return frame }
         let size = CarvisMetrics.dial
-        return CGRect(x: screen.midX - size / 2, y: screen.minY + 253 - size / 2, width: size, height: size)
+        return CGRect(x: screen.midX - size / 2, y: screen.minY + 261 - size / 2, width: size, height: size)
     }
 
     /// Where the stage's Dial is expected before it has reported: centred, at the connecting size.

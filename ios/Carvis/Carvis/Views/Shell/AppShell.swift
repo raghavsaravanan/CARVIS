@@ -42,6 +42,8 @@ struct AppShell<Workspace: View>: View {
     @State private var barHeight: CGFloat = 60
     /// The one Dial that flies from the Home hero into the call stage.
     @State private var flight = DialFlight()
+    /// The live call's Dial pose, kept in state so a tap captured earlier (the lab tour) still sees the current call.
+    @State private var livePose: DialState?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -79,6 +81,9 @@ struct AppShell<Workspace: View>: View {
             }
         }
         .overlay { DialFlightOverlay(flight: flight) }
+        .onChange(of: call?.model, initial: true) { _, model in
+            livePose = model.map { $0.muted ? .muted : $0.state }
+        }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             keyboardShown = true
         }
@@ -100,8 +105,8 @@ struct AppShell<Workspace: View>: View {
 
     private func select(_ tab: ShellTab) {
         // Leaving a live call: the stage closes into the mini bar's orb (one Dial, never redrawn). Reduce Motion fades.
-        if selection == .call, tab != .call, let call, !reduceMotion {
-            flight.dock(pose: call.model.muted ? .muted : call.model.state) { selection = tab }
+        if selection == .call, tab != .call, let livePose, !reduceMotion {
+            flight.dock(pose: livePose) { selection = tab }
             return
         }
         selection = tab

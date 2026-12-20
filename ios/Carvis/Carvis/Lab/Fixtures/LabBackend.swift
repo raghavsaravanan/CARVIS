@@ -74,6 +74,12 @@ enum LabBackend {
         }
         if let selected = plan.selectedWorkspaceID { labDefaults.set(selected, forKey: LabSessionPlan.selectionKey) }
         for key in plan.acknowledgedCoverageKeys { labDefaults.set(true, forKey: key) }
+        // `-CARVISLabRemembered YES`: this iPhone remembers the shop from an earlier sign-in (the picker is skipped).
+        if UserDefaults.standard.bool(forKey: "CARVISLabRemembered") {
+            let me = server.current.me
+            let remembered = persona == .personal ? LabWorkspaces.personalID(me) : LabWorkspaces.shopID
+            labDefaults.set(remembered, forKey: WorkspaceMemory.key(userID: me.id))
+        }
 
         // GarageStore keeps the active vehicle in UserDefaults.standard: reset the lab people's keys only.
         let standard = UserDefaults.standard

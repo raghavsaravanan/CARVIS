@@ -251,6 +251,8 @@ private struct AccessDial: View {
     }
 
     private var target: CGRect {
+        // The hand-off flies into the Home hero even while "You're in" is still leaving with its slot.
+        if stage == .handoff && !reduceMotion { return DialFlight.homeHero(in: proxy.frame(in: .global)) }
         if let anchor { return proxy[anchor] }
         let width = proxy.size.width
         if stage == .handoff {
