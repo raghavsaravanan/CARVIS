@@ -86,7 +86,7 @@ struct CallView: View {
         .animation(.carvisSurface, value: scene.dark)
         .animation(reduceMotion ? .carvisFade : .carvisCard, value: scene.formKey)
         .animation(reduceMotion ? .carvisFade : .carvisCard, value: keyboardUp)
-        .carvisPetrolSurface(scene.dark)
+        .carvisPetrolSurface(scene.dark && !showBaySetup)  // the pushed setup screen is paper; its push keeps this view "on screen"
         .navigationDestination(for: SourceRoute.self) { route in
             SourceDetailView(evidence: route.evidence, simulated: route.simulated)
         }
