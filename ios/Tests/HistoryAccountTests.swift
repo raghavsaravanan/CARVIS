@@ -85,6 +85,8 @@ struct HistoryAccountTests {
         check(ExportDocument.isComplete(Data(#"{"exported_at":"2026-12-19T10:00:00Z","profile":{},"workspaces":[]}"#.utf8)), "export")
         check(!ExportDocument.isComplete(Data(#"{"exported_at":"2026"#.utf8)) && !ExportDocument.isComplete(Data("[]".utf8)),
               "a partial export is refused")
+        check(!ExportDocument.isComplete(Data(#"{"profile":{},"workspaces":[]}"#.utf8))
+              && !ExportDocument.isComplete(Data(#"{"error":{"code":"server_error"}}"#.utf8)), "not the export document")
 
         // MARK: Requests
 
