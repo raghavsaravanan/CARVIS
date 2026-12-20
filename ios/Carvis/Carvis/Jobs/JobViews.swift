@@ -33,7 +33,7 @@ struct JobsListView: View {
                                       .init(value: Filter.closed, title: "Done", count: store.closedJobs.count)],
                               selection: $filter)
             if let problem = store.problem {
-                CarvisNotice(kind: problem.isRetryable ? .offline : .error, message: problem.message,
+                CarvisNotice(kind: problem.message.contains("offline") ? .offline : .error, message: problem.message,
                              actionTitle: problem.isRetryable ? "Try again" : nil,
                              action: problem.isRetryable ? { Task { await store.reload() } } : nil)
             }
@@ -103,7 +103,7 @@ struct NewJobView: View {
                 }
                 .carvisArrival(1)
                 if let problem = store.create.problem {
-                    CarvisNotice(kind: problem.isRetryable ? .offline : .error, message: problem.message)
+                    CarvisNotice(kind: problem.message.contains("offline") ? .offline : .error, message: problem.message)
                 }
                 Button {
                     Task { if let result = await store.createJob(draftBody) { opened(result.job, result.accepted) } }
@@ -242,7 +242,7 @@ struct JobDetailView: View {
         if let problem = machine.problem {
             let retry: (() -> Void)? = machine.canRetry ? { Task { await model.retry() } } : nil
             let reconfirm: (() -> Void)? = problem.next == .reconfirmVehicle ? { confirmVehicle() } : nil
-            CarvisNotice(kind: problem.isRetryable ? .offline : .error, message: problem.message,
+            CarvisNotice(kind: problem.message.contains("offline") ? .offline : .error, message: problem.message,
                          actionTitle: retry == nil ? nil : "Try again", action: retry,
                          secondaryTitle: reconfirm == nil ? nil : "Confirm vehicle", secondary: reconfirm)
         }
@@ -619,7 +619,7 @@ struct JobNoteScreen: View {
                 .foregroundStyle(CarvisColor.muted)
                 .fixedSize(horizontal: false, vertical: true)
             if let problem = machine.problem {
-                CarvisNotice(kind: problem.isRetryable ? .offline : .error, message: problem.message,
+                CarvisNotice(kind: problem.message.contains("offline") ? .offline : .error, message: problem.message,
                              actionTitle: machine.canRetry ? "Try again" : nil,
                              action: machine.canRetry ? { Task { await model.retry() } } : nil)
             }
@@ -801,7 +801,7 @@ struct JobFinishScreen: View {
                           detail: model.job.simulated ? "Simulated · Nothing is sent" : "None connected", divider: false)
             }
             if let problem = machine.problem {
-                CarvisNotice(kind: problem.isRetryable ? .offline : .error, message: problem.message,
+                CarvisNotice(kind: problem.message.contains("offline") ? .offline : .error, message: problem.message,
                              actionTitle: machine.canRetry ? "Try again" : nil,
                              action: machine.canRetry ? { Task { await model.retry() } } : nil)
             }

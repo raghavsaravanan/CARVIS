@@ -7,6 +7,8 @@ import SwiftUI
 /// The dial gives way to the cards as they grow (228 → 185 → 132 points).
 /// Presentational only: the Design Lab drives it from a script; the real call will drive it later.
 struct LiveCallStage: View {
+    /// The shell's floating tab bar: the controls sit above it (0 outside the shell, as in the Design Lab).
+    @Environment(\.carvisBarInset) private var barInset
     /// A state shown instead of the script's (muted, or the lab's dial showcase).
     struct Override: Equatable {
         var dial: DialState
@@ -74,7 +76,7 @@ struct LiveCallStage: View {
             .arrival(arrived, order: 2)
         }
         .padding(.horizontal, CarvisMetrics.inset)
-        .padding(.bottom, 8)
+        .padding(.bottom, 8 + barInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background((dark ? CarvisColor.petrol : CarvisColor.background).ignoresSafeArea())
         .background {

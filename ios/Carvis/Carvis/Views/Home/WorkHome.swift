@@ -379,7 +379,7 @@ struct WorkHome: View {
         CarvisSectionHeader(title: switchView == nil ? "Your work today" : "Your assigned jobs")
             .carvisArrival(3)
         if let problem = jobs.problem {
-            CarvisStateView(kind: problem.isRetryable ? .offline : .error, title: "Jobs not loaded",
+            CarvisStateView(kind: problem.message.contains("offline") ? .offline : .error, title: "Jobs not loaded",
                             message: problem.message, actionTitle: problem.isRetryable ? "Try again" : nil,
                             action: problem.isRetryable ? { Task { await jobs.reload() } } : nil)
         } else if !jobs.loaded && jobs.loading {

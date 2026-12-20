@@ -84,7 +84,10 @@ struct TeamView: View {
             }
             if let members = store.members {
                 let ordered = TeamRoster.ordered(members, me: store.userID)
-                CarvisRowGroup(title: ordered.count == 1 ? "1 member" : "\(ordered.count) members") {
+                CarvisRowGroup(title: ordered.count == 1 ? "1 member" : (ordered.isEmpty ? "Members" : "\(ordered.count) members")) {
+                    if ordered.isEmpty {
+                        CarvisRow(icon: "person.2", title: "No members listed", divider: false)
+                    }
                     ForEach(Array(ordered.enumerated()), id: \.element.id) { index, member in
                         MemberRow(member: member, isMe: member.userID == store.userID, divider: index < ordered.count - 1)
                             .carvisArrival(index)

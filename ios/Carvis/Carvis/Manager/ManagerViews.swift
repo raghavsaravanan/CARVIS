@@ -34,8 +34,9 @@ struct ManagerHomeView: View {
             CarvisScreen(simulated: store.simulated) {
                 header
                 if let problem = store.problem, !store.loaded {
-                    CarvisStateView(kind: problem.isRetryable ? .offline : .error,
-                                    title: problem.isRetryable ? "You're offline" : "Shop not loaded",
+                    let offline = problem.message.contains("offline")
+                    CarvisStateView(kind: offline ? .offline : .error,
+                                    title: offline ? "You're offline" : "Shop not loaded",
                                     message: problem.message, actionTitle: problem.isRetryable ? "Try again" : nil,
                                     action: problem.isRetryable ? { Task { await store.reload() } } : nil)
                 } else {
@@ -285,8 +286,8 @@ struct ManagerJobsTab: View {
                     CarvisStateView(kind: .unavailable, title: "Jobs need a shop", message: ManagerUnavailable.jobs(store.kind),
                                     icon: CarvisIcon.shop)
                 } else if let problem = store.problem, !store.loaded {
-                    CarvisStateView(kind: problem.isRetryable ? .offline : .error,
-                                    title: problem.isRetryable ? "You're offline" : "Jobs not loaded",
+                    CarvisStateView(kind: problem.message.contains("offline") ? .offline : .error,
+                                    title: problem.message.contains("offline") ? "You’re offline" : "Jobs not loaded",
                                     message: problem.message, actionTitle: problem.isRetryable ? "Try again" : nil,
                                     action: problem.isRetryable ? { Task { await store.reload() } } : nil)
                 } else {
@@ -979,7 +980,7 @@ struct ManagerProblemBanner: View {
     var retry: (() -> Void)?
 
     var body: some View {
-        CarvisNotice(kind: problem.isRetryable ? .offline : .error, message: problem.message,
+        CarvisNotice(kind: problem.message.contains("offline") ? .offline : .error, message: problem.message,
                      actionTitle: retry == nil ? nil : "Try again", action: retry)
     }
 }
