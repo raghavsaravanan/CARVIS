@@ -27,6 +27,8 @@ final class DictationRecognizer {
     private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
     private let engine = AVAudioEngine()
     private let box = DictationRequestBox()
+    /// The input's loudness for the dictation Dial (J8).
+    let meter = MicLevelMeter()
     private let starter = CaptureStarter()
     private var task: SFSpeechRecognitionTask?
     private var taskID = 0
@@ -114,7 +116,8 @@ final class DictationRecognizer {
             let node = engine.inputNode
             let format = node.outputFormat(forBus: 0)
             guard format.sampleRate > 0 else { throw Failure.noMicrophone }
-            Self.installTap(on: node, format: format, box: box)
+            meter.reset()
+            Self.installTap(on: node, format: format, box: box, meter: meter)
             engine.prepare()
             try engine.start()
         } catch {
@@ -259,8 +262,14 @@ final class DictationRecognizer {
 
     // MARK: Off the main actor (audio and speech threads)
 
-    private nonisolated static func installTap(on input: AVAudioInputNode, format: AVAudioFormat, box: DictationRequestBox) {
+    private nonisolated static func installTap(on input: AVAudioInputNode, format: AVAudioFormat, box: DictationRequestBox,
+                                               meter: MicLevelMeter) {
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+            // One number per buffer for the Dial's rays (J8); the samples themselves are not kept.
+            if let channel = buffer.floatChannelData?[0] {
+                let samples = UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength))
+                meter.push(level: MicLevel.level(rms: MicLevel.rms(samples)))
+            }
             box.append(buffer)   // straight to the recognizer; never copied or kept
         }
     }

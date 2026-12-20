@@ -32,6 +32,8 @@ final class DictationController: DraftInput {
 
     let source: DraftSource = .dictated
     var isAvailable: Bool { machine.isAvailable }
+    /// The microphone's smoothed loudness while dictating, read by the Dial at draw time.
+    var micLevel: MicLevelMeter { recognizer.meter }
     var state: DictationState { machine.state }
 
     @ObservationIgnored private let assistant: CarvisConversationCoordinator

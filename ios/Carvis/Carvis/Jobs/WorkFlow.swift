@@ -62,11 +62,16 @@ nonisolated enum DictationFace: Equatable, Sendable {
     /// One short line under the title; nil when the title says it all.
     var detail: String? {
         switch self {
-        case .ready: "On this iPhone only"
+        case .ready: nil
         case .listening: "Tap the dial when you're done"
         case .unavailable(let message, _): message
         case .starting, .finishing, .elsewhere: nil
         }
+    }
+
+    /// The technician stopped talking: a live face ended in `ready`. The words heard become the read-back (J1).
+    static func finishedSpeaking(from old: DictationFace, to new: DictationFace) -> Bool {
+        old.isLive && new == .ready
     }
 
     /// The dial can be tapped: to start, to stop, or to try again.

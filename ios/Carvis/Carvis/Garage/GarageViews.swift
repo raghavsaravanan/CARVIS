@@ -255,6 +255,7 @@ struct AddVehicleView: View {
     @State private var make = ""
     @State private var model = ""
     @State private var decoding = false
+    @State private var scanning = false
     @FocusState private var focus: Field?
     enum Field { case vin, year, make, model }
 
@@ -272,29 +273,43 @@ struct AddVehicleView: View {
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear { focus = .vin }
         .onDisappear { store.clearNotice() }
+        .fullScreenCover(isPresented: $scanning) {
+            VINScannerView { scanned in
+                // Read with the camera: straight on to the decode, which the technician reviews before saving.
+                vin = scanned
+                Task { await decode() }
+            }
+        }
         #if DEBUG
         .task { await LabScreens.fillVIN(into: $vin) }
+        .onAppear { if LabScreens.scanSimulated { scanning = true } }
         .onAppear { if LabScreens.screen == "garage-manual" { mode = .manual; focus = nil } }
         #endif
     }
 
     private var vinEntry: some View {
         VStack(alignment: .leading, spacing: CarvisSpace.m) {
+            // The camera reads it; typing is the fallback (R1).
+            Button { focus = nil; scanning = true } label: {
+                Label("Scan VIN", systemImage: "viewfinder")
+            }
+            .buttonStyle(VehicleDraft.normalizedVIN(vin).isEmpty ? .carvisPrimary : .carvisSecondary)
+            .accessibilityHint("Reads the VIN with the camera, on this iPhone")
+            .accessibilityIdentifier("garageScanVIN")
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     Label("VIN", systemImage: CarvisIcon.vin)
                         .font(CarvisType.label)
                         .foregroundStyle(CarvisColor.muted)
                     Spacer()
-                    Text("\(VehicleDraft.normalizedVIN(vin).count)/17")
+                        Text("\(VehicleDraft.normalizedVIN(vin).count)/17")
                         .font(CarvisFont.value(13, relativeTo: .footnote))
                         .foregroundStyle(VehicleDraft.isPlausibleVIN(vin) ? CarvisColor.green : CarvisColor.muted)
                         .contentTransition(.numericText())
                         .animation(.carvisNumber, value: vin)
                 }
-                TextField("17 characters", text: Binding(get: { vin }, set: { vin = String($0.uppercased().prefix(20)) }))
+                TextField("Or type the 17 characters", text: Binding(get: { vin }, set: { vin = String($0.uppercased().prefix(20)) }))
                     .font(CarvisFont.value(20, relativeTo: .title3))
                     .textInputAutocapitalization(.characters)
                     .autocorrectionDisabled()
@@ -303,7 +318,14 @@ struct AddVehicleView: View {
                     .onSubmit { Task { await decode() } }
                     .carvisField(focused: focus == .vin)
                     .accessibilityIdentifier("garageVIN")
+                if checkDigitOff {
+                    Label("Check digit doesn't match · Check each character", systemImage: "exclamationmark.circle")
+                        .font(CarvisType.caption)
+                        .foregroundStyle(CarvisColor.muted)
+                        .transition(.opacity)
+                }
             }
+            .animation(.carvisStatus, value: checkDigitOff)
             Button { Task { await decode() } } label: {
                 if decoding {
                     HStack(spacing: 10) { ProgressView().tint(CarvisColor.white); Text("Decoding") }
@@ -311,12 +333,16 @@ struct AddVehicleView: View {
                     Label("Decode VIN", systemImage: CarvisIcon.forward).labelStyle(TrailingIcon())
                 }
             }
-            .buttonStyle(.carvisPrimary)
+            .buttonStyle(VehicleDraft.isPlausibleVIN(vin) ? .carvisPrimary : .carvisSecondary)
             .disabled(!VehicleDraft.isPlausibleVIN(vin) || decoding)
-            Text("You review what the VIN says before it is saved.")
-                .font(CarvisType.caption)
-                .foregroundStyle(CarvisColor.muted)
         }
+    }
+
+    /// A full VIN whose position 9 does not match: said quietly, never blocking (VINs from outside North America need
+    /// not carry the check digit; the server decides).
+    private var checkDigitOff: Bool {
+        let normalized = VehicleDraft.normalizedVIN(vin)
+        return VehicleDraft.isPlausibleVIN(normalized) && !VINCheck.isValid(normalized)
     }
 
     private var manualEntry: some View {
@@ -683,8 +709,9 @@ struct ConfirmVehicleView: View {
     }
 }
 
-/// A capsule you hold for 0.55 s: petrol fills it from the leading edge, a light tick on touch-down, the action at the
-/// end. Let go early and it drains back. VoiceOver's activation confirms at once (a double tap is already deliberate).
+/// The primary action of a consequential confirmation (J3): a petrol capsule you hold for 0.55 s. A light sweeps across
+/// it from the leading edge, a light tick on touch-down, the action at the end; it turns green when done. Let go early
+/// and it drains back. VoiceOver's activation confirms at once (a double tap is already deliberate).
 struct HoldToConfirm: View {
     let title: String
     let busyTitle: String
@@ -706,12 +733,13 @@ struct HoldToConfirm: View {
 
     var body: some View {
         ZStack(alignment: .leading) {
-            Capsule().fill(CarvisColor.surface2)
+            Capsule().fill(done ? CarvisColor.green : CarvisColor.petrol)
+                .animation(.carvisStatus, value: done)
             GeometryReader { geometry in
                 Capsule()
-                    .fill(done ? CarvisColor.green : CarvisColor.petrol)
-                    .frame(width: max(geometry.size.height, geometry.size.width * (done || busy ? 1 : progress)))
-                    .opacity(progress > 0 || busy || done ? 1 : 0)
+                    .fill(CarvisColor.white.opacity(0.2))
+                    .frame(width: max(geometry.size.height, geometry.size.width * progress))
+                    .opacity(progress > 0 && !busy && !done ? 1 : 0)
             }
             HStack(spacing: 10) {
                 Spacer()
@@ -727,7 +755,7 @@ struct HoldToConfirm: View {
                     .contentTransition(.opacity)
                 Spacer()
             }
-            .foregroundStyle(progress > 0.5 || busy || done ? CarvisColor.white : CarvisColor.text)
+            .foregroundStyle(CarvisColor.white)
         }
         .frame(height: CarvisMetrics.control)
         .opacity(isEnabled ? 1 : 0.45)
@@ -746,7 +774,7 @@ struct HoldToConfirm: View {
         .sensoryFeedback(.impact(weight: .light), trigger: holding) { _, new in new }
         .sensoryFeedback(.success, trigger: done) { _, new in new }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(done ? doneTitle : "Confirm vehicle")
+        .accessibilityLabel(done ? doneTitle : (busy ? busyTitle : title))
         .accessibilityAddTraits(.isButton)
         .accessibilityAction { if !busy && !done { action() } }
     }

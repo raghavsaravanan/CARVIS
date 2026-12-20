@@ -563,13 +563,17 @@ private struct SolidTopEdge: ViewModifier {
 /// away (a large title that collapses), so the title never shows twice; the back button is the system's.
 struct CarvisScreen<Content: View>: View {
     var simulated = false
+    /// Bumping it scrolls back to the top (a screen coming back to show what changed).
+    var scrollTop = 0
     @ViewBuilder var content: () -> Content
     @State private var headerTitle: String?
     @State private var collapsed = false
     @Environment(\.carvisBarInset) private var barInset
 
     var body: some View {
+        ScrollViewReader { reader in
         ScrollView {
+            Color.clear.frame(height: 0).id("carvisScreenTop")
             VStack(alignment: .leading, spacing: CarvisMetrics.gap) {
                 content()
             }
@@ -578,6 +582,10 @@ struct CarvisScreen<Content: View>: View {
             .padding(.bottom, 28)
             .frame(maxWidth: 640, alignment: .leading)
             .frame(maxWidth: .infinity)
+        }
+        .onChange(of: scrollTop) { _, _ in
+            withAnimation(.carvisCard) { reader.scrollTo("carvisScreenTop", anchor: .top) }
+        }
         }
         .scrollDismissesKeyboard(.interactively)
         .background(CarvisColor.background.ignoresSafeArea())

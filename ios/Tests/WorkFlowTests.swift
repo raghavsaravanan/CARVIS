@@ -60,7 +60,12 @@ struct WorkFlowTests {
         check(!DictationFace.elsewhere.tappable && !DictationFace.finishing.tappable, "busy faces can't be tapped")
         check(DictationFace.ready.tappable && DictationFace.listening.tappable, "ready and listening can be tapped")
         check(DictationFace.listening.isLive && DictationFace.starting.isLive && !DictationFace.ready.isLive, "live faces")
-        check(DictationFace.ready.title == "Tap to dictate" && DictationFace.ready.detail == "On this iPhone only", "ready copy")
+        check(DictationFace.ready.title == "Tap to dictate" && DictationFace.ready.detail == nil, "ready copy: the title alone")
+        check(DictationFace.finishedSpeaking(from: .listening, to: .ready), "stopped talking: read back")
+        check(DictationFace.finishedSpeaking(from: .finishing, to: .ready), "finished: read back")
+        check(!DictationFace.finishedSpeaking(from: .ready, to: .ready), "nothing said: no read-back")
+        check(!DictationFace.finishedSpeaking(from: .listening, to: .elsewhere), "mic taken: no read-back")
+        check(!DictationFace.finishedSpeaking(from: .listening, to: .unavailable(message: "x", canRetry: true)), "failed: no read-back")
 
         // The next job after a completion: mine only, in progress first, then the oldest scheduled.
         let done = job("done", "in_progress")

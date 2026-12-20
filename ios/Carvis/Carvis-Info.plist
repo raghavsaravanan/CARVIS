@@ -52,7 +52,7 @@
 		<string>_bonjour._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>CARVIS sees through your Meta glasses. The iPhone camera stays off, but the calling library requires this entry.</string>
+	<string>CARVIS uses the iPhone camera only when you tap Scan VIN, to read the VIN on this iPhone. No image is saved or sent. With Meta glasses connected, CARVIS can also see through them.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>CARVIS uses your local network to reach your glasses and the CARVIS server.</string>
 	<key>NSMicrophoneUsageDescription</key>

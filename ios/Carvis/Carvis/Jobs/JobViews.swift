@@ -185,6 +185,11 @@ struct JobDetailView: View {
     @State private var noting = false
     @State private var finishing = false
     @State private var confirmingVehicle: V1.Vehicle?
+    /// Back from a note: the screen returns to its top and the new note glows once (J7).
+    @State private var scrollTop = 0
+    @State private var freshNote: String?
+    @State private var notesBefore = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(store: JobStore, job: V1.Job, openGarage: @escaping () -> Void) {
         _model = State(initialValue: store.detail(for: job))
@@ -207,6 +212,17 @@ struct JobDetailView: View {
                 if done == .started { MomentCues.play(.saved) }
             }
             .navigationDestination(isPresented: $noting) { JobNoteScreen(model: model) }
+            .onChange(of: noting) { _, open in
+                if open { notesBefore = model.observations.count; return }
+                guard model.observations.count > notesBefore, let newest = model.observations.last else { return }
+                scrollTop += 1
+                Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(0.45))
+                    withAnimation(.carvisStatus) { freshNote = newest.id }
+                    try? await Task.sleep(for: .seconds(1.6))
+                    withAnimation(.easeOut(duration: 0.6)) { freshNote = nil }
+                }
+            }
             .navigationDestination(isPresented: $finishing) { JobFinishScreen(model: model, store: store) }
             .navigationDestination(item: $confirmingVehicle) { vehicle in confirmScreen(vehicle) }
     }
@@ -217,7 +233,7 @@ struct JobDetailView: View {
     }
 
     private var screen: some View {
-        CarvisScreen(simulated: job.simulated) {
+        CarvisScreen(simulated: job.simulated, scrollTop: scrollTop) {
             if model.gone {
                 CarvisStateView(kind: .unavailable, title: "Job not available",
                                 message: "It may have been reassigned or removed.",
@@ -326,9 +342,6 @@ struct JobDetailView: View {
                 .buttonStyle(.carvisPrimary)
                 .disabled(machine.isSending)
                 .accessibilityIdentifier("jobStart")
-                Text("The vehicle stays selected while you work.")
-                    .font(CarvisType.detail)
-                    .foregroundStyle(CarvisColor.muted)
             }
         case .needsConfirmation(let reason):
             CarvisNotice(kind: .info, message: reason, actionTitle: "Confirm vehicle", actionIcon: "checkmark.seal",
@@ -347,7 +360,7 @@ struct JobDetailView: View {
     private var workSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             if machine.done == .started {
-                CarvisStatusLine(text: "Started · CARVIS has this vehicle", tone: .positive)
+                CarvisStatusLine(text: "Started", tone: .positive)
                     .transition(.opacity)
             }
             Button(action: talk) {
@@ -355,15 +368,18 @@ struct JobDetailView: View {
             }
             .buttonStyle(.carvisPrimary)
             .accessibilityHint("Opens the call with this job's vehicle")
-            let tiles = typeSize.isAccessibilitySize
+            // Two icon pills, not tiles (J2): the Dial-marked talk above is the one primary.
+            let pills = typeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-            tiles {
+            pills {
                 if model.isAssignee {
-                    CarvisActionTile(title: "Add note", icon: "mic") { noting = true }
+                    Button { noting = true } label: { Label("Add note", systemImage: "mic") }
+                        .buttonStyle(.carvisSecondary)
                         .accessibilityIdentifier("jobAddNote")
-                        .accessibilityHint("Dictate or type what you found. You check it before it's sent.")
+                        .accessibilityHint("Dictate what you found. You see it before it's sent.")
                 }
-                CarvisActionTile(title: "Finish job", icon: "flag.checkered") { finishing = true }
+                Button { finishing = true } label: { Label("Finish", systemImage: "flag.checkered") }
+                    .buttonStyle(.carvisSecondary)
                     .accessibilityIdentifier("jobFinish")
             }
             if !model.isAssignee {
@@ -397,6 +413,12 @@ struct JobDetailView: View {
                         CarvisQuote(text: ObservationCopy.text(observation),
                                     byline: [NoteStatus.text(observation), JobTime.text(observation.createdAt)]
                                         .compactMap { $0 }.joined(separator: " · "))
+                            .padding(.vertical, 6)
+                            .padding(.horizontal, 8)
+                            .background(CarvisColor.petrol.opacity(freshNote == observation.id ? 0.1 : 0),
+                                        in: RoundedRectangle(cornerRadius: CarvisRadius.small, style: .continuous))
+                            .scaleEffect(freshNote == observation.id && !reduceMotion ? 1.015 : 1, anchor: .leading)
+                            .padding(.horizontal, -8)
                             .carvisArrival(index)
                     }
                 }
@@ -491,17 +513,23 @@ struct JobLifecycleTrack: View {
     }
 }
 
-// MARK: T08–T09 · A note: dictate, check, send for review
+// MARK: T08–T09 · A note: dictate, see it, send for review (one screen)
 
+/// Add a note in one place (J1): tap the Dial and talk, the words land as you speak, and when you stop the same words
+/// become the read-back with one Send. The contract's rule holds on this screen: what is sent is exactly the text shown
+/// (the read-back, ADR-0012 "Exact read-back"), any edit needs a new confirmation, and nothing is sent without the tap or
+/// a "confirm" in the window the technician opens.
 struct JobNoteScreen: View {
     let model: JobDetailModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(DictationController.self) private var dictation
     @State private var draft = JobDraft()
     @State private var base = ""
     @State private var screenID = UUID()
     @State private var sent = false
-    @State private var pulse = WordPulse()
+    @State private var typingMode = false
     @FocusState private var typing: Bool
     #if DEBUG
     @State private var lab = LabDictation(key: "CARVISLabDictate")
@@ -514,15 +542,13 @@ struct JobNoteScreen: View {
             Group {
                 if sent {
                     sentView
-                } else if let text = reviewText {
-                    review(text)
+                        .transition(.carvisPush())
                 } else {
-                    compose
+                    note
                 }
             }
-            .transition(.carvisPush())
         }
-        .animation(.carvisPush, value: stage)
+        .animation(.carvisPush, value: sent)
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(sent)
@@ -537,7 +563,13 @@ struct JobNoteScreen: View {
         .onChange(of: dictation.fill) { _, fill in
             guard let fill, fill.target == .observation else { return }
             draft = JobDraft(text: DictationText.merge(base: base, heard: fill.text), source: .dictated)
-            pulse.bump()
+        }
+        .onChange(of: face) { old, new in
+            // Stopped talking: the words just heard become the read-back, on this screen.
+            if DictationFace.finishedSpeaking(from: old, to: new) { review() }
+        }
+        .onChange(of: typing) { _, focused in
+            if !focused, typingMode { review() }
         }
         .onChange(of: dictation.confirmation) { _, confirmation in
             guard let confirmation, confirmation.readBack == machine.readBack, confirmation.readBack.kind == .observation else { return }
@@ -557,8 +589,6 @@ struct JobNoteScreen: View {
         }
     }
 
-    private var stage: Int { sent ? 2 : (reviewText == nil ? 0 : 1) }
-
     private var face: DictationFace {
         #if DEBUG
         if lab.active { return lab.face ?? .ready }
@@ -566,85 +596,130 @@ struct JobNoteScreen: View {
         return DictationFace.of(dictation.state, target: .observation)
     }
 
-    private var stored: String? { JobText.stored(draft.text, limit: JobText.observationLimit) }
+    private var level: (Date) -> Double {
+        #if DEBUG
+        if lab.active { return lab.level }
+        #endif
+        let meter = dictation.micLevel
+        return { meter.level(at: $0) }
+    }
 
-    private var compose: some View {
+    private var note: some View {
         VStack(alignment: .leading, spacing: CarvisSpace.l) {
             FlowHeading(title: "Add a note", context: model.job.heading)
-            DictationDial(face: face, pulse: pulse, hasText: !draft.text.isEmpty) { toggleDictation() }
+            DictationDial(face: reviewText == nil ? face : .ready, level: level,
+                          readyTitle: "Tap to dictate", hasText: !draft.text.isEmpty) { dialTapped() }
                 .frame(maxWidth: .infinity)
-            CarvisTextArea(placeholder: "Or type what you found", text: Binding(get: { draft.text }, set: {
-                draft = JobDraft(text: $0, source: .typed)
-            }), limit: JobText.observationLimit, focus: $typing)
-            .disabled(face.isLive)
+            words
+            if let reviewText {
+                send(reviewText)
+                    .transition(.carvisRise(reduceMotion: reduceMotion))
+            } else if !typingMode && draft.text.isEmpty && !face.isLive {
+                Button { startTyping() } label: { Label("Type instead", systemImage: CarvisIcon.keyboard) }
+                    .buttonStyle(.carvisQuiet)
+                    .frame(maxWidth: .infinity)
+            }
             if let refusal = dictation.machine.refusal, refusal != .noReadBack {
                 CarvisNotice(kind: .info, message: refusal.message)
             }
-            Button(action: startReview) { Label("Check note", systemImage: "text.magnifyingglass") }
-                .buttonStyle(.carvisPrimary)
-                .disabled(stored == nil || machine.isSending || face.isLive)
-                .accessibilityIdentifier("noteReview")
+        }
+        .animation(reduceMotion ? .carvisFade : .carvisCard, value: reviewText)
+        .animation(reduceMotion ? .carvisFade : .carvisCard, value: typingMode)
+    }
+
+    /// The words: typed in the field, or dictated as a large quote that fills in as you speak. Once read back, the quote
+    /// is exactly what will be stored.
+    @ViewBuilder
+    private var words: some View {
+        if typingMode && reviewText == nil {
+            CarvisTextArea(placeholder: "What you found", text: Binding(get: { draft.text }, set: {
+                draft = JobDraft(text: $0, source: .typed)
+            }), limit: JobText.observationLimit, focus: $typing)
+        } else if let text = reviewText ?? (draft.text.isEmpty ? nil : draft.text) {
+            CarvisQuote(text: text, large: true,
+                        byline: reviewText != nil ? "Sent exactly as shown" : nil)
+                .contentTransition(.opacity)
+                .animation(.carvisStatus, value: text)
+                .accessibilityAddTraits(face.isLive ? .updatesFrequently : [])
+                .accessibilityIdentifier("noteText")
         }
     }
 
-    private func toggleDictation() {
+    private func send(_ text: String) -> some View {
+        VStack(spacing: 10) {
+            if let problem = machine.problem {
+                CarvisNotice(kind: problem.message.contains("offline") ? .offline : .error, message: problem.message,
+                             actionTitle: machine.canRetry ? "Try again" : nil,
+                             action: machine.canRetry ? { Task { await model.retry() } } : nil)
+            }
+            Button { Task { await model.confirmObservation() } } label: {
+                if machine.isSending {
+                    HStack(spacing: 10) { ProgressView().tint(CarvisColor.white); Text("Sending") }
+                } else {
+                    Label("Send for review", systemImage: "paperplane.fill")
+                }
+            }
+            .buttonStyle(.carvisPrimary)
+            .disabled(machine.readBack == nil)
+            .accessibilityIdentifier("noteSend")
+            HStack(spacing: 4) {
+                if machine.readBack != nil { VoiceConfirmChip(action: "sends this note") }
+                Spacer(minLength: 0)
+                Button { edit() } label: { Label("Edit", systemImage: "pencil") }
+                    .buttonStyle(.carvisQuiet)
+                    .disabled(machine.isSending)
+                    .accessibilityIdentifier("noteEdit")
+            }
+            Text("Your observation · Not an AI diagnosis")
+                .font(CarvisType.caption)
+                .foregroundStyle(CarvisColor.muted)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func dialTapped() {
+        // Talking again changes the words: the read-back is withdrawn and a new one follows.
+        if reviewText != nil {
+            guard !machine.isSending else { return }
+            model.cancelReview()
+        }
+        typingMode = false
+        typing = false
         #if DEBUG
-        if lab.active { lab.tap(into: $draft, pulse: pulse); return }
+        if lab.active { lab.tap(into: $draft); return }
         #endif
         switch face {
         case .listening, .starting: dictation.stop()
         case .ready, .unavailable:
             base = draft.text
-            typing = false
             MomentCues.play(.activation)
             dictation.startDraft(.observation)
         case .finishing, .elsewhere: break
         }
     }
 
-    private func startReview() {
-        typing = false
-        dictation.stop()
+    private func review() {
+        guard reviewText == nil, !face.isLive, JobText.stored(draft.text, limit: JobText.observationLimit) != nil else { return }
         _ = model.reviewObservation(draft)
     }
 
-    private func review(_ text: String) -> some View {
-        VStack(alignment: .leading, spacing: CarvisSpace.l) {
-            FlowHeading(title: "Check your note", context: model.job.heading)
-            CarvisQuote(text: text, large: true,
-                        byline: draft.source == .dictated ? "Dictated · Saved exactly as shown" : "Saved exactly as shown")
-            Label("Your observation, not an AI diagnosis. It goes to your manager for review and approves no extra work.",
-                  systemImage: "person.badge.shield.checkmark")
-                .font(CarvisType.detail)
-                .foregroundStyle(CarvisColor.muted)
-                .fixedSize(horizontal: false, vertical: true)
-            if let problem = machine.problem {
-                CarvisNotice(kind: problem.message.contains("offline") ? .offline : .error, message: problem.message,
-                             actionTitle: machine.canRetry ? "Try again" : nil,
-                             action: machine.canRetry ? { Task { await model.retry() } } : nil)
-            }
-            VStack(spacing: 10) {
-                Button { Task { await model.confirmObservation() } } label: {
-                    if machine.isSending {
-                        HStack(spacing: 10) { ProgressView().tint(CarvisColor.white); Text("Sending") }
-                    } else {
-                        Label("Send for review", systemImage: "paperplane.fill")
-                    }
-                }
-                .buttonStyle(.carvisPrimary)
-                .disabled(machine.readBack == nil)
-                .accessibilityIdentifier("noteSend")
-                if machine.readBack != nil { VoiceConfirmChip(action: "sends this note") }
-                Button { model.cancelReview() } label: { Label("Edit", systemImage: "pencil") }
-                    .buttonStyle(.carvisSecondary)
-                    .disabled(machine.isSending)
-            }
+    private func edit() {
+        model.cancelReview()
+        startTyping()
+    }
+
+    private func startTyping() {
+        dictation.stop()
+        typingMode = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(80))
+            typing = true
         }
     }
 
     private var sentView: some View {
         VStack(spacing: CarvisSpace.l) {
-            CarvisMoment(title: "Sent for review", detail: "Saved to the job. Your manager sees it under Needs review.")
+            CarvisMoment(title: "Sent for review", detail: "Your manager sees it under Needs review.")
                 .padding(.top, CarvisSpace.xl)
             if let last = model.observations.last {
                 CarvisQuote(text: ObservationCopy.text(last))
@@ -656,6 +731,7 @@ struct JobNoteScreen: View {
                     .accessibilityIdentifier("noteBack")
                 Button {
                     draft = JobDraft()
+                    typingMode = false
                     withAnimation(.carvisCard) { sent = false }
                 } label: { Label("Add another", systemImage: "plus") }
                     .buttonStyle(.carvisSecondary)
@@ -676,7 +752,6 @@ struct JobFinishScreen: View {
     @State private var base = ""
     @State private var screenID = UUID()
     @State private var completed = false
-    @State private var pulse = WordPulse()
     @FocusState private var typing: Bool
     #if DEBUG
     @State private var lab = LabDictation(key: "CARVISLabDictateSummary")
@@ -712,7 +787,6 @@ struct JobFinishScreen: View {
         .onChange(of: dictation.fill) { _, fill in
             guard let fill, fill.target == .summary else { return }
             draft = JobDraft(text: DictationText.merge(base: base, heard: fill.text), source: .dictated)
-            pulse.bump()
         }
         .onChange(of: dictation.confirmation) { _, confirmation in
             guard let confirmation, confirmation.readBack == machine.readBack, confirmation.readBack.kind == .completion else { return }
@@ -741,6 +815,14 @@ struct JobFinishScreen: View {
         return DictationFace.of(dictation.state, target: .summary)
     }
 
+    private var level: (Date) -> Double {
+        #if DEBUG
+        if lab.active { return lab.level }
+        #endif
+        let meter = dictation.micLevel
+        return { meter.level(at: $0) }
+    }
+
     private var summaryTooLong: Bool {
         draft.text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count > JobText.summaryLimit
     }
@@ -748,9 +830,9 @@ struct JobFinishScreen: View {
     private var compose: some View {
         VStack(alignment: .leading, spacing: CarvisSpace.l) {
             FlowHeading(title: "Finish the job", context: model.job.heading)
-            DictationDial(face: face, pulse: pulse, readyTitle: "Say what was done", hasText: !draft.text.isEmpty) { toggleDictation() }
+            DictationDial(face: face, level: level, readyTitle: "Say what was done", hasText: !draft.text.isEmpty) { toggleDictation() }
                 .frame(maxWidth: .infinity)
-            CarvisTextArea(placeholder: "Summary (optional)", text: Binding(get: { draft.text }, set: {
+            CarvisTextArea(placeholder: "Or type it (optional)", text: Binding(get: { draft.text }, set: {
                 draft = JobDraft(text: $0, source: .typed)
             }), limit: JobText.summaryLimit, focus: $typing)
             .disabled(face.isLive)
@@ -765,7 +847,7 @@ struct JobFinishScreen: View {
 
     private func toggleDictation() {
         #if DEBUG
-        if lab.active { lab.tap(into: $draft, pulse: pulse); return }
+        if lab.active { lab.tap(into: $draft); return }
         #endif
         switch face {
         case .listening, .starting: dictation.stop()
@@ -789,13 +871,12 @@ struct JobFinishScreen: View {
         VStack(alignment: .leading, spacing: CarvisSpace.l) {
             FlowHeading(title: "Complete this job?", context: model.job.heading)
             if let summary {
-                CarvisQuote(text: summary, large: true, byline: "Summary · Saved exactly as shown")
+                CarvisQuote(text: summary, large: true, byline: "Saved exactly as shown")
             } else {
                 Label("No summary", systemImage: "text.badge.minus")
                     .font(CarvisType.headline).foregroundStyle(CarvisColor.muted)
             }
             VStack(spacing: 0) {
-                CarvisRow(icon: "person", title: "Marked complete by you", divider: true)
                 CarvisRow(icon: "text.bubble", title: notesLine, divider: true)
                 CarvisRow(icon: "arrow.triangle.2.circlepath", title: "Shop system",
                           detail: model.job.simulated ? "Simulated · Nothing is sent" : "None connected", divider: false)
@@ -812,10 +893,14 @@ struct JobFinishScreen: View {
                 }
                 .disabled(machine.readBack == nil && !machine.isSending)
                 .accessibilityIdentifier("finishHold")
-                if machine.readBack != nil { VoiceConfirmChip(action: "completes this job") }
-                Button { model.cancelReview() } label: { Label("Edit", systemImage: "pencil") }
-                    .buttonStyle(.carvisSecondary)
-                    .disabled(machine.isSending)
+                // The hold is the one primary; voice and Edit are quiet text actions (J3).
+                HStack(spacing: 4) {
+                    if machine.readBack != nil { VoiceConfirmChip(action: "completes this job") }
+                    Spacer(minLength: 0)
+                    Button { model.cancelReview() } label: { Label("Edit", systemImage: "pencil") }
+                        .buttonStyle(.carvisQuiet)
+                        .disabled(machine.isSending)
+                }
             }
         }
     }
@@ -864,11 +949,13 @@ struct JobFinishScreen: View {
 
 // MARK: Dictation on the dial
 
-/// The CARVIS dial as the dictation control: tap to talk, tap again when done. While listening the rays move as
-/// recognized words arrive (each new word gives a short pulse); nothing pretends to be an audio meter.
+/// The CARVIS dial as the dictation control: tap to talk, tap again when done. While listening the rays follow the
+/// microphone's real loudness (`MicLevelMeter`: 70 ms attack, 180 ms release, J8); they say sound arrived, never that
+/// words were recognised. The Design Lab feeds a simulated level.
 struct DictationDial: View {
     let face: DictationFace
-    let pulse: WordPulse
+    /// The smoothed microphone level, read at each frame while listening.
+    let level: (Date) -> Double
     var readyTitle = "Tap to dictate"
     /// The field already holds words: a tap adds to them.
     var hasText = false
@@ -880,7 +967,7 @@ struct DictationDial: View {
         VStack(spacing: 10) {
             Button(action: tap) {
                 CarvisDial(state: dialState, tint: CarvisColor.petrol, size: CarvisMetrics.dial,
-                           levelSource: face == .listening ? { pulse.level(at: $0) } : nil)
+                           levelSource: face == .listening ? level : nil)
                     .scaleEffect(size / CarvisMetrics.dial)
                     .frame(width: size, height: size)
                     .contentShape(Circle())
@@ -910,7 +997,7 @@ struct DictationDial: View {
         }
     }
 
-    private var size: CGFloat { typeSize.isAccessibilitySize ? 120 : 168 }
+    private var size: CGFloat { typeSize.isAccessibilitySize ? 120 : DialSize.compact }
 
     private var dialState: DialState {
         switch face {
@@ -932,26 +1019,6 @@ private struct DialPressStyle: ButtonStyle {
             .animation(configuration.isPressed ? .carvisPress : .carvisRelease, value: configuration.isPressed)
             .sensoryFeedback(.impact(weight: .medium, intensity: 0.8), trigger: configuration.isPressed) { _, new in new }
     }
-}
-
-/// The dictation dial's motion source: each recognized word bumps it; it decays in about a quarter second, with a
-/// faint resting sway while the microphone is open. Read at draw time, so no view state changes per frame.
-final class WordPulse {
-    private var last: Date = .distantPast
-    private var energy: Double = 0
-
-    func bump() {
-        let now = Date()
-        energy = min(1, energy * decay(now) + 0.75)
-        last = now
-    }
-
-    func level(at date: Date) -> Double {
-        let sway = 0.16 + 0.05 * sin(date.timeIntervalSinceReferenceDate * 5.3)
-        return min(1, sway + energy * decay(date))
-    }
-
-    private func decay(_ date: Date) -> Double { exp(-max(0, date.timeIntervalSince(last)) / 0.26) }
 }
 
 /// The voice confirmation window on a read-back, as one quiet chip: opened only by the technician, a few seconds,

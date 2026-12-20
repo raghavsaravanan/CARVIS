@@ -9,6 +9,8 @@ import SwiftUI
 /// Pushed screens: `profile`, `switchview`, `ask`, `baysetup`, `invite`, `setupshop`, `join`.
 enum LabScreens {
     static var screen: String? { LabBackend.screen }
+    /// `-CARVISLabScan YES`: the VIN scanner plays a scan on a stand-in plate (the simulator has no camera).
+    static var scanSimulated: Bool { UserDefaults.standard.bool(forKey: "CARVISLabScan") }
 
     /// The tab a pushed screen lives in.
     static var tab: ShellTab? {
@@ -90,7 +92,7 @@ enum LabScreens {
         guard screen == "garage-add", !consumed.contains("vin") else { return }
         consumed.insert("vin")
         try? await Task.sleep(for: .seconds(1.0))
-        for character in "SMLAB9Z8Y7X6W5V4U" {
+        for character in "SMLAB9Z807X6W5V4U" {
             vin.wrappedValue.append(character)
             try? await Task.sleep(for: .milliseconds(60))
         }

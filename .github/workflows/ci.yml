@@ -1049,6 +1049,16 @@ jobs:
             -o /tmp/carvis-callfeed-tests
           /tmp/carvis-callfeed-tests
 
+      - name: Less manual (workspace memory, VIN check digit, mic envelope)
+        run: |
+          swiftc ios/Carvis/Carvis/Auth/WorkspaceMemory.swift \
+            ios/Carvis/Carvis/Garage/VINCheck.swift \
+            ios/Carvis/Carvis/Jobs/MicLevel.swift \
+            ios/Carvis/Carvis/Views/Shell/DialFlightMath.swift \
+            ios/Tests/LessManualTests.swift \
+            -o /tmp/carvis-lessmanual-tests
+          /tmp/carvis-lessmanual-tests
+
       - name: Work screens (job track, dictation dial, manager filters, team)
         run: |
           swiftc ios/Carvis/Carvis/Backend/V1/V1Contract.swift \

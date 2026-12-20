@@ -188,6 +188,16 @@ swiftc -module-cache-path /tmp/carvis-callfeed-swift-cache \
   -o /tmp/carvis-callfeed-tests
 /tmp/carvis-callfeed-tests
 
+echo "== Less manual: remembered workspace, VIN check digit and scan reader, dictation mic envelope =="
+swiftc -module-cache-path /tmp/carvis-lessmanual-swift-cache \
+  ios/Carvis/Carvis/Auth/WorkspaceMemory.swift \
+  ios/Carvis/Carvis/Garage/VINCheck.swift \
+  ios/Carvis/Carvis/Jobs/MicLevel.swift \
+  ios/Carvis/Carvis/Views/Shell/DialFlightMath.swift \
+  ios/Tests/LessManualTests.swift \
+  -o /tmp/carvis-lessmanual-tests
+/tmp/carvis-lessmanual-tests
+
 echo "== Work screens: job track, dictation dial, next job, manager filters, team order, expiry, RO label =="
 swiftc -module-cache-path /tmp/carvis-workflow-swift-cache \
   ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
