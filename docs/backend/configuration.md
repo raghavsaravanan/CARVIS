@@ -400,7 +400,8 @@ a comma-separated list of exact origins and is **empty by default**: then no cro
 browser preflight reaches the application as before (405), so the API is unchanged until it is set.
 
 - **Form.** Each origin is `https://host[:port]`, exactly as a browser sends it (no path, query, fragment,
-  credentials or trailing slash). `http://` is accepted only for a loopback host (`localhost`, `127.0.0.1`, `[::1]`)
+  credentials or trailing slash). Leave out a default port: a browser never sends `:443` for `https://` or `:80`
+  for `http://`, so `https://host:443` could never match and refuses boot with its own message. `http://` is accepted only for a loopback host (`localhost`, `127.0.0.1`, `[::1]`)
   with `CARVIS_ENV=local`. A wildcard, `null` or anything else refuses boot in every environment: `main` reads the setting
   when it is imported, so `uvicorn main:app` exits before serving. The message names the setting, never the value. Example for local work: `CARVIS_WEB_ORIGINS=http://localhost:8787`.
 - **Effect** (`backend/web_origins.py`, the outermost middleware):

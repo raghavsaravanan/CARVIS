@@ -270,7 +270,10 @@ export function problemFrom(failure, operation) {
       }
       return p("CARVIS could not accept this request. Reload and try again.", "reload");
     case "rateLimited":
-      return operation === "invite" ? INVITATION_UNCERTAIN
+      // A 429 is a refusal before anything is written (the server checks its limit before the insert), so a
+      // rate-limited invitation create made nothing; it is still never retried by itself.
+      return operation === "invite"
+        ? p("Too many invitations in a short time. No invitation was made. Wait a minute, then invite again.")
         : p("Too many changes in a short time. Wait a moment, then try again.", "retry");
     case "transport":
       return operation === "invite" ? INVITATION_UNCERTAIN

@@ -5,7 +5,7 @@
 import defaults from "../config.js";
 import { ApiFailure, Paths, send } from "./api.js";
 import { AuthFailure, isPlausibleEmail, normalizedCode, signInText } from "./auth.js";
-import { resolveConfig } from "./config.js";
+import { connectSourcesProblem, resolveConfig } from "./config.js";
 import { appJobLink, parseRoute, routeHash, webJobLink } from "./links.js";
 import * as M from "./manager.js";
 import { MAX_PAGES, PAGE_LIMIT, createLoader } from "./loader.js";
@@ -593,9 +593,13 @@ async function start() {
     overrides = null; // no local override: the defaults apply
   }
   const resolved = resolveConfig(defaults, overrides);
-  if (!resolved.ok) {
+  // A hosted page starts only under a policy that lets it reach exactly this API and Supabase project.
+  const policies = [...document.querySelectorAll("meta[http-equiv]")]
+    .filter((meta) => meta.httpEquiv.toLowerCase() === "content-security-policy").map((meta) => meta.content);
+  const cspProblem = resolved.ok ? connectSourcesProblem(policies, resolved.config, window.location.hostname) : null;
+  if (!resolved.ok || cspProblem) {
     state.phase = "configProblem";
-    state.signInMessage = resolved.problems;
+    state.signInMessage = resolved.ok ? [cspProblem] : resolved.problems;
     return render();
   }
   state.config = resolved.config;
