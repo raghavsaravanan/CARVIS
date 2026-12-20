@@ -106,7 +106,7 @@ At minimum every user belongs to an isolated personal or pilot shop context. The
 **Entry:** “What about the rear rotors?” or “Actually this is the other vehicle.”  
 **Flow:** Keep confirmed context for follow-up; when changing car, re-confirm new vehicle and clear old vehicle-bound derived facts, requests and generations. Preserve each historical session with its original vehicle snapshot and evidence revision.  
 **Acceptance:** adversarial cross-vehicle test cannot reuse incompatible values; backend restart/session recovery follows durable state policy rather than silently returning a different car's answer.  
-**Revision 1.10:** a follow-up carries only the subject (component, position, operation, property) from the conversation; the vehicle is always the confirmed snapshot. A vehicle switch by voice only opens the switch; it takes effect on a tap (D-19).
+**Revision 1.10:** a follow-up carries only the subject (component, position, operation, property) from the conversation; the vehicle is always the confirmed snapshot. Switching cars stays a tap flow: voice may explain how to switch or open the Garage, but never picks a vehicle from speech (D-19 is open; voice vehicle proposals are deferred until after M4).
 
 ### J-07 — End, return, and review history
 
@@ -125,14 +125,16 @@ At minimum every user belongs to an isolated personal or pilot shop context. The
 
 Guiding principle (owner, verbatim): "CARVIS Brain is what makes the product trustworthy. CARVIS Voice is what makes people want to use it." Both are V1 qualities; neither is polish.
 
+The owner's decision is the requirement: continuous, contextual, natural conversation in V1, with the Brain as the only authority for technical guidance, and speech and screen from the same record. The behaviours below, including the follow-up window and its timings, are **Proposed** in [ADR-0013](../decisions/0013-voice-conversation-architecture.md) and stay proposed until the owner accepts it.
+
 | Behaviour | Required observable outcome |
 |---|---|
 | Continuous session | The session stays open across turns until the technician ends it, it goes idle, or Bay Mode rules apply. After CARVIS speaks, a follow-up window listens without the wake word; after it, the session keeps its context and the next turn needs the wake word or a tap. No audio leaves the phone outside a listening window |
 | Contextual follow-ups | "And the rear?" is answered as a full question about the confirmed vehicle; the answer card shows which question was answered; nothing from an earlier answer is reused without a fresh Brain evaluation |
 | Clarifications | Ambiguity, low confidence or a missing slot produces a specific clarification, never a guess. The Brain's own clarifications and refusals are spoken as the Brain wrote them |
 | Patient turn-taking | Pauses while working do not cut the technician off; fillers extend the wait; the technician can end a turn explicitly |
-| Interruption | Conversational speech stops as soon as the technician speaks. A technical readout stops on a genuine interruption or a tap, never on noise; the full text stays on screen marked "Not read to the end"; an unheard safety warning is always announced; "continue" and "repeat" run the Brain again first (protocol 13 §5) |
-| Workflow actions by voice | Start a job, add an observation, request a manager's review, complete a job, switch vehicle: each is read back exactly and needs explicit confirmation (voice only inside the confirmation window with the read-back on screen, or tap; ADR-0012). Completing a job needs it explicitly. A vehicle switch needs a tap (D-19). Writes go through the existing authorization |
+| Interruption | Conversational speech stops as soon as the technician speaks. A technical readout stops on a genuine interruption or a tap, never on noise; the full text stays on screen marked "Not read to the end"; an unheard safety warning is always announced; "continue" and "repeat" run the question through the Brain again, and the stored text is spoken only if the new evaluation cites the same records, versions and digests and compiles the same text; otherwise the reply is the new refusal, or `unverified` if it would be another answer (protocol 13 §5, case 29) |
+| Workflow actions by voice | Start a job, add an observation, request a manager's review, complete a job: each is read back exactly and needs explicit confirmation (voice only inside the confirmation window with the read-back on screen, or tap; ADR-0012). Completing a job needs it explicitly. Writes go through the existing authorization. Choosing or switching a vehicle is not a voice action: voice may explain how or open the Garage, never pick a vehicle from speech (D-19 open, deferred until after M4) |
 | Same authoritative record | Speech and screen come from the same turn record (J-04) |
 | Memory | Server-side and tenant-scoped (conversation, turns, job, vehicle snapshot); session context is deleted when the session ends; no provider-side memory |
 | Original voice | A designed CARVIS voice and reviewed phrases; the persona is decided by the owner. The voice never changes technical text |
@@ -312,7 +314,7 @@ Design one canonical domain with additive V1 tables and planned post-V1 migratio
 |---|---|---|
 | Authentication | real secure user + simple workspace; shop creation and manager invitations (ADR-0012, revision 1.9) | SSO, multiple organizations |
 | Vehicle | VIN/manual identify, Garage, confirmation | repair-order sync, automatic assignments |
-| Voice | explicitly initiated iPhone/headset conversation; continuous, contextual sessions with follow-ups, clarifications, interruption and confirmed workflow actions (revision 1.10) | optional hands-free active-session wake, enhanced device features |
+| Voice | explicitly initiated iPhone/headset conversation; continuous, contextual sessions with follow-ups, clarifications, interruption and confirmed workflow actions (revision 1.10; mechanisms proposed in ADR-0013) | optional hands-free active-session wake, enhanced device features |
 | Knowledge | pre-reviewed rights-cleared Brain corpus | provider agreements/adapters, self-serve review, broad coverage |
 | Collaboration | no shop-floor management UI | team feeds, jobs, repair context sharing |
 | History/feedback | user scoped, supported source history | shared records, detailed quality investigations |
@@ -346,7 +348,7 @@ Design one canonical domain with additive V1 tables and planned post-V1 migratio
 | Simulated guided repair steps | hidden in pilot; not presented as reviewed instruction |
 | Conversational model asked for a value ("roughly, from experience?") or injected instructions | no technical content from the model; the request goes to the Brain or gets a reviewed phrase (revision 1.10) |
 | Follow-up whose subject is unclear | clarification; never a guessed carry-over or another vehicle |
-| Technician interrupts a technical answer | readout stops cleanly; full text on screen; unheard warning announced; resume or repeat only after re-evaluation |
+| Technician interrupts a technical answer | readout stops cleanly; full text on screen; unheard warning announced; resume or repeat only after re-evaluation, and only with the unchanged stored text; otherwise the new refusal or `unverified` |
 | A colleague says "confirm" near the phone | nothing is written outside a confirmation window the technician opened with the read-back on screen |
 
 **Privacy:** Define exactly which transcripts, provider call records, raw audio, images, identifiers and logs are stored, by whom, for how long, and how users can delete them. Raw recording is off by default unless a separately approved product need, permission and retention mechanism exist. Redact secrets and unnecessary speech content from logs.
@@ -361,7 +363,7 @@ These gates restate PRD §15 for the V1 field test. They are the completion test
 
 **Brain:** documented authorized rights for all active sources; exact scope disclosure; reviewer records; positive and adversarial evaluation; zero unsupported numerical answers on required suite; revision invalidation and recall plan; authoritative-scope acceptance cases ([13-evidence-protocol.md](../architecture/13-evidence-protocol.md) §8, [07-brain.md](../architecture/07-brain.md)); the conditions of [ADR-0011](../decisions/0011-evidence-protocol-update-windows.md) for real technician use, with the owner's explicit approval.
 
-**Device/release:** actual spoken technical output preserves server-approved facts, units, qualifications and refusals (CAR-041, D-14), or a controlled delivery path is added, or technical voice release is blocked; the conversation behaviours of §3.1 pass ADR-0013's safety and voice-experience gates on a physical device (the V-gate, formerly B5e; revision 1.10); physical iPhone mic/Bluetooth/interruption/network tests; stable HTTPS host (not Mac+ngrok); app signing/TestFlight install; crash reporting; rollback and incident owner.
+**Device/release:** actual spoken technical output preserves server-approved facts, units, qualifications and refusals (CAR-041, D-14), or a controlled delivery path is added, or technical voice release is blocked; the conversation behaviours of §3.1 pass the safety and voice-experience gates on a physical device (revision 1.10; ADR-0013 proposes these gates and a V-gate that would replace B5e, pending its acceptance); physical iPhone mic/Bluetooth/interruption/network tests; stable HTTPS host (not Mac+ngrok); app signing/TestFlight install; crash reporting; rollback and incident owner.
 
 **Commercial validation:** The pilot technician has agreed to the test, the shop authorizes the activity, baseline tasks/time are recorded, and a method for feedback/repeat-use measurement exists. PRD targets are not marked achieved before measurement.
 

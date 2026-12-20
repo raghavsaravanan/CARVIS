@@ -104,6 +104,6 @@ into `AGENTS.md` or `CLAUDE.md`, link to it.
 only and removed statements that the repository audit had not yet happened; revision 1.2
 (2026-11-23) names the pilot participant by role and marks two §18 decisions resolved by accepted
 records; revision 1.3 (2026-11-24) records the owner's product direction (positioning, P-09, validation stages,
-conditional CAR-019); revision 1.4 (2026-12-11) marks the §18 retention decision partly resolved by roadmap D-4; revision 1.5 (2026-12-19) records the approved design scope; revision 1.6 (2026-12-20) records the owner's voice decision (continuous contextual conversation in V1, ADR-0013). Existing requirement IDs, priorities, and acceptance criteria are unchanged. A `CARVIS_PRD.pdf` exists outside the repository; it
+conditional CAR-019); revision 1.4 (2026-12-11) marks the §18 retention decision partly resolved by roadmap D-4; revision 1.5 (2026-12-19) records the approved design scope; revision 1.6 (2026-12-20) records the owner's voice decision (continuous contextual conversation in V1) with acceptance criteria added to CAR-020 to CAR-024, whose mechanisms and thresholds are proposed in ADR-0013. Requirement IDs and priorities are unchanged; through revision 1.5 acceptance criteria were also unchanged. A `CARVIS_PRD.pdf` exists outside the repository; it
 was not imported because CI rejects tracked `.pdf` files and `PRD.md` is the maintained text form.
 Confirm the two match before treating either as canonical.

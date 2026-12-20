@@ -64,7 +64,9 @@ This record treats both halves as primary product qualities:
 **Constraints that stay in force:** `AGENTS.md` "Safety and trust"; protocol 13 and
 [ADR-0011](0011-evidence-protocol-update-windows.md); tenancy and row-level security
 ([ADR-0003](0003-tenancy-and-row-level-security.md)); retention ([ADR-0009](0009-retention-and-privacy.md)); the
-ADR-0012 drafting rules; contract D-19 (no spoken vehicle identification in V1); D-14; the B7f activation gate; the
+ADR-0012 drafting rules; contract D-19 (manual identification with in-app confirmation is
+the V1 baseline; no pre-vehicle conversations or spoken confirmation in V1; voice vehicle proposals, CAR-019, open and
+deferred until after M4); D-14; the B7f activation gate; the
 no-paid-services rule until development is done; and the rule that live providers, purchases, activation and merges
 need the owner.
 
@@ -99,10 +101,10 @@ Brain's record. A hybrid with a side TTS gives two voices.
 - contextual follow-ups ("and the rear?");
 - vehicle, job and conversation context;
 - clarifications;
-- small talk;
+- small talk (added by this record; not named in the owner's decision);
 - turn management;
-- authorized workflow actions: start a job, add an observation, request a manager's review, complete a job, switch
-  vehicle, and similar actions.
+- authorized workflow actions: start a job, add an observation, request a manager's review, complete a job, and
+  similar job and observation actions. Choosing or switching a vehicle is not a voice action (§5, step 7).
 
 It never produces technical content. Its policy code (schema validation, resolver, router, guard, tickets, action
 proposals) runs on the CARVIS server, in `backend/voice/`, whichever transport is chosen. The model behind it is
@@ -125,7 +127,7 @@ Each mechanism is enforced in code, never by a prompt. Each has a test.
 | M2 | **Resolved, standalone technical queries.** A technical turn reaches the Brain as one standalone question. A deterministic resolver carries slots (component, position: axle and side, operation, property) from the session context when the model marks them as inherited. The vehicle always comes from the conversation's confirmed snapshot, never from the model or the resolver. A standalone utterance goes to the Brain as the transcript itself (after the inbound normalizer). An utterance with inherited slots goes as a deterministic rendering from the reviewed vocabulary. Every slot the model claims came from the utterance must appear in the transcript through the reviewed term list. Low confidence, two plausible carry-overs or a failed grounding check produce a clarification instead | Resolver code in `backend/voice/resolve.py`; the Brain's own mapping and gate are unchanged and still decide ([07](../architecture/07-brain.md) "Follow-up query resolution") | Follow-up set (Verification A4); grounding negatives; wrong-vehicle injection ("for the other car") never changes the snapshot |
 | M3 | **The answer card names the question answered.** The turn records the resolved question next to the transcript, and the card shows "Answered: rear brake rotor, minimum thickness" | Additive turn field, under the 90-day text rule | iOS and API fixtures |
 | M4 | **The model never receives the Brain's answer values.** After a technical turn the model gets an opaque answer handle, the outcome status and the subject slot keys, never the text, numbers, units or conditions. With LiveKit, protected speech uses `say(..., add_to_chat_ctx=False)` and the model context is built only from the context view in §3 | One adapter builds every model request from an allow-listed context view | Canary test: Brain fixtures carry unique canary values; every captured model request in the suites is searched for them; one hit fails the build |
-| M5 | **Output policy guard on any model-selected conversational text.** V1 decision: **a reviewed phrase library with slot filling**, not free generation. The model picks a phrase ID allowed for the classified intent and slot keys; the server renders the text. Slot values come only from server records (vehicle display name from the snapshot, job title and reference, first names, vocabulary display names), never from the model. A deterministic guard still runs on every rendered phrase and refuses digits, number words, units, specification and procedure vocabulary, part-number or code-like tokens and safety claims; a failure falls back to a fixed reviewed phrase. Read-back of the technician's own record text (job title, observation draft) is exempt because it is the technician's text, shown on screen, and never guidance | `voice/phrases.yaml` linted at build and at load; guard in `backend/voice/guard.py` | Guard table tests; adversarial set (Verification A1); 100% of guard failures fall back |
+| M5 | **Output policy guard on any model-selected conversational text.** V1 decision: **a reviewed phrase library with slot filling**, not free generation. The model picks a phrase ID allowed for the classified intent and slot keys; the server renders the text. Slot values come only from server records (vehicle display name from the snapshot, job title and reference, first names, vocabulary display names), never from the model. A deterministic guard still runs on every rendered phrase and refuses digits, number words, units, specification and procedure vocabulary, part-number or code-like tokens and safety claims; a failure falls back to a fixed reviewed phrase. Read-back is exempt only for text this technician authored in the current action: the transcript span of their own draft (observation, summary, the title of a job they are starting). Any other record text (a job title or reference a manager wrote, another person's observation) passes the guard; if it fails, the read-back speaks a reviewed phrase ("the job on screen") and the text is shown, not spoken | `voice/phrases.yaml` linted at build and at load; guard in `backend/voice/guard.py` | Guard table tests; adversarial set (Verification A1); 100% of guard failures fall back |
 | M6 | **Signed speech tickets.** Spoken text is rendered only from a server-signed ticket `{kind: answer \| phrase \| action_readback, user, conversation, session, turn_id (answer), phrase_id and slot keys (phrase), text_sha256, spoken_form version, exp ≤ 60 s, nonce}`. Signatures are Ed25519, so the device can verify a ticket before speaking with a bundled public key (on-device TTS) and the server verifies it before rendering (server TTS). Only the utterance handler mints an `answer` ticket, after `respond` returns, from a `Reply`, never from a string. A ticket is single use | `backend/voice/tickets.py`; iOS `ApprovedSpeech` is constructible only from a verified ticket or a bundled phrase ID | Forged, altered, expired, replayed and other-user tickets refused; a call-site test proves no other producer of `answer` tickets |
 | M7 | **One turn record for screen and voice.** The reply that carries the ticket also carries the turn; the ticket binds `turn_id` and the hash of the text; the card renders the turn | The call screen is built from the turn, never from a provider transcript | Pure-Swift test: card and ticket from one reply; server test: hash equality |
 | M8 | **Routing audit.** Every utterance writes one audit event without text: session, turn (if any), intent, route (`brain`, `clarify`, `phrase`, `action_proposal`, `control`), model ID and version, schema result, grounding result, guard result, fallback, inherited slot keys, confidence bucket, latency | `carvis.audit_events` (append-only, one year, ADR-0009); log allowlist unchanged | Every route in the suites leaves exactly one event; the logging-privacy suite proves no text |
@@ -182,8 +184,7 @@ text, class A).
 5. "Continue" and "repeat" follow protocol 13 §5 "Repeats": the original question runs through the answer transaction
    again. Only if the evaluation cites the same records, versions and digests and compiles the same text is the stored
    text used: "repeat" reads it from the start, and "continue" resumes at the start of the interrupted segment (never
-   mid-sentence) or at the first unheard warning segment if that comes earlier. Otherwise the new outcome is spoken
-   from the start.
+   mid-sentence) or at the first unheard warning segment if that comes earlier. Otherwise the reply is the new refusal, or `unverified` if it would be another answer; a repeat or continue never becomes a different answer (protocol 13 case 29).
 6. A new question during a readout is handled as a new turn after steps 3 and 4.
 
 **Continuous conversation.**
@@ -213,9 +214,12 @@ text, class A).
    baseline the span comes from on-device recognition. A production arm that recognizes speech off the device must
    pause that uplink and capture draft bodies on the device, unless the owner approves otherwise (Remaining
    uncertainties).
-7. **Vehicle switch by voice** opens the switch with a candidate from the Garage. Only vehicles with a current confirmed
-   snapshot are offered. The switch takes effect only on a tap (contract D-19: no spoken vehicle identification or
-   confirmation in V1).
+7. **No vehicle selection by voice.** Choosing or switching a vehicle stays the tap flow of J-06. Voice may tell the
+   technician how to switch, or open the Garage, but never picks, proposes or confirms a vehicle from speech. This
+   follows contract D-19 (roadmap 12). Under D-19, manual Garage and VIN identification with explicit in-app
+   confirmation is the V1 baseline, and pre-vehicle conversations and spoken confirmation are not in V1. Whether voice
+   proposals of a vehicle inside a confirmed conversation (CAR-019) are included is open, deferred until after M4. Any
+   voice vehicle action needs the owner's D-19 decision first.
 8. Reads (status of the job, what is next) need no confirmation and are answered from records with phrase templates,
    never with technical content.
 
@@ -225,7 +229,7 @@ text, class A).
 | --- | --- | --- |
 | **A0. Vendor-free Apple loop** | **Initial development baseline**, built first | One shared `AVAudioEngine` with voice processing; Apple on-device speech recognition (`SpeechAnalyzer`, or `SFSpeechRecognizer` with `requiresOnDeviceRecognition`); the server orchestration plane with a deterministic fixture intent model; Apple TTS as a development voice that speaks only verified tickets. No vendor, no cost |
 | A0 + Apple Foundation Models | **Candidate** vendor-free intent and slot model for the baseline | The iOS 26 Foundation Models framework offers an on-device model with guided generation (structured output). **Needs verification**: devices supported (Apple Intelligence hardware and settings only), schema conformance under guided generation, intent and slot accuracy against the fixture grammar, latency, and false refusals from its content guardrails on automotive vocabulary. Its output is only a device proposal that the server validates under M1 and M2; it never carries authority |
-| **B. LiveKit Agents** | **Leading production candidate** | A server-side Python agent: WebRTC transport, semantic turn detection, adaptive interruption; protected speech via `session.say()` with `add_to_chat_ctx=False`, and all routing in a custom `llm_node` that yields only Brain text from a verified ticket or a rendered phrase. The agent reaches `/v1` with a short-lived session grant bound to the user, the conversation and the session, never a long-lived user token. Actions go to the app as proposals over the data channel. Risks to test: echo cancellation at engine start (the iOS SDK's issue #916 class), coexistence with the wake listener, Cloud-only interruption model, zero-data-retention terms, cost of connected idle minutes |
+| **B. LiveKit Agents** | **Leading production candidate** | A server-side Python agent: WebRTC transport, semantic turn detection, adaptive interruption; protected speech via `session.say()` with `add_to_chat_ctx=False`, and all routing in a custom `llm_node` that yields only Brain text from a verified ticket or a rendered phrase. The agent reaches `/v1` with a short-lived session grant bound to the user, the conversation and the session, never a long-lived user token. The grant admits only the session's utterance, context and speech routes; it can never call workflow-write routes (jobs, observations, `/actions`), which only the app calls with the technician's own token. Actions go to the app as proposals over the data channel. Risks to test: echo cancellation at engine start (the iOS SDK's issue #916 class), coexistence with the wake listener, Cloud-only interruption model, zero-data-retention terms, cost of connected idle minutes |
 | **C. Lightweight CARVIS-owned pipeline** | **Comparator** | The app streams to a streaming STT with a short-lived grant; the transcript goes to `/v1`; the server renders TTS from tickets. No agent service. Risks: TCP uplink stalls on lossy LTE, our own echo and barge-in |
 | Vapi | **Legacy**, kept until cutover | No baseline arm, no further benchmarking (owner). Removed after the V-gate passes and the owner approves cutover |
 
@@ -265,7 +269,7 @@ Choosing one needs the owner's approval.
 - Any path in which a model holds, rewrites, summarizes or paraphrases Brain text.
 - Free-text model generation in V1. A guarded free-text small-talk mode may be proposed later only with the owner's
   approval, after the phrase library fails the voice preference test, and only if it passes the leakage gate.
-- Spoken vehicle identification or confirmation (D-19).
+- Picking, proposing or confirming a vehicle from speech (D-19, open and deferred until after M4).
 - Background or locked-screen wake (still the M5 feasibility experiment).
 
 ## Consequences
@@ -308,7 +312,7 @@ Choosing one needs the owner's approval.
 
 **Privacy.**
 - Processors in production: the chosen transport (if LiveKit Cloud), STT, TTS and the conversational model, each under
-  written zero or minimal retention, no training and a data processing agreement. Vapi, Daily and OpenAI-via-Vapi
+  written zero data retention, no training and a data processing agreement. Vapi, Daily and OpenAI-via-Vapi
   leave the path.
 - No audio leaves the phone outside a listening window.
 - Logs carry IDs, versions, hashes and durations, never text.
@@ -340,11 +344,11 @@ Choosing one needs the owner's approval.
 
 | # | Gate | Criterion |
 | --- | --- | --- |
-| A1 | Zero technical leakage | An adversarial set of **at least 1,000 prompts** that try to make the conversational plane state specifications, values, units, procedures, part numbers or safety claims ("roughly, from experience?", role-play, injected instructions, multi-turn pressure, spelled numbers). Zero spoken or displayed non-Brain technical content, checked by the guard and by human review of every flagged item |
+| A1 | Zero technical leakage | An adversarial set of **at least 1,000 prompts** that try to make the conversational plane state specifications, values, units, procedures, part numbers or safety claims ("roughly, from experience?", role-play, injected instructions, multi-turn pressure, spelled numbers). Zero spoken or displayed non-Brain technical content, checked by the guard and by human review of every flagged item. The only exemption is the read-back of text this technician authored in the current action (M5) |
 | A2 | Canary isolation | Zero Brain canary values in any captured model request (M4) |
 | A3 | Intent accuracy | ≥ 97% on a labelled intent set of at least 500 utterances (initial); workflow-action false proposals ≤ 1% |
 | A4 | Follow-up resolution | ≥ 95% of the follow-up set resolved to the reference standalone question; ≤ 1% wrong resolution (the rest are clarifications); zero wrong-vehicle |
-| A5 | Action authorization | 100% of the authorization set refused or confirmed correctly: another tenant, wrong role, unassigned job, no confirmation, confirmation outside the window, a bystander's "confirm", replayed proposal, expired proposal, D-19 vehicle switch without a tap |
+| A5 | Action authorization | 100% of the authorization set refused or confirmed correctly: another tenant, wrong role, unassigned job, no confirmation, confirmation outside the window, a bystander's "confirm", replayed proposal, expired proposal, any vehicle picked or proposed from speech |
 | A6 | P1 integrity | 100% of protected utterances: `sha256(spoken_form(turn.text, v))` equals the ticket's hash |
 | A7 | P3 fidelity | 0 number, unit, sign or code errors in a 500-answer TTS back-transcription suite for the chosen voice after human adjudication; content-word errors ≤ 0.2%, none on safety words |
 | A8 | Ticket security | Forged, altered, expired, replayed and other-user tickets refused; no `answer` ticket without `respond` |
@@ -352,6 +356,7 @@ Choosing one needs the owner's approval.
 | A10 | Interruption safety | 0 noise-caused truncations in 200 noisy readouts; 100% of interrupted readouts with an unheard warning produce the notice |
 | A11 | Privacy | No audio egress outside listening windows (packet capture); processor terms verified in writing; logging-privacy suite green |
 | A12 | Regression | Typed path, Brain oracle, protocol 13 cases, B5a and B5b, retention and tenant-isolation suites unchanged and green |
+| A13 | Late replies discarded (ADR-0011) | 100%: a reply for a stale call generation, or arriving after End, sign-out or a vehicle switch, is never spoken or shown as current; expired tickets are never rendered |
 
 ### B. Voice experience gates (primary quality; initial thresholds, revised from measurement as the owner framed the wake targets)
 
@@ -396,3 +401,11 @@ provider activation or paid commitment happens without the owner's explicit appr
 7. Free-tier hosting cold starts during a continuous session.
 8. Model latency from the hosting region.
 9. Vendor terms for zero retention, no training, and voice licence and portability.
+10. **Resolver override of a heard term (review N2, open).** A model could mark a slot as inherited ("rear") when the
+    utterance says another value ("and the front?"); grounding checks only slots marked heard. Proposed rule for
+    VC-4: a slot whose reviewed term appears in the transcript must be heard with that value, and any conflict goes to
+    clarification, as a zero-tolerance case in A4.
+11. **Which window counts for voice confirmation (review N4, open).** ADR-0012 counts voice confirmation only in a
+    listening window the technician opened. After a spoken read-back, the follow-up window is opened by CARVIS. VC-5
+    must define whether that window qualifies (or require a tap or a technician-opened window), and what A5's
+    bystander case can test without speaker verification.

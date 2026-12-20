@@ -333,7 +333,9 @@ evidence rules do not change.
 
 **Additive compiler output.** The compiled text carries segment metadata: sentence boundaries, and which segments are
 warnings, cautions or conditions. It changes no text; it lets voice resume at a segment start and never let a warning
-go unheard silently (ADR-0013 §4).
+go unheard silently (ADR-0013 §4). Resuming or repeating follows 13 §5 "Repeats": the stored text only if the new
+evaluation cites the same records, versions and digests and compiles the same text; otherwise the new refusal, or
+`unverified` if it would be another answer.
 
 ## Spoken-output integrity (V1 release gate)
 

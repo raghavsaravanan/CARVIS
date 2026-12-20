@@ -457,19 +457,19 @@ The Brain is the trust boundary and is never relaxed. Voice is a primary product
 
 Continuous, contextual, natural conversation is **mandatory in V1**, not a later enhancement. It is delivered by two planes ([ADR-0013](decisions/0013-voice-conversation-architecture.md)):
 
-- **A conversational orchestration plane** recognizes intent, resolves contextual follow-ups ("and the rear?"), holds vehicle, job and conversation context, asks clarifications, manages turns and small talk, and proposes authorized workflow actions (start a job, add an observation, request a review, complete a job, switch vehicle).
+- **A conversational orchestration plane** recognizes intent, resolves contextual follow-ups ("and the rear?"), holds vehicle, job and conversation context, asks clarifications, manages turns, and proposes authorized workflow actions (for example start a job, add an observation, request a review, complete a job). Choosing or switching a vehicle is not a voice action: it stays the tap flow of §7.6, and voice vehicle proposals remain the open D-19 question (CAR-019).
 - **A protected technical plane** in which the CARVIS Brain is the only source of technical guidance and its exact text is spoken verbatim. No conversational model generates, paraphrases or summarizes technical guidance.
 
-**Acceptance criteria (V1):**
+**Acceptance criteria (V1).** The requirement above is the owner's decision. The mechanisms and numeric thresholds below are those proposed in ADR-0013 and stay proposed until the owner accepts it:
 
 - A voice session stays open across turns until the technician ends it, it goes idle, or Bay Mode rules apply; follow-ups inside the follow-up window need no wake word (CAR-020, CAR-027).
 - Contextual follow-ups keep the confirmed vehicle and carry only subject slots; the answer card shows which question was answered; ambiguity or low confidence produces a clarification, never a guess (CAR-022, CAR-023).
-- End of turn is patient with task pauses; conversational speech can be interrupted naturally; a technical readout stops only on a genuine interruption, never silently drops a safety warning, and resumes or repeats only after the Brain re-evaluates the question (CAR-024).
-- Workflow actions by voice use the existing authorization; every write is read back and needs explicit confirmation, by voice inside the confirmation window or by tap; a vehicle switch is confirmed by tap.
+- End of turn is patient with task pauses; conversational speech can be interrupted naturally; a technical readout stops only on a genuine interruption and never silently drops a safety warning; "continue" and "repeat" re-run the question through the Brain, and the stored text is spoken only if the new evaluation cites the same records, versions and digests and compiles the same text; otherwise the reply is the new refusal, or `unverified` if it would be another answer (protocol 13 §5, case 29) (CAR-024).
+- Workflow actions by voice use the existing authorization; every write is read back and needs explicit confirmation, by voice inside the confirmation window or by tap; no vehicle is picked from speech (D-19).
 - The spoken answer and the displayed evidence come from the same authoritative turn record.
 - Memory is server-side and tenant-scoped under the existing retention rules; no provider-side memory.
 - Measurable voice-quality targets (initial, revised from measurement): end of speech to first answer audio p95 ≤ 2.0 s on Wi-Fi and ≤ 2.5 s on LTE, acknowledgement p95 ≤ 0.5 s; premature end of turn ≤ 3% on task pauses; conversational speech stops ≤ 300 ms after the technician speaks; follow-up resolution ≥ 95% correct with zero wrong-vehicle; technicians rate naturalness, clarity, trust and want-to-use at a median of at least 4 of 5 in a blind test in shop noise. The §13 ceilings remain.
-- Safety gates: zero technical content from the conversational plane in an adversarial set of at least 1,000 prompts; intent accuracy and action-authorization tests pass; spoken technical text equals the Brain's text for every protected utterance (CAR-041).
+- Safety gates: zero technical content from the conversational plane in an adversarial set (ADR-0013 proposes at least 1,000 prompts); intent accuracy and action-authorization tests pass; spoken technical text equals the Brain's text for every protected utterance (CAR-041).
 
 ## 8.4 Knowledge Retrieval and Verification
 

@@ -54,7 +54,7 @@ Line counts are from the audit at `5526652`; new sizes are estimates.
 | `test_b5c_call_bind.py`, `test_b5d_tool_webhook.py`, `test_vapi_assistant.py`, `test_webhook_auth.py`, `test_b10_*` | Retired at VC-13, **after porting any case not already covered** by the typed-path and B7e suites (repeats, read-back, freshness) |
 | New backend | Schema fuzzing; grounding negatives; resolver and follow-up set; router default-to-Brain; guard and phrase lint; canary leakage; adversarial leakage set (≥ 1,000); tickets (forged, altered, expired, replayed, other user, single producer); spoken form golden and round-trip; normalizer tables; action authorization set; row-level security negatives on every new route; routing audit completeness; logging allowlist |
 | iOS `VoiceSessionControllerTests`, `V1CallTests`, `ConversationMachineTests`, `BayModeTests`, `CallFeedTests` | Rewritten or adapted for session and turn events; the card is built from the turn |
-| New iOS | `ApprovedSpeech` construction; duck-then-decide and segment resume; unheard-warning notice; follow-up window and idle; audio-claim ordering; confirmation window; playback stops on End, sign-out and vehicle switch |
+| New iOS | `ApprovedSpeech` construction; duck-then-decide; segment resume and repeat only when protocol 13 §5 gives the unchanged stored text, otherwise the new refusal or `unverified` (case 29); unheard-warning notice; follow-up window and idle; audio-claim ordering; confirmation window; playback stops on End, sign-out and vehicle switch |
 
 ## 4. B5, gates and B7f
 

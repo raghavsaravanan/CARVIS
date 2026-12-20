@@ -178,7 +178,7 @@ list it above. Its values are server-chosen (an ID or a reason code), never call
 | `POST /v1/voice-sessions/{id}/actions/{proposal_id}` | **Proposed.** Body `{decision: confirmed \| declined, via: voice \| tap, result?}`. Reports the outcome of a proposal after the app has performed (or declined) the write through the existing job or observation route with its own token. Grants no write authority; records context and an audit event | Proposed (VC-5) |
 | `POST /v1/voice-sessions/{id}/end` | **Proposed.** Ends the session and its call generation; 204, also if already over; the `voice_sessions` row is deleted | Proposed (VC-2) |
 | `POST /v1/speech` | **Proposed, production arm only.** Body `{ticket}`; verifies the Ed25519 signature, user, expiry and single use; streams TTS of exactly the ticket's spoken text with vendor normalization off | Proposed (VC-11; provider approval) |
-| `POST /v1/voice-sessions/{id}/grant` | **Proposed, production arm only.** A short-lived grant for the chosen transport or STT (≤ 60 s for STT; session-bound for a LiveKit room), scoped to this user, conversation and session | Proposed (VC-11; provider approval) |
+| `POST /v1/voice-sessions/{id}/grant` | **Proposed, production arm only.** A short-lived grant for the chosen transport or STT (≤ 60 s for STT; session-bound for a LiveKit room), scoped to this user, conversation and session. It admits only the session's utterance, context and speech routes, never a workflow-write route (jobs, observations, `/actions`) | Proposed (VC-11; provider approval) |
 | `POST /v1/vision/query` | Authenticated successor of `/vision-query`; camera input is deferred for V1 | Provisional |
 | `GET /healthz`, `GET /readyz` | Liveness; readiness (database) | **Frozen** (B1) |
 
