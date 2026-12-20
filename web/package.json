@@ -1,0 +1,9 @@
+{
+  "name": "carvis-manager-web",
+  "private": true,
+  "type": "module",
+  "description": "CARVIS manager dashboard (static files, no dependencies). Tests: node --test web/tests/*.test.mjs",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  }
+}

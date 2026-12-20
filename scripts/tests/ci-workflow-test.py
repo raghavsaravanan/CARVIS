@@ -145,7 +145,7 @@ def problems(workflow: dict) -> list[str]:
         found.append("lockfile must run scripts/check-runtime-lock.sh")
     hygiene = " ".join(step.get("run") or "" for step in (jobs.get("hygiene") or {}).get("steps") or [])
     for needle in ("check-docs.sh", "review-scope-test.sh", "check-disk-space-test.sh", "ci-scripts-test.sh",
-                   "git diff --check", "PRIVATE KEY", "plistlib"):
+                   "git diff --check", "PRIVATE KEY", "plistlib", "node --test web/tests/"):
         if needle not in hygiene:
             found.append(f"hygiene must run {needle}")
     for job_id, job in jobs.items():

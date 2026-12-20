@@ -185,7 +185,7 @@ Only the public project URL and the publishable key are in the app; the backend 
   - Every 403, 404, 409 and 422 has its own copy (`ManagerProblem`); offline, 429 and retryable 5xx offer a manual
     "Try again" except for invitation creation; one write at a time per screen (`WriteGate`).
   - Unavailable on purpose, shown as such: messaging a technician ("Ask for details"), changing roles ("Manage
-    permissions"), and the bay number (no field). The web dashboard links of the design are left out until M4-13.
+    permissions"), and the bay number (no field). Job links from the manager web dashboard (M4-13): an opened `carvis://job/<id>` waits for sign-in and an open workspace, then shows the job only if `GET /v1/jobs/{id}` admits the user, and offers to switch to its shop when it is another of the user's shops (`JobLink`, `JobLinkView`); the link holds only the job ID and grants nothing.
 - History (`History/`, `Backend/V1/V1History.swift`, M4-7; Figma P10, P11, P13, E06, E07, X04): the caller's own
   conversations in the selected workspace (`GET /v1/conversations`, newest first, "Load earlier" by cursor; "Find" filters
   only what is loaded, since the server has no search) and each one's turns (`GET /v1/conversations/{id}`), with the

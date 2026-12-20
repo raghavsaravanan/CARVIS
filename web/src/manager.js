@@ -1,0 +1,343 @@
+// The manager dashboard's rules, as pure values: the same role model and copy as the iPhone app's manager journey
+// (ios/Carvis/Carvis/Manager/ManagerJourney.swift). The server's role decides what is shown; nothing here grants
+// anything, and the server checks every request again. Every failure is shown, and a write is sent again only when the
+// manager presses "Try again", and only where repeating it is safe.
+
+// --- kind of shop ----------------------------------------------------------------------------------------------------
+
+/** personal | real | demonstration | fixture, from the server's markers (`kind`, `simulated`, `demonstration`). */
+export function shopKind(workspace) {
+  if (!workspace || workspace.kind !== "shop") return "personal";
+  if (workspace.demonstration === true) return "demonstration";
+  if (workspace.simulated === true) return "fixture";
+  return "real";
+}
+
+export function isSimulated(kind) {
+  return kind === "demonstration" || kind === "fixture";
+}
+
+/** The label shown next to the shop's name on every screen; null for a real shop. */
+export function shopLabel(kind) {
+  if (kind === "demonstration") return "Simulated shop · Demonstration";
+  if (kind === "fixture") return "Simulated shop · Fixed members";
+  return null;
+}
+
+export const SIMULATED_NOTE = "Simulated data. Nothing here is sent to or synchronized with any shop system.";
+
+export function invitationsAvailable(kind) {
+  return kind === "real" || kind === "demonstration";
+}
+
+export function invitationsUnavailableReason(kind) {
+  if (kind === "fixture") {
+    return "This simulated shop has fixed members, so it takes no invitations. Create your own simulated shop in the CARVIS app to rehearse inviting.";
+  }
+  if (kind === "personal") return "Invitations belong to a shop. Your personal workspace has only you.";
+  return null;
+}
+
+export function invitationScope(kind, shopName) {
+  return kind === "demonstration"
+    ? `Admits one person, as a technician, to ${shopName} only. It is a simulated shop: the invitation never gives access to a real shop.`
+    : `Admits one person, as a technician, to ${shopName} only: their assigned jobs and this shop's vehicles. No manager controls.`;
+}
+
+// --- access ----------------------------------------------------------------------------------------------------------
+
+/** What the signed-in member may see and do here, from the server's role alone. */
+export function access(userID, role, kind) {
+  const isManager = kind !== "personal" && (role === "owner" || role === "admin");
+  const isOwner = kind !== "personal" && role === "owner";
+  return Object.freeze({
+    userID: userID ?? null,
+    role: role ?? null,
+    kind,
+    isManager,
+    isOwner,
+    canUseDashboard: isManager,
+    canManageJobs: isManager,
+    canAcknowledge: isManager,
+    canListMembers: isOwner,
+    canSeeInvitations: isManager && invitationsAvailable(kind),
+    canInvite: isManager && invitationsAvailable(kind),
+    canSeeIntegrations: isManager,
+  });
+}
+
+/** Whether a workspace opens the dashboard, and the visible reason when it does not. */
+export function dashboardAvailability(workspace) {
+  const kind = shopKind(workspace);
+  if (kind === "personal") {
+    return { available: false, message: "Not available. The manager dashboard is for a shop's owners and managers; your personal workspace has no shop to manage." };
+  }
+  if (!access(null, workspace.role, kind).canUseDashboard) {
+    return { available: false, message: "Not available. Only an owner or manager of this shop can use the dashboard. Your jobs are in the CARVIS iPhone app." };
+  }
+  return { available: true, message: null };
+}
+
+export function roleTitle(role) {
+  if (role === "owner") return "Owner";
+  if (role === "admin") return "Manager";
+  return "Technician";
+}
+
+/** Assignee choices: an owner chooses among active members; an admin, who cannot list them, itself or nobody. */
+export function assigneeChoices(acc, members) {
+  const choices = [{ id: null, title: "Unassigned" }];
+  if (Array.isArray(members) && acc.canListMembers) {
+    if (acc.userID) choices.push({ id: acc.userID, title: "You" });
+    for (const m of members) if (m.user_id !== acc.userID) choices.push({ id: m.user_id, title: memberName(m) });
+  } else if (acc.userID && acc.isManager) {
+    choices.push({ id: acc.userID, title: "You" });
+  }
+  return choices;
+}
+
+export function assigneeLimitNote(acc) {
+  return acc.isManager && !acc.canListMembers
+    ? "Only an owner can see the team list, so you can assign a job to yourself or leave it unassigned."
+    : null;
+}
+
+export function memberName(member) {
+  return member.display_name || member.email || "A technician";
+}
+
+/** Who a job is assigned to, in words; never guesses a name it cannot read. */
+export function assigneeText(assignee, me, members) {
+  if (!assignee) return "Unassigned";
+  if (assignee === me) return "You";
+  const member = Array.isArray(members) ? members.find((m) => m.user_id === assignee) : null;
+  return member ? memberName(member) : "A technician";
+}
+
+// --- jobs ------------------------------------------------------------------------------------------------------------
+
+export function statusTitle(status) {
+  return { scheduled: "Upcoming", in_progress: "In progress", completed: "Completed", cancelled: "Cancelled" }[status]
+    ?? "Status not shown";
+}
+
+export function jobTitle(job) {
+  return job.reference ? `RO ${job.reference} · ${job.title}` : job.title;
+}
+
+export function vehicleText(vehicle) {
+  return vehicle ? `${vehicle.year} ${vehicle.make} ${vehicle.model}` : "Vehicle not shown";
+}
+
+export function jobGroups(jobs) {
+  return {
+    inProgress: jobs.filter((j) => j.status === "in_progress"),
+    upcoming: jobs.filter((j) => j.status === "scheduled"),
+    completed: jobs.filter((j) => j.status === "completed"),
+    cancelled: jobs.filter((j) => !["in_progress", "scheduled", "completed"].includes(j.status)),
+  };
+}
+
+/** Jobs whose observations the overview reads: open ones, at most `limit`, so a big shop is not a request per job. */
+export function jobsToScan(jobs, limit = 20) {
+  return jobs.filter((j) => j.status === "in_progress" || j.status === "scheduled").slice(0, limit);
+}
+
+/** Overview counts and the unacknowledged observations, oldest first. */
+export function overview(jobs, observationsByJob) {
+  const attention = [];
+  for (const job of jobs) {
+    for (const o of observationsByJob[job.id] ?? []) if (!o.acknowledged_by) attention.push({ job, observation: o });
+  }
+  attention.sort((a, b) => (a.observation.created_at + a.observation.id < b.observation.created_at + b.observation.id ? -1 : 1));
+  return {
+    inProgress: jobs.filter((j) => j.status === "in_progress").length,
+    scheduled: jobs.filter((j) => j.status === "scheduled").length,
+    completed: jobs.filter((j) => j.status === "completed").length,
+    attention,
+  };
+}
+
+/** Assignment and cancellation are offered only on an open job, and only to a manager. */
+export function canChangeJob(acc, job) {
+  return acc.canManageJobs && (job.status === "scheduled" || job.status === "in_progress");
+}
+
+export function summaryText(job) {
+  if (job.status !== "completed") return null;
+  return job.completion_summary ?? "No completion summary was recorded, or its text is no longer available.";
+}
+
+// --- observations ----------------------------------------------------------------------------------------------------
+
+export function observationText(o) {
+  return o.text_available && typeof o.text === "string" ? o.text : "Text no longer available";
+}
+
+export function observationStatus(o) {
+  return o.acknowledged_by ? "Acknowledged" : "Needs review";
+}
+
+export const REVIEW_NOTE = "Review it with the technician in the shop. Acknowledging records that you read it; it does not approve any additional work.";
+export const AUTHORIZATION_NOTE = "Work authorization: unchanged. Acknowledging approves no additional work.";
+
+// --- invitations -----------------------------------------------------------------------------------------------------
+
+export function invitationTitle(status) {
+  return { pending: "Pending", accepted: "Accepted", revoked: "Revoked", expired: "Expired" }[status] ?? "Status not shown";
+}
+
+export function canRevoke(invitation) {
+  return invitation.status === "pending";
+}
+
+// --- integrations (fixed list; claims no sync) -----------------------------------------------------------------------
+
+export function integrationName(i) {
+  return { nhtsa_vpic: "NHTSA VIN decode", shop_system: "Tekmetric", motor: "MOTOR", carvis_brain: "CARVIS Brain" }[i.id]
+    ?? "Integration";
+}
+
+export function integrationCategory(i) {
+  return { nhtsa_vpic: "Vehicle identity", shop_system: "Shop management", motor: "Repair information",
+    carvis_brain: "Reviewed repair evidence" }[i.id] ?? "Other";
+}
+
+export function integrationStatus(i) {
+  switch (i.status) {
+    case "available": return "Available · Public VIN data, no account needed";
+    case "not_connected": return i.simulated ? "Not connected · Jobs here are simulated; nothing is sent"
+      : "Not connected · Jobs are kept in CARVIS only";
+    case "licence_required": return "Unavailable · Licence required";
+    case "synthetic": return "Simulated evidence only · Not for repair";
+    case "unavailable": return "Unavailable";
+    default: return "Status not shown";
+  }
+}
+
+export const INTEGRATIONS_FOOTER = "This list is fixed. CARVIS connects to no shop system in this version, and nothing is synchronized. A provider can be enabled only after its authorization and an approved data agreement.";
+
+// --- problems --------------------------------------------------------------------------------------------------------
+
+const SIGNED_OUT = "Your session has ended. Sign in again.";
+
+export const INVITATION_UNCERTAIN = Object.freeze({
+  message: "CARVIS did not answer, so no code can be shown. An invitation may have been made: check the list, revoke any you do not need, then invite again.",
+  next: "reload",
+});
+
+/**
+ * What a failed request tells the manager, and what happens next: reload | leave | retry | signedOut | none.
+ * Copy is decided here from the status and code, never from the server's message. `operation` is one of listJobs,
+ * readJob, assign, cancel, acknowledge, observations, vehicles, members, invitations, invite, revoke, integrations,
+ * account.
+ */
+export function problemFrom(failure, operation) {
+  const p = (message, next = "none") => ({ message, next });
+  switch (failure?.kind) {
+    case "unauthorized":
+      return p(SIGNED_OUT, "signedOut");
+    case "notFound":
+      switch (operation) {
+        case "listJobs": case "members": case "invitations": case "invite": case "integrations": case "vehicles":
+          return p("This shop is no longer available to you. Choose another shop in Settings.");
+        case "acknowledge": return p("This observation is no longer available to you.", "leave");
+        case "revoke": return p("This invitation is no longer available to you. The list has been reloaded.", "reload");
+        default: return p("This job is no longer available to you.", "leave");
+      }
+    case "forbidden":
+      if (operation === "members") return p("Only an owner of this shop can see its team list.");
+      if (["invite", "invitations", "revoke"].includes(operation)) {
+        return p("Invitations here are not available to you: you no longer manage this shop, or its members are fixed.");
+      }
+      return p("Your role in this shop does not allow this. Your role may have changed; reload the shop.");
+    case "conflict":
+      switch (failure.code) {
+        case "job_version_conflict":
+          return p("This job changed elsewhere. It has been reloaded; review it and try again.", "reload");
+        case "job_state_conflict":
+          return p("This job's status no longer allows this. It has been reloaded.", "reload");
+        case "invitation_unavailable":
+          return operation === "revoke"
+            ? p("This invitation was already accepted, so it cannot be revoked. The list has been reloaded.", "reload")
+            : p("This invitation can no longer be used.", "reload");
+        default:
+          return p("This changed meanwhile. It has been reloaded; review it and try again.", "reload");
+      }
+    case "invalid":
+      if (failure.code === "assignee_invalid") {
+        return p("That person is not an active member of this shop. Choose someone else.", "reload");
+      }
+      return p("CARVIS could not accept this request. Reload and try again.", "reload");
+    case "rateLimited":
+      return operation === "invite" ? INVITATION_UNCERTAIN
+        : p("Too many changes in a short time. Wait a moment, then try again.", "retry");
+    case "transport":
+      return operation === "invite" ? INVITATION_UNCERTAIN
+        : p("CARVIS could not be reached. Nothing more is sent until you press Try again.", "retry");
+    case "unavailable":
+      if (operation === "invite") return INVITATION_UNCERTAIN;
+      return failure.retryable
+        ? p("CARVIS is unavailable right now. Nothing more is sent until you press Try again.", "retry")
+        : p("CARVIS could not do this right now. Reload before trying again.", "reload");
+    case "unsupportedClient":
+      return p("This version of the dashboard is no longer supported. Reload the page.");
+    default:
+      return p("CARVIS could not do this right now. Reload before trying again.", "reload");
+  }
+}
+
+// --- one write at a time ---------------------------------------------------------------------------------------------
+
+/**
+ * The dashboard's writes: one in flight at a time across the whole page; a second press while one is sending does
+ * nothing. A reply for anything but the write in flight is ignored. "Try again" is allowed only for the same write,
+ * only after a retryable failure, and only by the manager's press.
+ */
+export class WriteGate {
+  #inFlight = null;
+  #failed = null;
+  problem = null;
+
+  get isSending() {
+    return this.#inFlight !== null;
+  }
+
+  get inFlight() {
+    return this.#inFlight;
+  }
+
+  /** True when `write` may be sent now; it is then in flight. */
+  begin(write) {
+    if (this.#inFlight !== null) return false;
+    this.#inFlight = write;
+    this.#failed = null;
+    this.problem = null;
+    return true;
+  }
+
+  succeed(write) {
+    if (this.#inFlight !== write) return false;
+    this.#inFlight = null;
+    return true;
+  }
+
+  fail(write, problem) {
+    if (this.#inFlight !== write) return false;
+    this.#inFlight = null;
+    this.problem = problem;
+    this.#failed = problem?.next === "retry" ? write : null;
+    return true;
+  }
+
+  canRetry(write) {
+    return this.#inFlight === null && this.#failed === write;
+  }
+
+  /** Forget everything (a workspace change or sign-out); a late reply is then ignored. */
+  reset() {
+    this.#inFlight = null;
+    this.#failed = null;
+    this.problem = null;
+  }
+}

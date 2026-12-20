@@ -273,7 +273,8 @@ dependencies change. GitHub CI runs these checks without provider credentials or
 - SpacetimeDB TypeScript type checking;
 - the workflow-script tests (`scripts/tests/check-disk-space-test.sh`, `scripts/tests/ci-scripts-test.sh`,
   `scripts/tests/ci-workflow-test.py`);
-- documentation links and stale paths (`scripts/check-docs.sh`).
+- documentation links and stale paths (`scripts/check-docs.sh`);
+- the manager web dashboard's pure modules (`node --test web/tests/*.test.mjs`, in Hygiene, on the runner's Node).
 
 **CI structure.**
 
