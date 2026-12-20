@@ -23,6 +23,11 @@ nonisolated struct MicrophoneClaims: Equatable, Sendable {
         return true
     }
 
+    /// True when `user`, stopping or abandoning a start, may deactivate the shared audio session: no one holds the
+    /// microphone, or `user` does. A user whose claim was refused, or whose stopped start finishes after the other user
+    /// claimed, must leave the session alone, because it is the other user's.
+    func mayDeactivateSession(_ user: MicrophoneUser) -> Bool { holder == nil || holder == user }
+
     /// Gives the microphone back. Only the holder can release it; a release by anyone else does nothing.
     mutating func release(_ user: MicrophoneUser) {
         if holder == user { holder = nil }

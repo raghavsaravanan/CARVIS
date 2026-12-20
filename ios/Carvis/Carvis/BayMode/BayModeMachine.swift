@@ -312,8 +312,10 @@ final class CaptureStarter {
     func invalidate() { generation += 1 }
 
     /// Runs `steps` in order, after any earlier attempt has finished. Returns false, having skipped the
-    /// remaining steps, if `invalidate()` was called once the attempt began.
+    /// remaining steps, if `invalidate()` was called once the attempt was requested, including while it
+    /// waited for an earlier attempt (start, stop, start, stop never runs the second start).
     func run(_ steps: [() async throws -> Void]) async throws -> Bool {
+        let attempt = generation
         while starting {
             await withCheckedContinuation { waiters.append($0) }
         }
@@ -324,7 +326,6 @@ final class CaptureStarter {
             waiters = []
             waiting.forEach { $0.resume() }
         }
-        let attempt = generation
         for step in steps {
             guard attempt == generation else { return false }
             try await step()

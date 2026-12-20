@@ -57,6 +57,9 @@ For each, start **Dictate** first and confirm the indicator is on; record whethe
    indicator stays on. Dictation does not stop for inactive today, because the permission prompt also makes the app
    inactive.
 7. Edit a dictated draft by hand: the note under the field changes from "Dictated" to "Typed".
+8. Tap **Dictate**, **Stop**, **Dictate**, **Stop** as fast as you can (repeat five times). Record whether the
+   indicator is off within 1 s of the last **Stop** and stays off for 10 s, and that the field is idle (a stopped
+   start never begins capturing).
 
 ### D5. Calls and Bay Mode never share the microphone with dictation
 1. Bay Mode on (standby): **Dictate** says "Bay Mode is using the microphone. Pause Bay Mode to dictate"; no capture.
@@ -83,6 +86,9 @@ For each, start **Dictate** first and confirm the indicator is on; record whethe
 6. The same for **Confirm completion**: only "confirm" in the window completes the job.
 7. A colleague says "confirm" from 1 m, 3 m while the window is open: record whether it confirmed. (The window is
    the protection: it is short and only the technician opens it.)
+8. Review an observation, switch to another tab (or Home Screen and back), return to the job with the read-back
+   still shown, tap **Confirm by voice**: the window opens (no "only while the read-back is on screen" refusal), and
+   "confirm" sends it.
 
 ### D7. Routes and accessibility
 1. With a Bluetooth headset connected, dictate: record which microphone was used and whether the headset audio
@@ -110,6 +116,7 @@ Device: not run. iOS: not run. Headset: not run. Build commit: not run. Tester a
 | D4.5 | 60 s limit | not run | stops at 60 s |
 | D4.6 | Control Centre (inactive) | not run | record |
 | D4.7 | Edit makes it typed | not run | "Typed" |
+| D4.8 | Fast Dictate/Stop/Dictate/Stop | not run | indicator off ≤ 1 s and stays off |
 | D5.1 | Bay Mode standby refuses dictation | not run | refused with reason |
 | D5.2 | Tab switch stops dictation before Bay Mode | not run | never both listening |
 | D5.3 | Call start releases dictation (live call) | not run | released before the call |
@@ -122,5 +129,6 @@ Device: not run. iOS: not run. Headset: not run. Build commit: not run. Tester a
 | D6.5 | "confirm" while drafting | not run | text only |
 | D6.6 | Completion by voice | not run | only in its window |
 | D6.7 | A colleague's "confirm" | not run | record |
+| D6.8 | Voice confirm after returning to the read-back | not run | window opens, "confirm" sends once |
 | D7.1 | Headset dictation | not run | record |
 | D7.2 | VoiceOver and Dynamic Type | not run | usable |

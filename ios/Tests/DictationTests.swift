@@ -16,7 +16,7 @@ struct DictationTests {
     /// On the job screen, in the foreground, nothing else holding audio.
     static func ready() -> DictationMachine {
         var machine = DictationMachine()
-        check(machine.handle(.foreground) == [] && machine.handle(.screenAppeared) == [], "screen reports do nothing")
+        check(machine.handle(.foreground) == [] && machine.handle(.screenAppeared(nil)) == [], "screen reports do nothing")
         return machine
     }
 
@@ -77,6 +77,21 @@ struct DictationTests {
         check(claims.holder == .bayMode, "dictation cannot release Bay Mode's claim")
         claims.release(.bayMode)
         check(claims.claim(.dictation), "free again after Bay Mode releases")
+
+        // The shared audio session: a user may deactivate it only when no other user holds the microphone.
+        claims = MicrophoneClaims()
+        check(claims.mayDeactivateSession(.dictation) && claims.mayDeactivateSession(.bayMode),
+              "with no holder, a stopping user may deactivate the session")
+        check(claims.claim(.bayMode), "Bay Mode holds the microphone")
+        check(claims.mayDeactivateSession(.bayMode), "the holder may deactivate its own session")
+        check(!claims.claim(.dictation) && !claims.mayDeactivateSession(.dictation),
+              "a refused dictation claim never deactivates Bay Mode's session")
+        claims.release(.bayMode)
+        check(claims.claim(.dictation) && !claims.mayDeactivateSession(.bayMode),
+              "a refused or abandoned Bay Mode start never deactivates dictation's session")
+        check(claims.mayDeactivateSession(.dictation), "dictation may deactivate its own session")
+        claims.release(.dictation)
+        check(claims.mayDeactivateSession(.bayMode), "after the release, a late stop may deactivate it")
     }
 
     // MARK: Start only in the foreground, on screen, with nobody else holding audio
@@ -84,7 +99,7 @@ struct DictationTests {
     static func startGate() {
         var machine = DictationMachine()
         check(machine.handle(.startDraft(.observation)) == [] && machine.refusal == .notOnScreen, "fails closed at launch")
-        _ = machine.handle(.screenAppeared)
+        _ = machine.handle(.screenAppeared(nil))
         check(machine.handle(.startDraft(.observation)) == [] && machine.refusal == .notOnScreen,
               "on screen but not reported in the foreground: no capture")
         machine = DictationMachine()
@@ -301,6 +316,23 @@ struct DictationTests {
         check(window.handle(.readBackHidden) == [.stopCapture], "the read-back leaving the screen closes the window")
         check(window.handle(.heard("confirm", settled: true, session: session)) == [], "and nothing is confirmed")
         check(window.handle(.openConfirmWindow) == [] && window.refusal == .noReadBack, "no window once it is gone")
+
+        // Leaving the job screen and coming back to a read-back still on screen: voice confirm works again.
+        var returned = ready()
+        _ = returned.handle(.readBackShown(observationReadBack))
+        _ = returned.handle(.screenLeft)
+        check(returned.readBack == nil, "leaving the screen forgets the read-back")
+        _ = returned.handle(.screenAppeared(observationReadBack))
+        check(returned.readBack == observationReadBack, "coming back reports the read-back on screen")
+        check(returned.handle(.openConfirmWindow) == [.startCapture(.confirm(observationReadBack), session: returned.session,
+                                                                     limit: 8)],
+              "voice confirm opens on the read-back shown after coming back")
+        var empty = ready()
+        _ = empty.handle(.readBackShown(observationReadBack))
+        _ = empty.handle(.screenLeft)
+        _ = empty.handle(.screenAppeared(nil))
+        check(empty.handle(.openConfirmWindow) == [] && empty.refusal == .noReadBack,
+              "coming back without a read-back on screen still refuses")
 
         (window, session) = confirming()
         check(window.handle(.readBackShown(completionReadBack)) == [.stopCapture], "a different read-back closes the window")

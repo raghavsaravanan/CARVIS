@@ -277,18 +277,28 @@ struct BayModeTests {
         check(listener.contains("requiresOnDeviceRecognition = true"), "recognition is on-device only")
         check(listener.contains("supportsOnDeviceRecognition"), "unsupported on-device recognition fails closed")
         check(!listener.contains("print("), "the listener logs nothing it hears")
-        // Releasing the shared session never happens while a call owns the audio (as VoiceListener.stop()).
-        for function in ["private func releaseSession()", "func stopAndRelease() async"] {
-            guard let range = listener.range(of: function) else {
-                check(false, "listener has \(function)")
+        // Releasing the shared session never happens while a call owns the audio (as VoiceListener.stop()), nor while
+        // the other local capture holds the microphone claim (dictation's recognizer follows the same rule).
+        let recognizer = (try? String(contentsOfFile: "ios/Carvis/Carvis/Jobs/DictationRecognizer.swift",
+                                      encoding: .utf8)) ?? ""
+        for (name, source, function, user) in [
+            ("listener", listener, "private func releaseSession()", "bayMode"),
+            ("listener", listener, "func stopAndRelease() async", "bayMode"),
+            ("recognizer", recognizer, "private func releaseSession()", "dictation"),
+        ] {
+            guard let range = source.range(of: function) else {
+                check(false, "\(name) has \(function)")
                 continue
             }
-            let body = listener[range.upperBound...].prefix(400)
-            let guardAt = body.range(of: "guard !AudioOwnership.conversationOwnsAudio else { return }")
+            let body = source[range.upperBound...].prefix(400)
+            let guardAt = body.range(of: "guard !AudioOwnership.conversationOwnsAudio, "
+                + "LocalMicrophone.claims.mayDeactivateSession(.\(user)) else { return }")
             let deactivateAt = body.range(of: "setActive(false")
             check(guardAt != nil && deactivateAt != nil && guardAt!.lowerBound < deactivateAt!.lowerBound,
-                  "\(function) checks call ownership before deactivating the session")
+                  "\(name) \(function) checks call ownership and the claim before deactivating the session")
         }
+        check(recognizer.components(separatedBy: "setActive(false").count - 1 == 1,
+              "the recognizer deactivates the session only in its guarded place")
         check(listener.components(separatedBy: "setActive(false").count - 1 == 2,
               "the session is deactivated only in the two guarded places")
         let harness = (try? String(contentsOfFile: "\(directory)/WakeFeasibilityHarness.swift", encoding: .utf8)) ?? ""
@@ -459,6 +469,28 @@ extension BayModeTests {
         check(await pending.value == false, "the pending start is abandoned")
         check(await resumed.value == true, "the resumed start runs")
         check(log == ["old: permission", "new: tap"], "exactly one tap after pause and resume: \(log)")
+
+        // Start, stop, start, stop: the second start was superseded while it waited for the first, so it never
+        // begins capture (it reads its attempt before waiting, not after).
+        log = []
+        let running = Task { @MainActor in
+            try? await starter.run([
+                { log.append("first: begin"); try? await Task.sleep(for: .milliseconds(30)) },
+                { log.append("first: tap") },
+            ])
+        }
+        await Task.yield()
+        starter.invalidate()   // stop
+        let superseded = Task { @MainActor in
+            try? await starter.run([{ log.append("second: begin") }, { log.append("second: tap") }])
+        }
+        await Task.yield()
+        starter.invalidate()   // stop again, while the second start still waits
+        check(await running.value == false, "the first start is abandoned by the stop")
+        check(await superseded.value == false, "a start stopped while it waited is abandoned")
+        check(log == ["first: begin"], "a superseded start never begins capture: \(log)")
+        check((try? await starter.run([{ log.append("third: tap") }])) == true && log.last == "third: tap",
+              "the next start after the stops runs")
 
         struct Refused: Error {}
         do {
