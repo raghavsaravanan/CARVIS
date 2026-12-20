@@ -206,8 +206,8 @@ struct ReplyCard: View {
     }
 }
 
-/// "Simulated data · Not for repair" on a synthetic answer, refusal or source.
-private struct SimulatedTag: View {
+/// "Simulated data · Not for repair" on a synthetic answer, refusal or source (also History, M4-7).
+struct SimulatedTag: View {
     var text = "Simulated data · Not for repair"
 
     var body: some View {
@@ -220,8 +220,8 @@ private struct SimulatedTag: View {
     }
 }
 
-/// A cited source in the reply: its title (or its number when the server has none), and where in it.
-private struct EvidenceRow: View {
+/// A cited source in the reply: its title (or its number when the server has none), and where in it (also History).
+struct EvidenceRow: View {
     let evidence: V1.Evidence
     let simulated: Bool
 

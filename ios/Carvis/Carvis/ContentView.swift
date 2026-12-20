@@ -24,6 +24,8 @@ struct ContentView: View {
     @State private var answers: AnswerStore?
     /// The caller's jobs in the selected workspace (M4-9a), over the same Garage.
     @State private var jobs: JobStore?
+    /// The caller's History in the selected workspace (M4-7), in memory only; dropped with the workspace or session.
+    @State private var history: HistoryStore?
     @Namespace private var zoom
 
     init() {
@@ -79,7 +81,7 @@ struct ContentView: View {
             if store.isReady {
                 AppShell(role: store.role, selection: $tab, garage: garage.map { garage in
                     { AnyView(GarageView(store: garage, simulated: store.selectedWorkspace?.simulated == true)) }
-                }, answers: answers) {
+                }, answers: answers, history: history) {
                     AccountWorkspaceHome(store: store, garage: garage, jobs: jobs) { tab = .garage }
                 }
                 .environment(assistant)
@@ -102,6 +104,8 @@ struct ContentView: View {
             garage = workspace == nil ? nil : GarageStore(session: store)
             answers = garage.map { AnswerStore(session: store, garage: $0) }
             jobs = garage.map { JobStore(session: store, garage: $0) }
+            history?.clear()
+            history = workspace == nil ? nil : HistoryStore(session: store)
             // Voice over /v1 uses the same conversation as typed questions; only read with the M4-6b switch on.
             assistant.v1Voice = answers.map { V1VoiceBackend(answers: $0, client: store.client) }
         }

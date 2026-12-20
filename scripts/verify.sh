@@ -119,6 +119,17 @@ swiftc -module-cache-path /tmp/carvis-dictation-swift-cache \
   ios/Tests/DictationTests.swift \
   -o /tmp/carvis-dictation-tests
 /tmp/carvis-dictation-tests
+swiftc -module-cache-path /tmp/carvis-history-swift-cache \
+  ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+  ios/Carvis/Carvis/Backend/V1/V1History.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Account.swift \
+  ios/Carvis/Carvis/History/HistoryJourney.swift \
+  ios/Carvis/Carvis/Account/AccountJourney.swift \
+  ios/Tests/HistoryAccountTests.swift \
+  -o /tmp/carvis-history-tests
+/tmp/carvis-history-tests
 
 echo "== SpacetimeDB TypeScript =="
 if [[ ! -x backend/spacetimedb/module/node_modules/.bin/tsc ]]; then

@@ -157,11 +157,35 @@ Only the public project URL and the publishable key are in the app; the backend 
   confirms nothing. The tap buttons always work. Rules: `Jobs/Dictation.swift`, tested by
   `ios/Tests/DictationTests.swift`; device checks: [the run sheet](job-dictation-run-sheet.md). Not yet validated on
   a device.
-- Not yet on `/v1`: History (M4-7). The deletion status after a 401 comes with M4-7.
+- History (`History/`, `Backend/V1/V1History.swift`, M4-7; Figma P10, P11, P13, E06, E07, X04): the caller's own
+  conversations in the selected workspace (`GET /v1/conversations`, newest first, "Load earlier" by cursor; "Find" filters
+  only what is loaded, since the server has no search) and each one's turns (`GET /v1/conversations/{id}`), with the
+  answer or refusal shown verbatim as on the Call tab, its sources and "Simulated data · Not for repair" where the server
+  marks it. A turn with `text_available: false` says "Text no longer available", never an error, and keeps its outcome
+  and sources. History is held in memory only, for one user and workspace: the store is dropped with the workspace or
+  the session, and every reply is checked against the scope and screen it was read for, so a late reply changes
+  nothing and never navigates. **Feedback** on an answer: one report per turn (`POST /v1/turns/{id}/feedback` with an
+  `Idempotency-Key`; the comment field only while `features.feedback_comment` is on), sent once per tap; offline, 429
+  and retryable 5xx offer "Try again" with the same key, `feedback_exists` reloads and shows the report,
+  `feedback_comment_disabled` asks to send without the comment. "Remove feedback" (`DELETE`, after a confirmation)
+  also discards a report waiting to be retried.
+- Account (`Account/`, `Backend/V1/V1Account.swift`, M4-7; Figma P12privacy, P12delete, P12restore, X05–X08), from
+  Profile → Privacy & data: the retention summary; **Export my data** (`GET /v1/me/export`, waited for up to 5 minutes,
+  refused unless it is a whole JSON document, shared with the share sheet from memory; the app writes no copy and lets
+  it go on Done, Cancel or leaving the screen); **Delete account** (the consequences, then typing `DELETE`, then one
+  `DELETE /v1/me`; `shop_needs_owner` says so and links to that shop's owners). While the account is being deleted, the
+  **deletion status** replaces every screen: the date, **Restore account** (`POST /v1/me/restore`, once per tap;
+  `account_deletion_started` leaves only signing out), **Check status** and **Return to sign in**. Any `/v1` 401 first
+  asks `GET /v1/me/deletion` (with a refreshed token after its own 401): a pending deletion shows its status, anything
+  else signs out as before. **Shop owners** (Profile, for an owner of the selected shop): the active members
+  (`GET /v1/workspaces/{id}/members`) and "Make owner" after a confirmation that names the person
+  (`PUT /v1/workspaces/{id}/owners/{user_id}`; the route has no version or key, is idempotent and takes nobody's role
+  away, so ownership passes on by naming another owner). 403, 404 and 422 each have their own copy and reload the
+  members. None of these writes is ever sent twice by itself.
 
 Pure checks: `ios/Tests/V1ContractTests.swift`, `ios/Tests/GarageTests.swift`, `ios/Tests/AnswerTests.swift`,
-`ios/Tests/V1CallTests.swift`, `ios/Tests/JobTests.swift` and `ios/Tests/DictationTests.swift` (in `scripts/verify.sh`
-and CI).
+`ios/Tests/V1CallTests.swift`, `ios/Tests/JobTests.swift`, `ios/Tests/DictationTests.swift` and
+`ios/Tests/HistoryAccountTests.swift` (in `scripts/verify.sh` and CI).
 
 ## Bay Mode (M4-11)
 

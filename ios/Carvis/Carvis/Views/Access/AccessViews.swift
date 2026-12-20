@@ -7,6 +7,21 @@ struct AccessFlowView: View {
 
     var body: some View {
         Group {
+            if store.deletionStatus != nil {
+                // M4-7: an account being deleted sees its status and restore, nothing else.
+                DeletionStatusView(store: store)
+            } else {
+                phase
+            }
+        }
+        .background(CarvisColor.background.ignoresSafeArea())
+        .tint(CarvisColor.text)
+        .foregroundStyle(CarvisColor.text)
+    }
+
+    @ViewBuilder
+    private var phase: some View {
+        Group {
             switch store.phase {
             case .restoring, .loadingAccount:
                 AccessLoadingView()
@@ -18,9 +33,6 @@ struct AccessFlowView: View {
                 SignInView(store: store)
             }
         }
-        .background(CarvisColor.background.ignoresSafeArea())
-        .tint(CarvisColor.text)
-        .foregroundStyle(CarvisColor.text)
     }
 }
 
@@ -475,6 +487,15 @@ struct ProfileSheet: View {
                                detail: WorkspaceCard.roleTitle(workspace.role),
                                status: workspace.simulated == true ? "Simulated data only" : nil,
                                tone: .warning)
+                }
+                // M4-7: privacy, export and deletion; a shop owner's owners.
+                NavigationLink("Privacy & data") { PrivacyDataView(session: store) }
+                    .buttonStyle(.carvisSecondary)
+                if let workspace = store.selectedWorkspace, workspace.kind == .shop, workspace.role == "owner" {
+                    NavigationLink("Shop owners") {
+                        ShopOwnersView(session: store, workspaceID: workspace.id, shopName: workspace.name)
+                    }
+                    .buttonStyle(.carvisSecondary)
                 }
                 if store.workspaces.count > 1 {
                     Button("Switch workspace") {

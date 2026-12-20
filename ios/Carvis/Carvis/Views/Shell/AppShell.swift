@@ -13,6 +13,8 @@ struct AppShell<Workspace: View>: View {
     var garage: (() -> AnyView)?
     /// Typed questions on the Call tab (M4-6a); nil in the local mode.
     var answers: AnswerStore?
+    /// The signed-in History (M4-7); nil keeps the pending state of the local mode.
+    var history: HistoryStore?
     @ViewBuilder var workspace: () -> Workspace
     @State private var requestedView: ShellView = .manageShop
     /// The system bar sits under the keyboard; this one would ride above it, so it steps aside instead.
@@ -64,10 +66,14 @@ struct AppShell<Workspace: View>: View {
                 localGarage
             }
         case .history:
-            PendingDestination(
+            if let history {
+                HistoryView(store: history) { selection = .call }
+            } else {
+                PendingDestination(
                 title: "History",
-                message: "Your conversation history, with each answer's source, comes with CARVIS accounts."
-            )
+                    message: "Your conversation history, with each answer's source, comes with CARVIS accounts."
+                )
+            }
         case .jobs:
             PendingDestination(title: "Jobs", message: "Shop jobs need a shop workspace and sign-in.")
         case .team:
