@@ -153,7 +153,7 @@ private struct DeleteAccountView: View {
                 .disabled(store.deletion.isSending)
                 .accessibilityLabel("Type \(AccountPath.deletionWord) to confirm")
             if case .failed(let problem) = store.deletion.phase {
-                CarvisCard(title: "Not scheduled", detail: problem.message, tone: .negative)
+                CarvisCard(title: problem.title("Not scheduled"), detail: problem.message, tone: .negative)
                 if case .nameOwner(let id) = problem.next, let shop = store.shop(id: id) {
                     NavigationLink("Make another owner of \(shop.name)") {
                         ShopOwnersView(session: store.session, workspaceID: shop.id, shopName: shop.name)
@@ -197,7 +197,7 @@ struct DeletionStatusView: View {
                                status: status.phase == .ended ? "Restore period over" : "Restore within the grace period",
                                tone: status.phase == .ended ? .negative : .warning)
                     if let problem = status.problem {
-                        CarvisCard(title: "Not restored", detail: problem.message, tone: .negative)
+                        CarvisCard(title: problem.title("Not restored"), detail: problem.message, tone: .negative)
                     }
                     if status.canRestore || status.isBusy {
                         Button(status.phase == .restoring ? "Restoring…" : "Restore account") {
@@ -306,7 +306,7 @@ struct ShopOwnersView: View {
         case .named(let member):
             CarvisCard(title: "\(member.name) is now an owner", detail: model.shopName, status: "Owner", tone: .positive)
         case .failed(_, let problem):
-            CarvisCard(title: "Not changed", detail: problem.message, tone: .negative)
+            CarvisCard(title: problem.title("Not changed"), detail: problem.message, tone: .negative)
         case .idle, .confirming:
             EmptyView()
         }

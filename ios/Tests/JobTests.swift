@@ -247,8 +247,35 @@ struct JobTests {
         check(machine.phase == .idle, "back to the draft")
         _ = machine.reviewObservation(JobDraft(text: "Rear pads show wear"))
         let second = machine.confirmObservation(key: "k3")!
-        machine.succeeded(second, job: nil)
+        check(second == .observe(ObservationBody(text: "Rear pads show wear"), key: "k3"),
+              "after a refusal (409) the same text is a new attempt with a new key")
+        // A retryable failure, then Edit and confirm the same text again: the same key, so the server stores it once.
+        machine.failed(second, offline)
+        machine.cancelReview()
+        _ = machine.reviewObservation(JobDraft(text: " Rear pads show wear "))
+        check(machine.confirmObservation(key: "k4") == second, "the same confirmed text after a retryable failure reuses its key")
+        machine.failed(second, JobProblem.from(.unavailable(code: "x", retryable: true), during: .observe))
+        machine.cancelReview()
+        _ = machine.reviewObservation(JobDraft(text: "Rear pads show heavy wear"))
+        let editedWrite = machine.confirmObservation(key: "k5")!
+        check(editedWrite == .observe(ObservationBody(text: "Rear pads show heavy wear"), key: "k5"), "an edited draft gets a new key")
+        machine.failed(editedWrite, offline)
+        machine.cancelReview()
+        _ = machine.reviewObservation(JobDraft(text: "Rear pads show wear"))
+        let back = machine.confirmObservation(key: "k6")!
+        check(back == .observe(ObservationBody(text: "Rear pads show wear"), key: "k6"),
+              "only the last unresolved draft keeps its key; an earlier text is a new draft")
+        machine.failed(back, offline)
+        machine.cancelReview()
+        _ = machine.reviewObservation(JobDraft(text: "Rear pads show wear"))
+        check(machine.confirmObservation(key: "k6b") == back, "confirmed again after a timeout: still its key")
+        machine.succeeded(back, job: nil)
         check(machine.done == .observationSent && machine.phase == .idle && machine.job.version == 3, "observation sent")
+        _ = machine.reviewObservation(JobDraft(text: "Rear pads show wear"))
+        let afterSuccess = machine.confirmObservation(key: "k7")!
+        check(afterSuccess == .observe(ObservationBody(text: "Rear pads show wear"), key: "k7"),
+              "after a success the same text again is a new observation with a new key")
+        machine.succeeded(afterSuccess, job: nil)
 
         // MARK: Detail machine: completion (explicit confirmation of the exact summary)
 

@@ -297,7 +297,7 @@ private struct HistoryTurnCard: View {
         if let existing = feedback.existing {
             CarvisCard(title: "Your report: \(existing.kind.title)", detail: existing.comment, status: "Submitted", tone: .neutral)
             if case .removeFailed(let problem) = feedback.phase {
-                CarvisCard(title: "Not removed", detail: problem.message, tone: .negative)
+                CarvisCard(title: problem.title("Not removed"), detail: problem.message, tone: .negative)
                 if problem.isRetryable {
                     Button("Try removing again", action: retryRemove).buttonStyle(.carvisSecondary)
                 }
@@ -390,7 +390,7 @@ private struct FeedbackSheet: View {
             .font(CarvisFont.detail)
             .foregroundStyle(CarvisColor.muted)
         if let problem = machine.problem {
-            CarvisCard(title: "Not sent", detail: problem.message, tone: .negative)
+            CarvisCard(title: problem.title("Not sent"), detail: problem.message, tone: .negative)
             if problem.next == .dropComment {
                 Button("Remove the comment") {
                     comment = ""

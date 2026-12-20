@@ -18,6 +18,29 @@ nonisolated enum DeletionGate {
         default: .signOut
         }
     }
+
+    /// The probe's reply, applied only to the session that asked: nil (drop it) when the session ended or changed user
+    /// while the probe was in flight, so a late reply neither shows a deletion screen after sign-out nor signs out a
+    /// session that started since.
+    static func after401(_ probe: Result<V1.Deletion, V1.Failure>, asked: SessionStamp, now: SessionStamp) -> Decision? {
+        guard now.admits(replyTo: asked) else { return nil }
+        return after401(probe)
+    }
+}
+
+/// Which session a reply belongs to: the sign-out count and the signed-in user when the request left. Any sign-out or
+/// change of user makes a new stamp, so a reply carrying the old one is not applied (SessionStore).
+nonisolated struct SessionStamp: Equatable, Sendable {
+    /// Counts sign-outs (and accounts dropped on a failed load) on this device since launch.
+    let epoch: Int
+    let userID: String?
+    /// Only a signed-in or loading session can apply an account reply.
+    let active: Bool
+
+    /// True when a reply to a request sent under `asked` may be applied now: the same session, still active.
+    func admits(replyTo asked: SessionStamp) -> Bool {
+        asked.active && active && asked.epoch == epoch && asked.userID == userID
+    }
 }
 
 /// Scheduling deletion (P12delete): the user types the word, then one `DELETE /v1/me`.

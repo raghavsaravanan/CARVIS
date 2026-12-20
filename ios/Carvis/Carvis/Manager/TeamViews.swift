@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 // MARK: M08 · Team
 
@@ -178,8 +179,18 @@ struct InviteSheet: View {
         }
     }
 
+    /// An invitation admits whoever holds it: it stays on this device (no Universal Clipboard) and leaves the pasteboard
+    /// after `InvitationPasteboard.lifetime`.
     private func copy(_ text: String, _ note: String) {
-        UIPasteboard.general.string = text
-        copied = note
+        UIPasteboard.general.setItems([[UTType.plainText.identifier: text]], options: [
+            .localOnly: true,
+            .expirationDate: Date().addingTimeInterval(InvitationPasteboard.lifetime),
+        ])
+        copied = "\(note) · This device only, for 10 minutes"
     }
+}
+
+/// How long a copied invitation link or code stays on the pasteboard.
+enum InvitationPasteboard {
+    static let lifetime: TimeInterval = 10 * 60
 }

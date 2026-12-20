@@ -81,8 +81,8 @@ struct CreateShopView: View {
             }
             .buttonStyle(.carvisPrimary)
         } else {
-            Text("The shop was created. Pull to refresh the workspace list, or sign in again to open it.")
-                .font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
+            WorkspaceListRefresh(session: store.session,
+                                 note: "The shop was created, but the workspace list has not shown it yet.")
         }
     }
 }
@@ -144,8 +144,33 @@ struct JoinShopView: View {
             }
             .buttonStyle(.carvisPrimary)
         } else {
-            Text("Joined. Choose \(shop.name) from Switch workspace once the list refreshes.")
+            WorkspaceListRefresh(session: store.session,
+                                 note: "Joined, but the workspace list has not shown \(shop.name) yet.")
+        }
+    }
+}
+
+/// The workspace list did not show a shop just created or joined (its read failed): a tap reads it again, and the
+/// "Open" button appears once the shop is listed.
+private struct WorkspaceListRefresh: View {
+    let session: SessionStore
+    let note: String
+    @State private var refreshing = false
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
+            Text(failed ? "The workspace list could not be read. Check your connection, then try again." : note)
                 .font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
+            Button(refreshing ? "Refreshing…" : "Refresh workspace list") {
+                Task {
+                    refreshing = true
+                    failed = !(await session.refreshWorkspaces())
+                    refreshing = false
+                }
+            }
+            .buttonStyle(.carvisSecondary)
+            .disabled(refreshing)
         }
     }
 }
