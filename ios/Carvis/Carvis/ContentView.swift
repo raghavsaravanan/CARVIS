@@ -26,6 +26,13 @@ struct ContentView: View {
     @State private var jobs: JobStore?
     /// The caller's History in the selected workspace (M4-7), in memory only; dropped with the workspace or session.
     @State private var history: HistoryStore?
+    /// The manager's view of the selected shop (M4-10): every job, observations, team and invitations.
+    @State private var manager: ManagerStore?
+    @State private var team: TeamStore?
+    /// A manager's choice of Manage shop or My work (M11); back to Manage shop on every workspace change.
+    @State private var shellView: ShellView = .manageShop
+    /// A `carvis://invite/<token>` link opened on this device; offered to the user once signed in, never accepted alone.
+    @State private var pendingInvite: PendingInvite?
     @Namespace private var zoom
 
     init() {
@@ -81,8 +88,13 @@ struct ContentView: View {
             if store.isReady {
                 AppShell(role: store.role, selection: $tab, garage: garage.map { garage in
                     { AnyView(GarageView(store: garage, simulated: store.selectedWorkspace?.simulated == true)) }
-                }, answers: answers, history: history) {
-                    AccountWorkspaceHome(store: store, garage: garage, jobs: jobs) { tab = .garage }
+                }, answers: answers, history: history, requestedView: shellView, jobs: manager.map { manager in
+                    { AnyView(ManagerJobsTab(store: manager)) }
+                }, team: team.map { team in
+                    { AnyView(TeamView(store: team)) }
+                }) {
+                    AccountWorkspaceHome(store: store, garage: garage, jobs: jobs, manager: manager, shellView: $shellView,
+                                         openGarage: { tab = .garage }, openJobs: { tab = .jobs })
                 }
                 .environment(assistant)
                 .environment(bay)
@@ -99,17 +111,31 @@ struct ContentView: View {
         }
         .task { await store.start() }
         // The emailed sign-in link returns here (carvis://auth-callback).
-        .onOpenURL { url in Task { await store.openURL(url) } }
+        .onOpenURL { url in
+            if let token = InviteToken.fromURL(url) {
+                pendingInvite = PendingInvite(token: token)
+            } else {
+                Task { await store.openURL(url) }
+            }
+        }
+        // An opened invitation waits for sign-in, then asks; joining is the user's tap.
+        .sheet(item: Binding(get: { store.phase == .signedIn ? pendingInvite : nil }, set: { pendingInvite = $0 })) { invite in
+            JoinShopView(session: store, code: invite.token)
+        }
         .onChange(of: store.isReady ? store.selectedWorkspaceID : nil, initial: true) { _, workspace in
             garage = workspace == nil ? nil : GarageStore(session: store)
             answers = garage.map { AnswerStore(session: store, garage: $0) }
             jobs = garage.map { JobStore(session: store, garage: $0) }
             history?.clear()
             history = workspace == nil ? nil : HistoryStore(session: store)
+            manager = garage.map { ManagerStore(session: store, garage: $0) }
+            team = garage.map { _ in TeamStore(session: store) }
+            shellView = .manageShop
             // Voice over /v1 uses the same conversation as typed questions; only read with the M4-6b switch on.
             assistant.v1Voice = answers.map { V1VoiceBackend(answers: $0, client: store.client) }
         }
         .onChange(of: store.role) { _, _ in tab = .workspace }
+        .onChange(of: shellView) { _, _ in tab = .workspace }
         .preferredColorScheme(.light)
     }
 

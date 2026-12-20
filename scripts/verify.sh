@@ -119,10 +119,26 @@ swiftc -module-cache-path /tmp/carvis-dictation-swift-cache \
   ios/Tests/DictationTests.swift \
   -o /tmp/carvis-dictation-tests
 /tmp/carvis-dictation-tests
+swiftc -module-cache-path /tmp/carvis-manager-swift-cache \
+  ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Vehicles.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Jobs.swift \
+  ios/Carvis/Carvis/Jobs/JobJourney.swift \
+  ios/Carvis/Carvis/Jobs/Dictation.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Manager.swift \
+  ios/Carvis/Carvis/Views/Shell/ShellTabs.swift \
+  ios/Carvis/Carvis/Manager/ManagerJourney.swift \
+  ios/Tests/ManagerTests.swift \
+  -o /tmp/carvis-manager-tests
+/tmp/carvis-manager-tests
 swiftc -module-cache-path /tmp/carvis-history-swift-cache \
   ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
   ios/Carvis/Carvis/Backend/V1/V1Client.swift \
   ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Vehicles.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Jobs.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Manager.swift \
   ios/Carvis/Carvis/Backend/V1/V1History.swift \
   ios/Carvis/Carvis/Backend/V1/V1Account.swift \
   ios/Carvis/Carvis/History/HistoryJourney.swift \

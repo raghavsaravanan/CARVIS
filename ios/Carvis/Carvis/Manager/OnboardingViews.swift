@@ -1,0 +1,176 @@
+import SwiftUI
+
+// MARK: M01 · Set up a shop
+
+/// Creates a shop with the signed-in user as owner (`POST /v1/workspaces`). A simulated shop is the onboarding
+/// demonstration: labelled simulated everywhere, its invitations admit only to it, and it never becomes real.
+struct CreateShopView: View {
+    @State private var store: OnboardingStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var simulated = true
+
+    init(session: SessionStore) {
+        _store = State(initialValue: OnboardingStore(session: session))
+    }
+
+    var body: some View {
+        NavigationStack {
+            CarvisScreen(simulated: store.create.created?.simulated == true) {
+                if let shop = store.create.created {
+                    created(shop)
+                } else {
+                    form
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .onAppear { if store.create.created == nil { store.beginCreate() } }
+        }
+    }
+
+    @ViewBuilder
+    private var form: some View {
+        CarvisScreenHeader(title: "Set up your shop", subtitle: "Create a shop. You become its owner.")
+        ManagerTextField(title: "Shop name, for example Northline Auto", text: $name)
+        ManagerSectionTitle(text: "Kind of shop")
+        kindOption(true, "Simulated shop (demonstration)",
+                   "Rehearse onboarding and invitations with fictional data. Its invitations admit only to it. At most three.")
+        kindOption(false, "Real shop", "Your actual shop. It holds real vehicles and jobs and is never simulated.")
+        CarvisCard(title: "Your role", detail: "Owner · Manage shop and members", tone: .neutral)
+        if let problem = store.create.problem {
+            ManagerProblemBanner(problem: problem, retry: nil)
+        }
+        Button(store.create.isSending ? "Creating…" : (store.create.problem?.isRetryable == true ? "Try again" : "Create shop")) {
+            Task { await store.createShop(ShopCreateBody(name: name, simulated: simulated)) }
+        }
+        .buttonStyle(.carvisPrimary)
+        .disabled(ShopCreateBody(name: name, simulated: simulated) == nil || store.create.isSending)
+        if ShopCreateBody(name: name, simulated: simulated) == nil {
+            Text("A shop name is 1 to 100 characters.").font(CarvisFont.caption).foregroundStyle(CarvisColor.muted)
+        }
+    }
+
+    private func kindOption(_ value: Bool, _ title: String, _ detail: String) -> some View {
+        Button { simulated = value } label: {
+            CarvisCard(title: title, detail: detail, status: value ? "Simulated data · Not for repair" : nil, tone: .warning) {
+                Image(systemName: simulated == value ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(simulated == value ? CarvisColor.green : CarvisColor.muted)
+                    .accessibilityHidden(true)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(store.create.isSending)
+        .accessibilityAddTraits(simulated == value ? [.isButton, .isSelected] : .isButton)
+    }
+
+    // M02 · Connect your tools (read-only; nothing is connected here)
+
+    @ViewBuilder
+    private func created(_ shop: V1.Workspace) -> some View {
+        CarvisScreenHeader(title: shop.name, subtitle: "Created · You are its owner")
+        if let label = ShopKind(shop).label { SimulatedDataLabel(text: label) }
+        ManagerSectionTitle(text: "Connect your tools · Optional")
+        IntegrationsList(items: store.integrations, problem: store.integrationsProblem) {
+            Task { await store.loadIntegrations(shop.id) }
+        }
+        if store.session.workspaces.contains(where: { $0.id == shop.id }) {
+            Button("Open \(shop.name)") {
+                store.open(shop.id)
+                dismiss()
+            }
+            .buttonStyle(.carvisPrimary)
+        } else {
+            Text("The shop was created. Pull to refresh the workspace list, or sign in again to open it.")
+                .font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
+        }
+    }
+}
+
+// MARK: Join a shop with an invitation
+
+/// Accepts an invitation from a code or a `carvis://invite/` link, after sign-in, on an explicit tap only.
+struct JoinShopView: View {
+    @State private var store: OnboardingStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var code: String
+
+    init(session: SessionStore, code: String = "") {
+        _store = State(initialValue: OnboardingStore(session: session))
+        _code = State(initialValue: code)
+    }
+
+    var body: some View {
+        NavigationStack {
+            CarvisScreen(simulated: store.joined?.simulated == true) {
+                if let shop = store.joined {
+                    joined(shop)
+                } else {
+                    CarvisScreenHeader(title: "Join a shop", subtitle: "Enter the invitation code or link the shop shared with you.")
+                    ManagerTextField(title: "Invitation code or carvis://invite link", text: $code, autocapitalize: false)
+                    if !code.isEmpty && InviteToken.parse(code) == nil {
+                        Text("This is not an invitation code. Paste the whole code or link.")
+                            .font(CarvisFont.caption).foregroundStyle(CarvisColor.warning)
+                    }
+                    CarvisCard(title: "What joining does",
+                               detail: "You join that one shop as a technician. An invitation to a simulated shop admits only to that simulated shop.",
+                               tone: .neutral)
+                    if let problem = store.joinProblem {
+                        ManagerProblemBanner(problem: problem, retry: nil)
+                    }
+                    Button(store.joining ? "Joining…" : "Join shop") { Task { await store.accept(code) } }
+                        .buttonStyle(.carvisPrimary)
+                        .disabled(InviteToken.parse(code) == nil || store.joining)
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        }
+    }
+
+    @ViewBuilder
+    private func joined(_ shop: V1.Workspace) -> some View {
+        CarvisScreenHeader(title: "You joined \(shop.name)", subtitle: MemberRole.title(shop.role))
+        if let label = ShopKind(shop).label {
+            SimulatedDataLabel(text: label)
+            CarvisCard(title: "Simulated shop only",
+                       detail: "This invitation admitted you to \(shop.name) and to no other shop. Its data is simulated; never use it for a repair.",
+                       tone: .warning)
+        }
+        if store.session.workspaces.contains(where: { $0.id == shop.id }) {
+            Button("Open \(shop.name)") {
+                store.open(shop.id)
+                dismiss()
+            }
+            .buttonStyle(.carvisPrimary)
+        } else {
+            Text("Joined. Choose \(shop.name) from Switch workspace once the list refreshes.")
+                .font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
+        }
+    }
+}
+
+/// The two onboarding entry points (Figma M01's "Create workspace" and "Join existing shop"), shown on the workspace
+/// picker and in Profile.
+struct OnboardingEntryButtons: View {
+    let session: SessionStore
+    @State private var creating = false
+    @State private var joining = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
+            Button("Set up a shop") { creating = true }
+                .buttonStyle(.carvisSecondary)
+            Button("Join a shop with an invitation") { joining = true }
+                .buttonStyle(.carvisSecondary)
+        }
+        .sheet(isPresented: $creating) { CreateShopView(session: session) }
+        .sheet(isPresented: $joining) { JoinShopView(session: session) }
+    }
+}
+
+/// An invitation link opened on this device, waiting for the signed-in user to confirm it.
+struct PendingInvite: Identifiable, Equatable {
+    let token: String
+    var id: String { token }
+}

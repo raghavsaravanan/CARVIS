@@ -7,7 +7,10 @@ enum ShellRole: Equatable {
     case technician
     case manager
 
-    init(membershipRole: String?) {
+    /// `isShop` false (a personal workspace, whose membership role is always `owner`) is the technician shell:
+    /// there is no shop to manage there.
+    init(membershipRole: String?, isShop: Bool = true) {
+        guard isShop else { self = .technician; return }
         switch membershipRole {
         case "owner", "admin": self = .manager
         default: self = .technician

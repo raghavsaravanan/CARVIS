@@ -8,24 +8,9 @@ import FoundationNetworking
 /// (`GET /v1/workspaces/{id}/members`, `PUT /v1/workspaces/{id}/owners/{user_id}`). All user-scoped: no
 /// `X-Workspace-Id`; the shop is the path's. None takes an `Idempotency-Key`, and none is ever sent twice by itself.
 /// Pure Foundation (ios/Tests/HistoryAccountTests.swift).
-nonisolated extension V1 {
-    /// An item of `GET /v1/workspaces/{id}/members`: an active member of the shop.
-    struct Member: Decodable, Equatable, Identifiable, Hashable {
-        let userID: String
-        let email: String?
-        let displayName: String?
-        let role: String
-
-        var id: String { userID }
-        var isOwner: Bool { role == "owner" }
-        var name: String { displayName ?? email ?? "Shop member" }
-
-        enum CodingKeys: String, CodingKey {
-            case email, role
-            case userID = "user_id"
-            case displayName = "display_name"
-        }
-    }
+/// `V1.Member` (`GET /v1/workspaces/{id}/members`) is declared with the manager routes (M4-10, V1Manager.swift).
+nonisolated extension V1.Member {
+    var isOwner: Bool { role == "owner" }
 }
 
 nonisolated extension V1.Deletion {
@@ -37,9 +22,6 @@ nonisolated enum AccountPath {
     static let deletion = "/v1/me/deletion"
     static let restore = "/v1/me/restore"
     static let export = "/v1/me/export"
-    static func members(_ workspaceID: String) throws -> String {
-        "/v1/workspaces/\(try HistoryPath.safe(workspaceID))/members"
-    }
     static func owner(_ workspaceID: String, userID: String) throws -> String {
         "/v1/workspaces/\(try HistoryPath.safe(workspaceID))/owners/\(try HistoryPath.safe(userID))"
     }
@@ -69,10 +51,7 @@ nonisolated extension V1Client {
         try makeRequest(.post, AccountPath.restore, body: nil, workspace: nil, idempotencyKey: nil, token: token, timeout: timeout)
     }
 
-    func membersRequest(workspaceID: String, cursor: String?, token: String) throws -> URLRequest {
-        try makeRequest(.get, AccountPath.members(workspaceID), query: Self.memberQuery(cursor), body: nil, workspace: nil,
-                        idempotencyKey: nil, token: token, timeout: timeout)
-    }
+    // `membersRequest` and `membersPage` are the manager routes' (M4-10, V1Manager.swift).
 
     func nameOwnerRequest(workspaceID: String, userID: String, token: String) throws -> URLRequest {
         try makeRequest(.put, AccountPath.owner(workspaceID, userID: userID), body: nil, workspace: nil,
@@ -98,18 +77,8 @@ nonisolated extension V1Client {
         try await sendEmpty(.post, AccountPath.restore)
     }
 
-    func membersPage(workspaceID: String, cursor: String?) async throws -> V1.Page<V1.Member> {
-        try await send(.get, AccountPath.members(workspaceID), query: Self.memberQuery(cursor))
-    }
-
     func nameOwner(workspaceID: String, userID: String) async throws {
         try await sendEmpty(.put, AccountPath.owner(workspaceID, userID: userID))
-    }
-
-    private static func memberQuery(_ cursor: String?) -> [URLQueryItem] {
-        var query = [URLQueryItem(name: "limit", value: "100")]
-        if let cursor { query.append(URLQueryItem(name: "cursor", value: cursor)) }
-        return query
     }
 }
 

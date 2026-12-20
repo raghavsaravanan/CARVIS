@@ -15,8 +15,12 @@ struct AppShell<Workspace: View>: View {
     var answers: AnswerStore?
     /// The signed-in History (M4-7); nil keeps the pending state of the local mode.
     var history: HistoryStore?
+    /// The manager's chosen view (M11, `RoleSwitchSheet`); ignored for a technician.
+    var requestedView: ShellView = .manageShop
+    /// The manager's Jobs and Team tabs (M4-10); nil keeps their unavailable state.
+    var jobs: (() -> AnyView)?
+    var team: (() -> AnyView)?
     @ViewBuilder var workspace: () -> Workspace
-    @State private var requestedView: ShellView = .manageShop
     /// The system bar sits under the keyboard; this one would ride above it, so it steps aside instead.
     @State private var keyboardShown = false
 
@@ -70,14 +74,22 @@ struct AppShell<Workspace: View>: View {
                 HistoryView(store: history) { selection = .call }
             } else {
                 PendingDestination(
-                title: "History",
+                    title: "History",
                     message: "Your conversation history, with each answer's source, comes with CARVIS accounts."
                 )
             }
         case .jobs:
-            PendingDestination(title: "Jobs", message: "Shop jobs need a shop workspace and sign-in.")
+            if let jobs {
+                jobs()
+            } else {
+                PendingDestination(title: "Jobs", message: "Shop jobs need a shop workspace and sign-in.")
+            }
         case .team:
-            PendingDestination(title: "Team", message: "Team members and invitations need a shop workspace and sign-in.")
+            if let team {
+                team()
+            } else {
+                PendingDestination(title: "Team", message: "Team members and invitations need a shop workspace and sign-in.")
+            }
         }
     }
 }

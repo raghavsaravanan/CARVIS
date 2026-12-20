@@ -3,7 +3,7 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// swiftc V1Contract.swift V1Client.swift V1Answers.swift V1History.swift V1Account.swift HistoryJourney.swift
+/// swiftc V1Contract.swift V1Client.swift V1Answers.swift V1Vehicles.swift V1Jobs.swift V1Manager.swift V1History.swift V1Account.swift HistoryJourney.swift
 ///        AccountJourney.swift this file
 /// History, feedback and the account of M4-7: every request as sent, every reply decoded, `text_available: false` as
 /// neutral copy, one report per answer with no automatic retry, the deletion and restore states (the 401 → deletion
@@ -78,7 +78,7 @@ struct HistoryAccountTests {
               "end reasons")
 
         let members = decode(V1.Page<V1.Member>.self, #"{"items":[{"user_id":"u-owner","email":"o@x","display_name":"Ana","role":"owner"},{"user_id":"u-tech","email":"t@x","display_name":null,"role":"member"},{"user_id":"u-admin","email":null,"display_name":null,"role":"admin"}],"next_cursor":null}"#)
-        check(members.items[0].isOwner && members.items[1].name == "t@x" && members.items[2].name == "Shop member", "members")
+        check(members.items[0].isOwner && members.items[1].name == "t@x" && members.items[2].name == "Team member", "members")
         let deleting = decode(V1.Deletion.self, #"{"status":"deleting","delete_after":"2027-01-18T10:00:00Z"}"#)
         let active = decode(V1.Deletion.self, #"{"status":"active","delete_after":null}"#)
         check(deleting.isDeleting && !active.isDeleting, "deletion status")
