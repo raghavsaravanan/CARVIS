@@ -15,18 +15,15 @@ struct CreateShopView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            CarvisScreen(simulated: store.create.created?.simulated == true) {
-                if let shop = store.create.created {
-                    created(shop)
-                } else {
-                    form
-                }
+        CarvisScreen(simulated: store.create.created?.simulated == true) {
+            if let shop = store.create.created {
+                created(shop)
+            } else {
+                form
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
-            .onAppear { if store.create.created == nil { store.beginCreate() } }
         }
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { if store.create.created == nil { store.beginCreate() } }
     }
 
     @ViewBuilder
@@ -101,31 +98,28 @@ struct JoinShopView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            CarvisScreen(simulated: store.joined?.simulated == true) {
-                if let shop = store.joined {
-                    joined(shop)
-                } else {
-                    CarvisScreenHeader(title: "Join a shop", subtitle: "Enter the invitation code or link the shop shared with you.")
-                    ManagerTextField(title: "Invitation code or carvis://invite link", text: $code, autocapitalize: false)
-                    if !code.isEmpty && InviteToken.parse(code) == nil {
-                        Text("This is not an invitation code. Paste the whole code or link.")
-                            .font(CarvisFont.caption).foregroundStyle(CarvisColor.warning)
-                    }
-                    CarvisCard(title: "What joining does",
-                               detail: "You join that one shop as a technician. An invitation to a simulated shop admits only to that simulated shop.",
-                               tone: .neutral)
-                    if let problem = store.joinProblem {
-                        ManagerProblemBanner(problem: problem, retry: nil)
-                    }
-                    Button(store.joining ? "Joining…" : "Join shop") { Task { await store.accept(code) } }
-                        .buttonStyle(.carvisPrimary)
-                        .disabled(InviteToken.parse(code) == nil || store.joining)
+        CarvisScreen(simulated: store.joined?.simulated == true) {
+            if let shop = store.joined {
+                joined(shop)
+            } else {
+                CarvisScreenHeader(title: "Join a shop", subtitle: "Enter the invitation code or link the shop shared with you.")
+                ManagerTextField(title: "Invitation code or carvis://invite link", text: $code, autocapitalize: false)
+                if !code.isEmpty && InviteToken.parse(code) == nil {
+                    Text("This is not an invitation code. Paste the whole code or link.")
+                        .font(CarvisFont.caption).foregroundStyle(CarvisColor.warning)
                 }
+                CarvisCard(title: "What joining does",
+                           detail: "You join that one shop as a technician. An invitation to a simulated shop admits only to that simulated shop.",
+                           tone: .neutral)
+                if let problem = store.joinProblem {
+                    ManagerProblemBanner(problem: problem, retry: nil)
+                }
+                Button(store.joining ? "Joining…" : "Join shop") { Task { await store.accept(code) } }
+                    .buttonStyle(.carvisPrimary)
+                    .disabled(InviteToken.parse(code) == nil || store.joining)
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     @ViewBuilder
@@ -183,14 +177,27 @@ struct OnboardingEntryButtons: View {
     @State private var joining = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
-            Button("Set up a shop") { creating = true }
-                .buttonStyle(.carvisSecondary)
-            Button("Join a shop with an invitation") { joining = true }
-                .buttonStyle(.carvisSecondary)
+        // Rows, not two more pills: these are the quiet second choices under the workspaces. Both are pushes
+        // (Figma M01 draws them in the stack).
+        VStack(alignment: .leading, spacing: 0) {
+            Button { creating = true } label: {
+                CarvisRow(icon: CarvisIcon.shop, title: "Set up a shop", accessory: .chevron)
+            }
+            .buttonStyle(.carvisRow)
+            Button { joining = true } label: {
+                CarvisRow(icon: CarvisIcon.join, title: "Join with an invitation", accessory: .chevron, divider: false)
+            }
+            .buttonStyle(.carvisRow)
         }
-        .sheet(isPresented: $creating) { CreateShopView(session: session) }
-        .sheet(isPresented: $joining) { JoinShopView(session: session) }
+        .navigationDestination(isPresented: $creating) { CreateShopView(session: session) }
+        #if DEBUG
+        .task {
+            try? await Task.sleep(for: .seconds(0.7))
+            if LabScreens.wants("setupshop") { creating = true }
+            if LabScreens.wants("join") { joining = true }
+        }
+        #endif
+        .navigationDestination(isPresented: $joining) { JoinShopView(session: session) }
     }
 }
 

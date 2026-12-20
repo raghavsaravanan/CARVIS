@@ -23,6 +23,8 @@ struct CarvisDial: View {
     /// Begins as if it had been showing this state and morphs into `state` on appear
     /// (the Design Lab opens from the resting launch mark into the call).
     var opensFrom: DialState?
+    /// A small glyph (the Call tab, the mini call bar): no wordmark, every fourth ray, strokes kept legible.
+    var glyph = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Per-frame state; a plain reference so drawing a frame never invalidates the view.
@@ -39,6 +41,7 @@ struct CarvisDial: View {
         }
         .frame(width: size, height: size)
         .overlay {
+            if !glyph {
             Image("CarvisWordmark")
                 .resizable()
                 .renderingMode(.template)
@@ -47,9 +50,14 @@ struct CarvisDial: View {
                 .foregroundStyle(tint)
                 .opacity(state == .ending ? 0.55 : 1)
                 .animation(.easeOut(duration: DialMotion.radialDuration), value: state == .ending)
+            }
         }
         .onAppear {
             animator.still = reduceMotion
+            if glyph {
+                animator.rayStride = 4
+                animator.minimumStroke = 1.5
+            }
             let opening = opensFrom.map { DialTransition.between($0, state, reduceMotion: reduceMotion) }
             animator.begin(pose: target, tint: tint, thinking: thinking,
                            from: opensFrom.map { DialPose.pose(for: $0, reduceMotion: reduceMotion) }, transition: opening)
@@ -114,6 +122,9 @@ final class DialAnimator {
     private var lastFrame: Date?
     /// Reduce Motion: bars sit exactly on their targets, no springs.
     var still = false
+    /// Glyph sizes draw every `rayStride`-th ray with strokes at least `minimumStroke` points wide.
+    var rayStride = 1
+    var minimumStroke: Double = 0
     private let epoch = Date()
 
     func begin(pose: DialPose, tint: Color, thinking: DialThinking?, from start: DialPose?, transition opening: DialTransition?) {
@@ -248,6 +259,7 @@ final class DialAnimator {
         let buckets = 24
         var paths = [Path](repeating: Path(), count: buckets + 1)
         for index in 0..<count {
+            guard index % rayStride == 0 else { continue }
             let length = bars.length[index]
             // A bar brightens as it stretches beyond its rest, so motion reads from a distance.
             let stretch = max(length - rests[index], 0) / max(rests[index], 4)
@@ -263,7 +275,8 @@ final class DialAnimator {
             paths[bucket].move(to: CGPoint(x: center.x + c * inner, y: center.y + s * inner))
             paths[bucket].addLine(to: CGPoint(x: center.x + c * outer, y: center.y + s * outer))
         }
-        let style = StrokeStyle(lineWidth: DialGeometry.strokeWidth * scale, lineCap: .butt)
+        let style = StrokeStyle(lineWidth: max(DialGeometry.strokeWidth * scale, minimumStroke),
+                                lineCap: minimumStroke > 0 ? .round : .butt)
         for bucket in 1...buckets where !paths[bucket].isEmpty {
             context.stroke(paths[bucket], with: .color(tint.color(opacity: Double(bucket) / Double(buckets))), style: style)
         }

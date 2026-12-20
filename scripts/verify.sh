@@ -64,6 +64,15 @@ swiftc -module-cache-path /tmp/carvis-dial-swift-cache \
   -o /tmp/carvis-dial-tests
 /tmp/carvis-dial-tests
 
+echo "== Design system: sign-in code, resend clock, names, vocabulary, tab re-tap, icons =="
+swiftc -module-cache-path /tmp/carvis-design-swift-cache \
+  ios/Carvis/Carvis/Views/Access/SignInCode.swift \
+  ios/Carvis/Carvis/Design/CarvisIcon.swift \
+  ios/Carvis/Carvis/Views/Shell/ShellTabs.swift \
+  ios/Tests/DesignSystemTests.swift \
+  -o /tmp/carvis-design-tests
+/tmp/carvis-design-tests
+
 echo "== Design Lab: dial poses, choreography, cues and the scripted call =="
 swiftc -D DEBUG -module-cache-path /tmp/carvis-lab-swift-cache \
   ios/Carvis/Carvis/Assistant/ConversationMachine.swift \
@@ -162,6 +171,27 @@ swiftc -module-cache-path /tmp/carvis-history-swift-cache \
   ios/Tests/HistoryAccountTests.swift \
   -o /tmp/carvis-history-tests
 /tmp/carvis-history-tests
+
+echo "== Design Lab fixture backend: every fixture reply decodes with the app's decoders =="
+swiftc -D DEBUG -module-cache-path /tmp/carvis-lab-fixture-swift-cache \
+  ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Vehicles.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Jobs.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Manager.swift \
+  ios/Carvis/Carvis/Backend/V1/V1History.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Account.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Calls.swift \
+  ios/Carvis/Carvis/Auth/SupabaseAuth.swift \
+  ios/Carvis/Carvis/History/HistoryJourney.swift \
+  ios/Carvis/Carvis/Account/AccountJourney.swift \
+  ios/Carvis/Carvis/Views/Shell/ShellTabs.swift \
+  ios/Carvis/Carvis/Lab/Fixtures/LabFixtureData.swift \
+  ios/Carvis/Carvis/Lab/Fixtures/LabFixtureServer.swift \
+  ios/Tests/LabFixtureTests.swift \
+  -o /tmp/carvis-lab-fixture-tests
+/tmp/carvis-lab-fixture-tests
 
 echo "== SpacetimeDB TypeScript =="
 if [[ ! -x backend/spacetimedb/module/node_modules/.bin/tsc ]]; then

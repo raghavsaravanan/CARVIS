@@ -37,8 +37,6 @@ struct HistoryView: View {
                 .padding(.horizontal, 16)
                 .frame(minHeight: CarvisMetrics.control)
                 .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous)
-                    .strokeBorder(CarvisColor.line, lineWidth: 1))
                 .accessibilityHint("Filters the conversations loaded on this screen by vehicle or question")
         }
         if let problem = list.problem {
@@ -54,7 +52,7 @@ struct HistoryView: View {
         } else if list.items.isEmpty {
             CarvisUnavailableView(title: "No conversations yet",
                                   message: "Your private conversations will appear here after your first question.",
-                                  actionTitle: "Go to Call", action: openCall)
+                                  actionTitle: "Go to Call", kind: .empty, action: openCall)
         } else {
             let shown = list.filtered(search)
             if shown.isEmpty {
@@ -116,8 +114,6 @@ private struct HistoryRow: View {
         .padding(16)
         .frame(maxWidth: .infinity, minHeight: CarvisMetrics.control, alignment: .leading)
         .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous)
-            .strokeBorder(CarvisColor.line, lineWidth: 1))
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the conversation")
@@ -199,8 +195,8 @@ private struct ConversationHistoryScreen: View {
         .refreshable { await model.reload() }
         .onAppear { Task { await model.appeared() } }
         .onDisappear { model.disappeared() }
-        .sheet(item: $reporting) { turn in
-            FeedbackSheet(model: model, turn: turn)
+        .navigationDestination(isPresented: Binding(get: { reporting != nil }, set: { if !$0 { reporting = nil } })) {
+            if let turn = reporting { FeedbackSheet(model: model, turn: turn) }
         }
         .confirmationDialog("Remove your report?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
                             titleVisibility: .visible, presenting: removing) { turn in
@@ -288,8 +284,6 @@ private struct HistoryTurnCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous)
-            .strokeBorder(CarvisColor.line, lineWidth: 1))
     }
 
     @ViewBuilder
@@ -331,27 +325,20 @@ private struct FeedbackSheet: View {
 
     var body: some View {
         let machine = model.feedbackMachine(for: turn)
-        NavigationStack {
-            CarvisScreen(simulated: model.simulatedWorkspace) {
-                if let existing = machine.existing {
-                    CarvisScreenHeader(title: "Feedback sent", subtitle: "Thanks. Your report is linked to this answer.")
-                    CarvisCard(title: existing.kind.title, detail: existing.comment, status: "Submitted", tone: .neutral)
-                    Button("Back to conversation") { dismiss() }
-                        .buttonStyle(.carvisPrimary)
-                } else {
-                    form(machine)
-                }
-            }
-            .navigationTitle("Report an issue")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(machine.existing == nil ? "Cancel" : "Done") { dismiss() }
-                        .disabled(machine.isBusy)
-                }
+        CarvisScreen(simulated: model.simulatedWorkspace) {
+            if let existing = machine.existing {
+                CarvisScreenHeader(title: "Feedback sent", subtitle: "Thanks. Your report is linked to this answer.")
+                CarvisCard(title: existing.kind.title, detail: existing.comment, status: "Submitted", tone: .neutral)
+                Button("Back to conversation") { dismiss() }
+                    .buttonStyle(.carvisPrimary)
+            } else {
+                form(machine)
             }
         }
-        .interactiveDismissDisabled(machine.isBusy)
+        .navigationTitle("Report an issue")
+        .navigationBarTitleDisplayMode(.inline)
+        // Leaving while a report is being sent would hide its result.
+        .navigationBarBackButtonHidden(machine.isBusy)
     }
 
     @ViewBuilder
@@ -377,8 +364,6 @@ private struct FeedbackSheet: View {
                 .lineLimit(2...5)
                 .padding(12)
                 .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous)
-                    .strokeBorder(CarvisColor.line, lineWidth: 1))
                 .disabled(machine.isBusy)
             Text("\(comment.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count) of \(FeedbackBody.maxComment) characters")
                 .font(CarvisFont.caption)

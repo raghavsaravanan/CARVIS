@@ -45,6 +45,40 @@ enum Choreography {
     static let wordBlur: Double = 5
     /// Pressed control scale.
     static let pressedScale: Double = 0.94
+
+    // MARK: App-wide motion (design system v2)
+
+    /// Rows and cards arriving as a list first appears: each rises `listRise` points and fades in, one after another.
+    static let list = Spring(duration: 0.5, bounce: 0)
+    static let listStagger: Double = 0.045
+    static let listRise: Double = 10
+    /// Only the first rows stagger; the rest arrive with the last staggered one, so a long list never trickles in.
+    static let listStaggerLimit = 8
+    /// In-place content changes that read as a push or pop (a form handing over to its result).
+    static let push = Spring(duration: 0.5, bounce: 0)
+    static let pushDistance: Double = 28
+    /// A pressed row or card (lighter than a call control).
+    static let pressedRowScale: Double = 0.985
+    static let pressedButtonScale: Double = 0.97
+    /// A number rolling to its new value (counts, the resend countdown).
+    static let number = Spring(duration: 0.6, bounce: 0)
+    /// A status chip changing (icon swaps, colour blends).
+    static let status = Spring(duration: 0.42, bounce: 0.12)
+    /// The skeleton shimmer's sweep, seconds per pass.
+    static let shimmerPeriod: Double = 1.35
+    /// The tab bar's selection indicator sliding between tabs.
+    static let tab = Spring(duration: 0.42, bounce: 0.16)
+    /// The mini live-call bar rising above the tab bar.
+    static let miniBar = Spring(duration: 0.5, bounce: 0.12)
+    /// "You're in": how long the signed-in moment holds before it hands off, seconds.
+    static let signedInHold: Double = 1.15
+    /// The surface turning petrol to paper (and back) in the access flow, seconds.
+    static let accessSurface: Double = 0.6
+
+    /// When item `index` of a list starts arriving, seconds after the list appears.
+    static func listDelay(_ index: Int) -> Double {
+        Double(min(max(index, 0), listStaggerLimit)) * listStagger
+    }
 }
 
 /// Where the live call is. The lab drives this from a script; a future pass drives it from the

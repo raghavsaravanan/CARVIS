@@ -10,41 +10,41 @@ struct TypedQuestionsView: View {
     @State private var draft = ""
     @FocusState private var fieldFocused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.carvisBarInset) private var barInset
 
     var body: some View {
-        NavigationStack {
-            CarvisScreen(simulated: store.simulatedWorkspace) {
-                CarvisScreenHeader(title: "Type a question", subtitle: store.vehicle.map { "About the \($0.title)" })
-                if store.vehicle == nil {
-                    if store.garage.loading && !store.garage.loaded {
-                        ProgressView("Loading your vehicle")
-                            .frame(maxWidth: .infinity)
-                    } else {
-                        CarvisUnavailableView(
-                            title: "No vehicle confirmed",
-                            message: "CARVIS answers about the confirmed vehicle in your bay. Choose and confirm it in Garage.",
-                            actionTitle: "Open Garage", action: goToGarage)
-                    }
-                }
-                ForEach(store.machine.exchanges) { exchange in
-                    QuestionBubble(text: exchange.question)
-                    ReplyCard(reply: exchange.reply)
-                }
-                phaseContent
-            }
-            .defaultScrollAnchor(.bottom)
-            .safeAreaInset(edge: .bottom) { composer }
-            .navigationTitle("Type a question")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Done") { dismiss() }
-                        .frame(minWidth: 54, minHeight: 54)
+        CarvisScreen(simulated: store.simulatedWorkspace) {
+            CarvisScreenHeader(title: "Type a question", subtitle: store.vehicle.map { "About the \($0.title)" })
+            if store.vehicle == nil {
+                if store.garage.loading && !store.garage.loaded {
+                    ProgressView("Loading your vehicle")
+                        .frame(maxWidth: .infinity)
+                } else {
+                    CarvisUnavailableView(
+                        title: "No vehicle confirmed",
+                        message: "CARVIS answers about the confirmed vehicle in your bay. Choose and confirm it in Garage.",
+                        actionTitle: "Open Garage", action: goToGarage)
                 }
             }
-            .navigationDestination(for: SourceRoute.self) { route in
-                SourceDetailView(evidence: route.evidence, simulated: route.simulated)
+            ForEach(store.machine.exchanges) { exchange in
+                QuestionBubble(text: exchange.question)
+                ReplyCard(reply: exchange.reply)
             }
+            phaseContent
+        }
+        .modifier(ConversationAnchor())
+        .safeAreaInset(edge: .bottom) { composer.padding(.bottom, barInset) }
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            // The keyboard always has a way down (audit: it could not be dismissed).
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { fieldFocused = false }
+                    .font(CarvisType.button)
+            }
+        }
+        .navigationDestination(for: SourceRoute.self) { route in
+            SourceDetailView(evidence: route.evidence, simulated: route.simulated)
         }
         .task { await store.loadVehicle() }
         .onChange(of: store.machine.failedQuestion) { _, text in
@@ -87,8 +87,6 @@ struct TypedQuestionsView: View {
                 .padding(.vertical, 14)
                 .frame(minHeight: CarvisMetrics.control)
                 .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous)
-                    .strokeBorder(CarvisColor.line, lineWidth: 1))
                 .disabled(store.vehicle == nil)
                 .accessibilityLabel("Question")
                 .accessibilityHint("Up to 2,000 characters. CARVIS answers about the confirmed vehicle.")
@@ -181,8 +179,6 @@ struct ReplyCard: View {
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous)
-            .strokeBorder(CarvisColor.line, lineWidth: 1))
     }
 
     private var heading: String {
@@ -296,8 +292,6 @@ struct SourceDetailView: View {
             }
             .padding(.horizontal, 16)
             .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous)
-                .strokeBorder(CarvisColor.line, lineWidth: 1))
             if evidence.title == nil && evidence.publisher == nil && evidence.page == nil {
                 CarvisCard(title: "Source details not available",
                            detail: "The server did not send details for this source version.", tone: .neutral)
@@ -353,6 +347,19 @@ private struct ProblemCard: View {
             case .newConversation, .signedOut, .none:
                 EmptyView()
             }
+        }
+    }
+}
+
+/// A short conversation starts under its title; new answers then keep the latest exchange in view.
+private struct ConversationAnchor: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .defaultScrollAnchor(.top, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .sizeChanges)
+        } else {
+            content.defaultScrollAnchor(.bottom)
         }
     }
 }

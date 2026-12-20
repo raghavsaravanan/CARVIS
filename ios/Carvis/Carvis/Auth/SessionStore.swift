@@ -62,15 +62,17 @@ final class SessionStore {
     private static let installedKey = "carvis.accountsInstalled"
     private static let coverageKey = "carvis.coverageAcknowledged"
 
+    /// `tokenStore` is the Keychain item the session lives in; only the Debug Design Lab passes its own.
     init(apiBaseURL: URL, auth supabase: SupabaseAuth, signInWithApple: Bool, defaults: UserDefaults = .standard,
+         tokenStore: KeychainTokenStore = KeychainTokenStore(),
          bundleVersion: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) {
         // Keychain items outlive an uninstall: a fresh install must not restore the previous user's session.
         if !defaults.bool(forKey: Self.installedKey) {
-            KeychainTokenStore().clear()
-            KeychainTokenStore().item("pending-link").clear()
+            tokenStore.clear()
+            tokenStore.item("pending-link").clear()
             defaults.set(true, forKey: Self.installedKey)
         }
-        let service = AuthService(auth: supabase)
+        let service = AuthService(auth: supabase, store: tokenStore)
         auth = service
         client = V1Client(baseURL: apiBaseURL, tokens: service, clientVersion: V1.clientVersion(from: bundleVersion))
         appleSignInEnabled = signInWithApple

@@ -31,9 +31,17 @@ struct TeamView: View {
             .toolbar(.hidden, for: .navigationBar)
             .task { await store.reload() }
             .refreshable { await store.reload() }
-            .sheet(isPresented: $inviting, onDismiss: { store.closeInvite() }) {
+            .navigationDestination(isPresented: $inviting) {
                 InviteSheet(store: store)
             }
+            .onChange(of: inviting) { _, open in
+                if !open { store.closeInvite() }
+            }
+        #if DEBUG
+        .onAppear {
+            if LabScreens.wants("invite") { inviting = true }
+        }
+        #endif
             .confirmationDialog("Revoke this invitation?",
                                 isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } }),
                                 titleVisibility: .visible) {
@@ -139,44 +147,41 @@ struct InviteSheet: View {
     @State private var copied: String?
 
     var body: some View {
-        NavigationStack {
-            CarvisScreen(simulated: store.simulated) {
-                CarvisScreenHeader(title: "Invite a technician", subtitle: "\(store.shopName) · Technician access")
-                if let label = store.kind.label { SimulatedDataLabel(text: label) }
-                CarvisCard(title: "Access", detail: store.kind.invitationScope(shopName: store.shopName), tone: .neutral)
-                if let created = store.invite.created {
-                    CarvisCard(title: "Invitation link", detail: created.link,
-                               status: "Expires in 7 days · One person · Sign-in required", tone: .neutral)
-                    CarvisCard(title: "Invitation code", detail: created.token, status: "Shown only now", tone: .warning)
-                    ShareLink(item: InviteShare.message(shopName: store.shopName, created: created, kind: store.kind)) {
-                        Label("Share invite link", systemImage: "square.and.arrow.up")
-                    }
-                    .buttonStyle(.carvisPrimary)
-                    Button("Copy link") { copy(created.link, "Link copied") }
-                        .buttonStyle(.carvisSecondary)
-                    Button("Copy code") { copy(created.token, "Code copied") }
-                        .buttonStyle(.carvisSecondary)
-                    if let copied {
-                        Text(copied).font(CarvisFont.caption).foregroundStyle(CarvisColor.green)
-                    }
-                    Text("This code cannot be shown again. You can revoke a pending invitation in Team.")
-                        .font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
-                } else {
-                    if let problem = store.invite.problem {
-                        ManagerProblemBanner(problem: problem, retry: nil)
-                    }
-                    Button(store.invite.isSending ? "Creating…" : "Create invitation") {
-                        Task { await store.createInvitation() }
-                    }
-                    .buttonStyle(.carvisPrimary)
-                    .disabled(store.invite.isSending || !store.access.canInvite)
-                    Text("You share the link or code yourself. CARVIS does not send it to anyone.")
-                        .font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
+        CarvisScreen(simulated: store.simulated) {
+            CarvisScreenHeader(title: "Invite a technician", subtitle: "\(store.shopName) · Technician access")
+            if let label = store.kind.label { SimulatedDataLabel(text: label) }
+            CarvisCard(title: "Access", detail: store.kind.invitationScope(shopName: store.shopName), tone: .neutral)
+            if let created = store.invite.created {
+                CarvisCard(title: "Invitation link", detail: created.link,
+                           status: "Expires in 7 days · One person · Sign-in required", tone: .neutral)
+                CarvisCard(title: "Invitation code", detail: created.token, status: "Shown only now", tone: .warning)
+                ShareLink(item: InviteShare.message(shopName: store.shopName, created: created, kind: store.kind)) {
+                    Label("Share invite link", systemImage: "square.and.arrow.up")
                 }
+                .buttonStyle(.carvisPrimary)
+                Button("Copy link") { copy(created.link, "Link copied") }
+                    .buttonStyle(.carvisSecondary)
+                Button("Copy code") { copy(created.token, "Code copied") }
+                    .buttonStyle(.carvisSecondary)
+                if let copied {
+                    Text(copied).font(CarvisFont.caption).foregroundStyle(CarvisColor.green)
+                }
+                Text("This code cannot be shown again. You can revoke a pending invitation in Team.")
+                    .font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
+            } else {
+                if let problem = store.invite.problem {
+                    ManagerProblemBanner(problem: problem, retry: nil)
+                }
+                Button(store.invite.isSending ? "Creating…" : "Create invitation") {
+                    Task { await store.createInvitation() }
+                }
+                .buttonStyle(.carvisPrimary)
+                .disabled(store.invite.isSending || !store.access.canInvite)
+                Text("You share the link or code yourself. CARVIS does not send it to anyone.")
+                    .font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// An invitation admits whoever holds it: it stays on this device (no Universal Clipboard) and leaves the pasteboard

@@ -30,7 +30,7 @@ struct AppleSignInButton: View {
         }
         .signInWithAppleButtonStyle(.black)
         .frame(height: CarvisMetrics.control)
-        .clipShape(RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
+        .clipShape(Capsule())
     }
 
     static func randomNonce() -> String {

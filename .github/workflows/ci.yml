@@ -925,6 +925,15 @@ jobs:
             -o /tmp/carvis-dial-tests
           /tmp/carvis-dial-tests
 
+      - name: Design system
+        run: |
+          swiftc ios/Carvis/Carvis/Views/Access/SignInCode.swift \
+            ios/Carvis/Carvis/Design/CarvisIcon.swift \
+            ios/Carvis/Carvis/Views/Shell/ShellTabs.swift \
+            ios/Tests/DesignSystemTests.swift \
+            -o /tmp/carvis-design-tests
+          /tmp/carvis-design-tests
+
       - name: Bay Mode and wake feasibility
         run: |
           swiftc ios/Carvis/Carvis/Assistant/ConversationMachine.swift \
@@ -1023,6 +1032,28 @@ jobs:
             ios/Tests/HistoryAccountTests.swift \
             -o /tmp/carvis-history-tests
           /tmp/carvis-history-tests
+
+      - name: Design Lab fixture backend
+        run: |
+          swiftc -D DEBUG \
+            ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Vehicles.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Jobs.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Manager.swift \
+            ios/Carvis/Carvis/Backend/V1/V1History.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Account.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Calls.swift \
+            ios/Carvis/Carvis/Auth/SupabaseAuth.swift \
+            ios/Carvis/Carvis/History/HistoryJourney.swift \
+            ios/Carvis/Carvis/Account/AccountJourney.swift \
+            ios/Carvis/Carvis/Views/Shell/ShellTabs.swift \
+            ios/Carvis/Carvis/Lab/Fixtures/LabFixtureData.swift \
+            ios/Carvis/Carvis/Lab/Fixtures/LabFixtureServer.swift \
+            ios/Tests/LabFixtureTests.swift \
+            -o /tmp/carvis-lab-fixture-tests
+          /tmp/carvis-lab-fixture-tests
 
   spacetimedb:
     name: SpacetimeDB module typecheck

@@ -21,8 +21,6 @@ struct PrivacyDataView: View {
             }
             .padding(.horizontal, 16)
             .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous)
-                .strokeBorder(CarvisColor.line, lineWidth: 1))
             Text("Your account")
                 .font(CarvisFont.cardTitle)
                 .accessibilityAddTraits(.isHeader)
@@ -148,8 +146,6 @@ private struct DeleteAccountView: View {
                 .padding(.horizontal, 16)
                 .frame(minHeight: CarvisMetrics.control)
                 .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous)
-                    .strokeBorder(CarvisColor.line, lineWidth: 1))
                 .disabled(store.deletion.isSending)
                 .accessibilityLabel("Type \(AccountPath.deletionWord) to confirm")
             if case .failed(let problem) = store.deletion.phase {
@@ -191,29 +187,46 @@ struct DeletionStatusView: View {
         if let status = store.deletionStatus {
             NavigationStack {
                 CarvisScreen {
-                    CarvisScreenHeader(title: status.phase == .ended ? "Account can no longer be restored" : "Deletion scheduled",
+                    CarvisIconBadge(symbol: status.phase == .ended ? CarvisIcon.error : "calendar.badge.clock", size: 52,
+                                    tint: status.phase == .ended ? CarvisColor.red : CarvisColor.text)
+                        .padding(.top, 28)
+                        .carvisArrival(0)
+                    CarvisScreenHeader(title: status.phase == .ended ? "Can’t be restored" : "Deletion scheduled",
                                        subtitle: subtitle(status))
-                    CarvisCard(title: "Pending deletion", detail: dateLine(status),
-                               status: status.phase == .ended ? "Restore period over" : "Restore within the grace period",
-                               tone: status.phase == .ended ? .negative : .warning)
+                        .carvisArrival(1)
+                    if let days = status.daysLeft(now: Date()), status.phase != .ended {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            CarvisRollingNumber(value: days, font: CarvisType.numeral(44, relativeTo: .largeTitle))
+                            Text(days == 1 ? "day left to restore" : "days left to restore")
+                                .font(CarvisType.detail)
+                                .foregroundStyle(CarvisColor.muted)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .carvisArrival(2)
+                    }
+                    CarvisStatusLine(text: dateLine(status), tone: status.phase == .ended ? .negative : .neutral)
+                        .carvisArrival(2)
                     if let problem = status.problem {
-                        CarvisCard(title: problem.title("Not restored"), detail: problem.message, tone: .negative)
+                        CarvisStatusLine(text: "\(problem.title("Not restored")). \(problem.message)", tone: .negative)
                     }
                     if status.canRestore || status.isBusy {
-                        Button(status.phase == .restoring ? "Restoring…" : "Restore account") {
+                        Button {
                             Task { await store.restoreAccount() }
+                        } label: {
+                            Label(status.phase == .restoring ? "Restoring" : "Restore account", systemImage: CarvisIcon.retry)
                         }
                         .buttonStyle(.carvisPrimary)
                         .disabled(!status.canRestore)
                         .accessibilityHint("Cancels the deletion and keeps your account")
-                        Button(status.phase == .refreshing ? "Checking…" : "Check status") {
+                        .padding(.top, CarvisSpace.s)
+                        Button(status.phase == .refreshing ? "Checking" : "Check status") {
                             Task { await store.refreshDeletion() }
                         }
                         .buttonStyle(.carvisSecondary)
                         .disabled(!status.canRestore)
                     }
-                    Button("Return to sign in") { confirmSignOut = true }
-                        .buttonStyle(.carvisSecondary)
+                    Button { confirmSignOut = true } label: { Label("Sign out", systemImage: CarvisIcon.signOut) }
+                        .buttonStyle(.carvisQuiet)
                         .disabled(status.isBusy)
                         .confirmationDialog("Sign out of CARVIS?", isPresented: $confirmSignOut, titleVisibility: .visible) {
                             Button("Sign out", role: .destructive) { Task { await store.signOut() } }
@@ -227,15 +240,13 @@ struct DeletionStatusView: View {
     }
 
     private func subtitle(_ status: DeletionStatusMachine) -> String {
-        if status.phase == .ended { return "The deletion date has passed. Sign out to finish." }
-        return "Your account is inactive. Restore it within the 30-day grace period if you change your mind."
+        if status.phase == .ended { return "The restore period is over. Sign out to finish." }
+        return "Your account is inactive until then."
     }
 
     private func dateLine(_ status: DeletionStatusMachine) -> String {
         guard let date = status.deleteAfter else { return "The server did not send a deletion date." }
-        var line = "Deletion completes after \(date.formatted(date: .long, time: .shortened))."
-        if let days = status.daysLeft(now: Date()) { line += days == 1 ? " 1 day left." : " \(days) days left." }
-        return line
+        return "Deleted after \(date.formatted(date: .long, time: .shortened))"
     }
 }
 

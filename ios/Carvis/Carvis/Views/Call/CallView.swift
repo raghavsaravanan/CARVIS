@@ -14,12 +14,13 @@ struct CallView: View {
     @Environment(CarvisConversationCoordinator.self) private var assistant
     @Environment(BayModeController.self) private var bay
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.carvisBarInset) private var barInset
     @State private var showBaySetup = false
     @State private var typing = false
 
     var body: some View {
         let bayState = bayDialState
-        let state = bayState ?? dialState
+        let state = bayState ?? assistant.callDialState
         let dark = bayState != nil || state.usesVoiceSurface
         let ink = dark ? CarvisColor.onVoice : CarvisColor.text
         VStack(spacing: 0) {
@@ -60,10 +61,12 @@ struct CallView: View {
             }
         }
         .padding(.horizontal, CarvisMetrics.inset)
+        .padding(.bottom, barInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background((dark ? CarvisColor.petrol : CarvisColor.background).ignoresSafeArea())
         .animation(.easeInOut(duration: DialMotion.radialDuration), value: dark)
-        .sheet(isPresented: $typing) {
+        // Pushed screens (Figma draws Type a question and Bay Mode setup as pushes in the tab's stack).
+        .navigationDestination(isPresented: $typing) {
             if let answers {
                 TypedQuestionsView(store: answers, openGarage: openGarage)
             }
@@ -77,7 +80,14 @@ struct CallView: View {
                 }
             }
         }
-        .sheet(isPresented: $showBaySetup) { BayModeSetupSheet().environment(bay) }
+        .task { await answers?.loadVehicle() }
+        .navigationDestination(isPresented: $showBaySetup) { BayModeSetupSheet().environment(bay) }
+        #if DEBUG
+        .onAppear {
+            if LabScreens.wants("ask") { typing = true }
+            if LabScreens.wants("baysetup") { showBaySetup = true }
+        }
+        #endif
     }
 
     // MARK: State
@@ -105,21 +115,6 @@ struct CallView: View {
         }
     }
 
-    /// The coordinator's machine phase plus, in a call, what the Vapi agent reports.
-    private var dialState: DialState {
-        let call = assistant.phoneCallState
-        if !assistant.isInConversation, case .failed(let reason) = call {
-            return .unavailable(reason)
-        }
-        let activity: DialState.CallActivity = switch call {
-        case .listening: .listening
-        case .speaking: .speaking
-        case .failed(let reason): .failed(reason)
-        default: .connecting
-        }
-        return DialState.from(phase: assistant.conversationPhase, activity: activity, callMuted: assistant.isCallMuted)
-    }
-
     private var dialSize: CGFloat {
         typeSize.isAccessibilitySize ? 150 : CarvisMetrics.dial
     }
@@ -140,10 +135,18 @@ struct CallView: View {
                 .frame(width: 128)
                 .foregroundStyle(ink)
                 .accessibilityLabel("CARVIS")
-            if let vehicle = assistant.vehicle {
+            // Signed in, the confirmed vehicle of the workspace's Garage; in the local mode, the local profile's.
+            if let confirmed = answers?.vehicle {
+                Text(confirmed.title)
+                    .font(CarvisFont.heading(22, relativeTo: .title2))
+                    .foregroundStyle(ink)
+            } else if let vehicle = assistant.vehicle {
                 Text(vehicle.displayName)
                     .font(CarvisFont.heading(22, relativeTo: .title2))
                     .foregroundStyle(ink)
+            } else if answers?.garage.loaded == false {
+                Text(" ")
+                    .font(CarvisFont.ui(14, weight: .medium))
             } else {
                 Text("No vehicle selected")
                     .font(CarvisFont.ui(14, weight: .medium))
@@ -218,6 +221,32 @@ struct CallView: View {
     private var endCall: some View {
         CallPill(title: "End call", asset: "IconEndCall", kind: .end, action: assistant.endConversation)
             .accessibilityIdentifier("carvisEndPhoneCall")
+    }
+}
+
+extension CarvisConversationCoordinator {
+    /// The coordinator's machine phase plus, in a call, what the Vapi agent reports: the one dial state the Call tab,
+    /// its tab glyph and the mini call bar all show.
+    var callDialState: DialState {
+        let call = phoneCallState
+        if !isInConversation, case .failed(let reason) = call {
+            return .unavailable(reason)
+        }
+        let activity: DialState.CallActivity = switch call {
+        case .listening: .listening
+        case .speaking: .speaking
+        case .failed(let reason): .failed(reason)
+        default: .connecting
+        }
+        return DialState.from(phase: conversationPhase, activity: activity, callMuted: isCallMuted)
+    }
+
+    /// The mini call bar's model while a phone call is visible; nil otherwise.
+    var liveCallBar: LiveCallBarModel? {
+        guard isPhoneCallVisible else { return nil }
+        let state = callDialState
+        return LiveCallBarModel(state: state, title: state.title, detail: vehicle?.displayName, muted: isCallMuted,
+                                canMute: CallControls.for(state: state, callVisible: true) == .inCall)
     }
 }
 

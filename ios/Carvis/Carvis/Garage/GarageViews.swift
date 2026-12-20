@@ -473,7 +473,5 @@ private struct GarageTextField: View {
             .padding(.horizontal, 16)
             .frame(minHeight: CarvisMetrics.control)
             .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous)
-                .strokeBorder(CarvisColor.line, lineWidth: 1))
     }
 }

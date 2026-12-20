@@ -36,6 +36,11 @@ struct ContentView: View {
     /// A `carvis://job/<id>` link opened on this device (M4-13); the job is shown once signed in, if the user may read it.
     @State private var pendingJob: PendingJobLink?
     @Namespace private var zoom
+    /// The access flow holds the screen through "You're in" and its hand-off, even once the account is ready.
+    @State private var accessHolding = false
+    #if DEBUG
+    @State private var labCall = LabLiveCall()
+    #endif
 
     init() {
         // One voice for the whole app, so step readouts and answers never talk over each other.
@@ -53,9 +58,20 @@ struct ContentView: View {
         let bay = BayModeController(assistant: assistant)
         _bay = State(initialValue: bay)
         _dictation = State(initialValue: DictationController(assistant: assistant, bay: bay))
-        let config = CarvisConfig.fromInfoPlist()
+        var config = CarvisConfig.fromInfoPlist()
+        var defaults = UserDefaults.standard
+        var tokens = KeychainTokenStore()
+        #if DEBUG
+        // The Design Lab's fixture backend: canned /v1 and sign-in, a lab-only session, no network.
+        if LabBackend.isActive {
+            config = LabBackend.install()
+            defaults = LabBackend.defaults
+            tokens = LabBackend.tokenStore
+        }
+        #endif
         if config.accountsEnabled, let api = config.apiBaseURL, let auth = config.auth {
-            let store = SessionStore(apiBaseURL: api, auth: auth, signInWithApple: config.signInWithApple)
+            let store = SessionStore(apiBaseURL: api, auth: auth, signInWithApple: config.signInWithApple,
+                                     defaults: defaults, tokenStore: tokens)
             // Signing out or switching workspace turns Bay Mode off and ends any call first.
             store.onSessionEnded = { [weak assistant, weak bay] in
                 bay?.disable()
@@ -66,10 +82,19 @@ struct ContentView: View {
         }
     }
 
+    /// A role change opens Workspace; the Design Lab's first one keeps the tab it was asked to open.
+    private static var tabAfterRoleChange: ShellTab {
+        #if DEBUG
+        if let tab = LabScreens.tab, LabScreens.wants("tab") { return tab }
+        #endif
+        return .workspace
+    }
+
     /// Debug builds may open on a given tab (`-carvisInitialTab call`), for simulator screenshots.
     private static var initialTab: ShellTab {
         #if DEBUG
-        ShellTab(rawValue: UserDefaults.standard.string(forKey: "carvisInitialTab") ?? "") ?? .workspace
+        if let tab = LabScreens.tab { return tab }
+        return ShellTab(rawValue: UserDefaults.standard.string(forKey: "carvisInitialTab") ?? "") ?? .workspace
         #else
         .workspace
         #endif
@@ -86,32 +111,22 @@ struct ContentView: View {
     /// Accounts on: nothing but the access flow until the user is signed in with a workspace chosen.
     @ViewBuilder
     private func accountRoot(_ store: SessionStore) -> some View {
-        Group {
-            if store.isReady {
-                AppShell(role: store.role, selection: $tab, garage: garage.map { garage in
-                    { AnyView(GarageView(store: garage, simulated: store.selectedWorkspace?.simulated == true)) }
-                }, answers: answers, history: history, requestedView: shellView, jobs: manager.map { manager in
-                    { AnyView(ManagerJobsTab(store: manager)) }
-                }, team: team.map { team in
-                    { AnyView(TeamView(store: team)) }
-                }) {
-                    AccountWorkspaceHome(store: store, garage: garage, jobs: jobs, manager: manager, shellView: $shellView,
-                                         openGarage: { tab = .garage }, openJobs: { tab = .jobs })
-                }
-                .environment(assistant)
-                .environment(bay)
-                .environment(dictation)
-                .safeAreaInset(edge: .bottom) {
-                    if assistant.isPhoneCallVisible && tab != .call {
-                        PhoneCallBar()
-                            .environment(assistant)
-                    }
-                }
+        ZStack {
+            if store.isReady && !accessHolding {
+                signedInShell(store)
+                    .transition(.opacity)
             } else {
-                AccessFlowView(store: store)
+                AccessFlowView(store: store, holding: $accessHolding)
+                    .transition(.opacity)
             }
         }
-        .task { await store.start() }
+        .animation(.easeInOut(duration: 0.35), value: store.isReady && !accessHolding)
+        .task {
+            await store.start()
+            #if DEBUG
+            await LabScreens.drive(store)
+            #endif
+        }
         // The emailed sign-in link returns here (carvis://auth-callback).
         .onOpenURL { url in
             if let token = InviteToken.fromURL(url) {
@@ -122,9 +137,10 @@ struct ContentView: View {
                 Task { await store.openURL(url) }
             }
         }
-        // An opened invitation waits for sign-in, then asks; joining is the user's tap.
+        // An opened invitation waits for sign-in, then asks; joining is the user's tap. A link can arrive on any
+        // screen, so this one stays a sheet.
         .sheet(item: Binding(get: { store.phase == .signedIn ? pendingInvite : nil }, set: { pendingInvite = $0 })) { invite in
-            JoinShopView(session: store, code: invite.token)
+            CarvisSheetStack { JoinShopView(session: store, code: invite.token) }
         }
         // An opened job link waits until the user is signed in with a workspace open, then shows the job.
         .sheet(item: Binding(get: { store.isReady && pendingInvite == nil ? pendingJob : nil }, set: { pendingJob = $0 })) { link in
@@ -142,13 +158,46 @@ struct ContentView: View {
             // Voice over /v1 uses the same conversation as typed questions; only read with the M4-6b switch on.
             assistant.v1Voice = answers.map { V1VoiceBackend(answers: $0, client: store.client) }
         }
-        .onChange(of: store.role) { _, _ in tab = .workspace }
+        .onChange(of: store.role) { _, _ in tab = Self.tabAfterRoleChange }
         .onChange(of: shellView) { _, _ in tab = .workspace }
         .preferredColorScheme(.light)
     }
 
+    private func signedInShell(_ store: SessionStore) -> some View {
+        let garageTab: (() -> AnyView)? = garage.map { garage in
+            { AnyView(GarageView(store: garage, simulated: store.selectedWorkspace?.simulated == true)) }
+        }
+        let jobsTab: (() -> AnyView)? = manager.map { manager in { AnyView(ManagerJobsTab(store: manager)) } }
+        let teamTab: (() -> AnyView)? = team.map { team in { AnyView(TeamView(store: team)) } }
+        return AppShell(role: store.role, selection: $tab, garage: garageTab, answers: answers, history: history,
+                        requestedView: shellView, jobs: jobsTab, team: teamTab, call: shellCall,
+                        callScreen: callScreen) {
+            AccountWorkspaceHome(store: store, garage: garage, jobs: jobs, manager: manager, shellView: $shellView,
+                                 openGarage: { tab = .garage }, openJobs: { tab = .jobs })
+        }
+        .environment(assistant)
+        .environment(bay)
+        .environment(dictation)
+    }
+
+    /// The live call for the mini bar: the real phone call, or (Debug) the lab's scripted one.
+    private var shellCall: ShellCall? {
+        #if DEBUG
+        if let lab = labCall.bar { return lab }
+        #endif
+        guard let model = assistant.liveCallBar else { return nil }
+        return ShellCall(model: model, level: nil, toggleMute: assistant.toggleCallMute, end: assistant.endConversation)
+    }
+
+    private var callScreen: (() -> AnyView)? {
+        #if DEBUG
+        if labCall.isLive { return { AnyView(DesignLabView(embedded: true)) } }
+        #endif
+        return nil
+    }
+
     private var localRoot: some View {
-        AppShell(selection: $tab) {
+        AppShell(selection: $tab, call: shellCall) {
             NavigationStack(path: $session.path) {
                 DashboardView(session: session, zoom: zoom)
                     .navigationDestination(for: RepairSession.Route.self) { route in
@@ -163,13 +212,6 @@ struct ContentView: View {
         .environment(assistant)
         .environment(bay)
         .environment(dictation)
-        .safeAreaInset(edge: .bottom) {
-            // The Call tab has its own End Call; elsewhere this keeps it reachable.
-            if assistant.isPhoneCallVisible && tab != .call {
-                PhoneCallBar()
-                    .environment(assistant)
-            }
-        }
         // Starting a job turns Carvis on (camera live, listening for "Hey Carvis") until it ends.
         .onChange(of: session.hasActiveJob) { _, active in
             if active {
@@ -210,33 +252,6 @@ struct ContentView: View {
         case .shop:
             ShopFloorView(liveYou: ShopMechanic.you(from: session))
         }
-    }
-}
-
-/// Keeps End Call reachable when the technician navigates away from the dashboard.
-private struct PhoneCallBar: View {
-    @Environment(CarvisConversationCoordinator.self) private var assistant
-
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "waveform")
-                .foregroundStyle(Theme.accent)
-                .accessibilityHidden(true)
-            Text(assistant.isCallMuted ? "Muted" : assistant.phoneCallState.title)
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            Button(action: assistant.endConversation) {
-                Label("End call", systemImage: "phone.down.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
-            }
-            .accessibilityIdentifier("carvisEndPhoneCall")
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 8)
-        .background(.regularMaterial)
-        .accessibilityElement(children: .contain)
     }
 }
 

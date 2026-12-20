@@ -59,6 +59,8 @@ struct DesignLabView: View {
     private let timeline = DesignLabScript.timeline
     private let content = DesignLabScript.content
     private let routes = ["Headset", "Speaker", "iPhone"]
+    /// Inside the shell's Call tab (`-CARVISLabCall YES`): no glide from the launch mark.
+    var embedded = false
 
     @State private var clock = LabClock()
     @State private var player = CuePlayer()
@@ -76,7 +78,7 @@ struct DesignLabView: View {
     var body: some View {
         LiveCallStage(content: content, snapshot: snapshot, override: override, muted: muted, route: routes[route],
                       levelSource: level, onMute: toggleMute, onAudio: nextRoute, onEnd: endCall, onAgain: replay,
-                      onStatusLongPress: { panel = true }, continuesFromLaunch: true)
+                      onStatusLongPress: { panel = true }, continuesFromLaunch: !embedded)
             .preferredColorScheme(LiveCallStage.usesVoiceSurface(stage: snapshot.stage, override: override) ? .dark : .light)
             .task { await run() }
             .sheet(isPresented: $panel) { labPanel }

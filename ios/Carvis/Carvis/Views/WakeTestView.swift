@@ -55,7 +55,7 @@ struct WakeTestView: View {
                             .font(.title3.bold()).accessibilityIdentifier("wakeEventCount")
                         Text("Listener total: \(wake.detectionCount)")
                         if let lastEvent {
-                            Text("Detected: \(lastEvent.phrase)")
+                            Text("Detected: \(lastEvent.phrase.replacingOccurrences(of: "Carvis", with: "CARVIS"))")
                             Text(lastEvent.detectedAt, style: .time)
                         }
                         Text("Last glasses transcript (\(wake.transcriptIsFinal ? "final" : "partial")):")

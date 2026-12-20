@@ -184,7 +184,7 @@ struct AskView: View {
         case .result(.notInManual(let message, let component)):
             NoticeCard(
                 title: "Not in the manual",
-                message: message + (component.map { "\nCarvis thinks it sees: \($0.component) (\(percent($0.confidence)))." } ?? ""),
+                message: message + (component.map { "\nCARVIS thinks it sees: \($0.component) (\(percent($0.confidence)))." } ?? ""),
                 systemImage: "book.closed.fill",
                 tint: Theme.accent,
                 footnote: assistant.spokenThrough

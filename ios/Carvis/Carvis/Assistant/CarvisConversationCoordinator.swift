@@ -305,7 +305,7 @@ final class CarvisConversationCoordinator {
             return
         }
         guard let voiceSession, let phoneAudioRoute, agent != nil else {
-            phoneOutcome = .failed("Add your Vapi public key and assistant ID to start voice calls.")
+            phoneOutcome = .failed("Voice calls aren’t set up in this build.")
             return
         }
         if usesV1Voice {

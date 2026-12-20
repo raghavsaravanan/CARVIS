@@ -10,33 +10,34 @@ struct BayModeSetupSheet: View {
 
     var body: some View {
         let supported = BayWakeListener.onDeviceSupported
-        NavigationStack {
-            CarvisScreen(simulated: simulated) {
-                CarvisScreenHeader(title: "Hands-free mode", subtitle: "Use your headset with CARVIS during this shift.")
-                CarvisCard(title: "Microphone access",
-                           detail: "Local wake-word detection in standby. No ambient audio is stored.")
-                CarvisCard(title: "Audio route", detail: Self.routeDescription,
-                           status: supported ? "Ready" : "On-device speech recognition isn't available on this iPhone",
-                           tone: supported ? .positive : .negative)
-                CarvisCard(title: "You control the microphone", detail: "Pause or turn off Bay Mode at any time.")
-                Button("Enable for this shift") {
-                    bay.enable()
-                    dismiss()
-                }
-                .buttonStyle(.carvisPrimary)
-                .disabled(!supported)
-                .accessibilityIdentifier("bayModeEnable")
-                Button("Not now") { dismiss() }
-                    .buttonStyle(.carvisSecondary)
-                #if DEBUG
+        CarvisScreen(simulated: simulated) {
+            CarvisScreenHeader(title: "Hands-free mode", subtitle: "Use your headset with CARVIS during this shift.")
+            CarvisCard(title: "Microphone access",
+                       detail: "Local wake-word detection in standby. No ambient audio is stored.")
+            CarvisCard(title: "Audio route", detail: Self.routeDescription,
+                       status: supported ? "Ready" : "On-device speech recognition isn't available on this iPhone",
+                       tone: supported ? .positive : .negative)
+            CarvisCard(title: "You control the microphone", detail: "Pause or turn off Bay Mode at any time.")
+            Button("Enable for this shift") {
+                bay.enable()
+                dismiss()
+            }
+            .buttonStyle(.carvisPrimary)
+            .disabled(!supported)
+            .accessibilityIdentifier("bayModeEnable")
+            Button("Not now") { dismiss() }
+                .buttonStyle(.carvisSecondary)
+            #if DEBUG
+            // Developer tooling stays out of sight unless asked for (`-CARVISDeveloper YES`).
+            if UserDefaults.standard.bool(forKey: "CARVISDeveloper") {
                 NavigationLink("Developer: wake feasibility harness") { WakeFeasibilityView() }
                     .font(CarvisFont.detail)
                     .foregroundStyle(CarvisColor.muted)
                     .frame(maxWidth: .infinity, minHeight: 44)
-                #endif
             }
-            .toolbar(.hidden, for: .navigationBar)
+            #endif
         }
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     /// The output route iOS is using now; the microphone follows it once Bay Mode starts.
@@ -74,7 +75,7 @@ struct BayModeWorkspaceSection: View {
                 paused
             }
         }
-        .sheet(isPresented: $showSetup) {
+        .navigationDestination(isPresented: $showSetup) {
             BayModeSetupSheet(simulated: simulated).environment(bay)
         }
     }

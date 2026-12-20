@@ -18,6 +18,12 @@ struct ManagerHomeView: View {
     var openJobs: () -> Void
     var switchView: () -> Void
     var profile: () -> Void
+    /// Profile and the role switch are pushed in this tab's stack (Figma P12, M11), not sheets.
+    var showProfile: Binding<Bool> = .constant(false)
+    var showSwitch: Binding<Bool> = .constant(false)
+    var profileScreen: () -> AnyView = { AnyView(EmptyView()) }
+    var switchScreen: () -> AnyView = { AnyView(EmptyView()) }
+    var avatarName: String?
     @State private var path: [ManagerRoute] = []
 
     var body: some View {
@@ -26,11 +32,9 @@ struct ManagerHomeView: View {
                 HStack(alignment: .top) {
                     CarvisScreenHeader(title: store.shopName, subtitle: subtitle)
                     Button(action: profile) {
-                        Image(systemName: "person.crop.circle")
-                            .font(.system(size: 28))
-                            .foregroundStyle(CarvisColor.text)
-                            .frame(width: 44, height: 44)
+                        CarvisAvatar(name: avatarName)
                     }
+                    .buttonStyle(.carvisObject)
                     .accessibilityLabel("Profile")
                 }
                 if let label = store.kind.label {
@@ -81,6 +85,8 @@ struct ManagerHomeView: View {
             .navigationDestination(for: ManagerRoute.self) { route in
                 ManagerDestination(route: route, store: store, path: $path)
             }
+            .navigationDestination(isPresented: showProfile) { profileScreen() }
+            .navigationDestination(isPresented: showSwitch) { switchScreen() }
         }
     }
 
@@ -593,16 +599,13 @@ struct RoleSwitchSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            CarvisScreen(simulated: simulated) {
-                CarvisScreenHeader(title: RoleSwitchCopy.title, subtitle: [shopName, person].compactMap { $0 }.joined(separator: " · "))
-                option(.manageShop, RoleSwitchCopy.manageTitle, RoleSwitchCopy.manageDetail)
-                option(.myWork, RoleSwitchCopy.myWorkTitle, RoleSwitchCopy.myWorkDetail)
-                Text(RoleSwitchCopy.footer).font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
-            }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+        CarvisScreen(simulated: simulated) {
+            CarvisScreenHeader(title: RoleSwitchCopy.title, subtitle: [shopName, person].compactMap { $0 }.joined(separator: " · "))
+            option(.manageShop, RoleSwitchCopy.manageTitle, RoleSwitchCopy.manageDetail)
+            option(.myWork, RoleSwitchCopy.myWorkTitle, RoleSwitchCopy.myWorkDetail)
+            Text(RoleSwitchCopy.footer).font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
         }
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func option(_ value: ShellView, _ title: String, _ detail: String) -> some View {
@@ -610,13 +613,10 @@ struct RoleSwitchSheet: View {
             view = value
             dismiss()
         } label: {
-            CarvisCard(title: title, detail: detail, status: view == value ? "Current view" : nil) {
-                Image(systemName: view == value ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(view == value ? CarvisColor.green : CarvisColor.muted)
-                    .accessibilityHidden(true)
-            }
+            CarvisRow(icon: value == .manageShop ? CarvisIcon.shop : CarvisIcon.jobs, title: title, detail: detail,
+                      accessory: .selected(view == value))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.carvisRow)
         .accessibilityAddTraits(view == value ? [.isButton, .isSelected] : .isButton)
     }
 }
@@ -703,8 +703,6 @@ struct ManagerTextField: View {
             .padding(.horizontal, 16)
             .frame(minHeight: CarvisMetrics.control)
             .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous)
-                .strokeBorder(CarvisColor.line, lineWidth: 1))
     }
 }
 
