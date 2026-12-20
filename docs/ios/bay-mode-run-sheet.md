@@ -104,8 +104,8 @@ Turn the harness off. Workspace (or Call tab) › **Enable Bay Mode** › **Enab
    shows Activating, the capture is released (indicator blinks off), and the existing call starts. After the call
    ends, standby returns. The harness's "Wake to listening" reads these activations.
 13. Tap **Pause Bay Mode**, **Resume Bay Mode**, **Pause Bay Mode** as fast as you can (repeat five times), ending
-    paused. Record whether the indicator is off within 1 s and stays off for 10 s (a stopped start never begins
-    capturing).
+    paused. Record whether the indicator is off within 1 s and stays off for 10 s (a start stopped while it waits never begins
+    capturing; one stopped before its task runs is stopped right after it starts, so the indicator may blink).
 
 Bay Mode with job dictation (one microphone user at a time) is in the
 [job dictation run sheet](job-dictation-run-sheet.md), D5.

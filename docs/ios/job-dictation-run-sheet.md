@@ -58,8 +58,9 @@ For each, start **Dictate** first and confirm the indicator is on; record whethe
    inactive.
 7. Edit a dictated draft by hand: the note under the field changes from "Dictated" to "Typed".
 8. Tap **Dictate**, **Stop**, **Dictate**, **Stop** as fast as you can (repeat five times). Record whether the
-   indicator is off within 1 s of the last **Stop** and stays off for 10 s, and that the field is idle (a stopped
-   start never begins capturing).
+   indicator is off within 1 s of the last **Stop** and stays off for 10 s, and that the field is idle (a start stopped while it
+   waits never begins capturing; one stopped before its task runs is stopped right after it starts, so the
+   indicator may blink).
 
 ### D5. Calls and Bay Mode never share the microphone with dictation
 1. Bay Mode on (standby): **Dictate** says "Bay Mode is using the microphone. Pause Bay Mode to dictate"; no capture.
