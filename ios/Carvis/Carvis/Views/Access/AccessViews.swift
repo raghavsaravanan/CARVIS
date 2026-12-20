@@ -33,13 +33,16 @@ struct AccessFlowView: View {
                 .ignoresSafeArea()
                 .animation(.easeInOut(duration: Choreography.accessSurface), value: stage.onPetrol)
             content(stage)
+                .environment(\.dialSlotOwner, stage.contentKey)
                 .id(stage.contentKey)
                 .transition(transition(for: stage))
         }
         .animation(reduceMotion ? .carvisFade : .carvisCard, value: stage.contentKey)
-        .overlayPreferenceValue(DialSlotKey.self) { anchor in
+        .overlayPreferenceValue(DialSlotKey.self) { anchors in
             GeometryReader { proxy in
-                AccessDial(stage: stage, anchor: anchor, proxy: proxy, bloomStart: momentStart)
+                // Only the arriving step's slot counts: a leaving step keeps reporting its own (moving) slot while its
+                // transition runs, and following it made the dial dip into the next step's form.
+                AccessDial(stage: stage, anchor: anchors[stage.contentKey], proxy: proxy, bloomStart: momentStart)
             }
             .ignoresSafeArea()
             .allowsHitTesting(false)
@@ -174,20 +177,27 @@ struct AccessFlowView: View {
 // MARK: The one dial
 
 /// Where the access flow's dial should be on this step: a clear frame that reports its bounds.
+/// Keyed by the step that owns the slot, so the dial follows only the current step.
 private struct DialSlotKey: PreferenceKey {
-    static let defaultValue: Anchor<CGRect>? = nil
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
+    static let defaultValue: [String: Anchor<CGRect>] = [:]
+    static func reduce(value: inout [String: Anchor<CGRect>], nextValue: () -> [String: Anchor<CGRect>]) {
+        value.merge(nextValue()) { _, new in new }
     }
+}
+
+private extension EnvironmentValues {
+    /// The step a `DialSlot` belongs to (`Stage.contentKey`).
+    @Entry var dialSlotOwner: String = ""
 }
 
 private struct DialSlot: View {
     let size: CGFloat
+    @Environment(\.dialSlotOwner) private var owner
 
     var body: some View {
         Color.clear
             .frame(width: size, height: size)
-            .anchorPreference(key: DialSlotKey.self, value: .bounds) { $0 }
+            .anchorPreference(key: DialSlotKey.self, value: .bounds) { [owner: $0] }
             .accessibilityHidden(true)
     }
 }
@@ -405,7 +415,7 @@ private struct EmailStage: View {
 
     private func send() {
         guard SupabaseAuth.isPlausibleEmail(email), !isSending else { return }
-        focused = false
+        // The keyboard stays up: the code step takes the focus at once, so the layout does not drop and rise again.
         Task { await store.sendCode(to: email) }
     }
 }
@@ -463,11 +473,13 @@ private struct CodeStage: View {
                     Text("Check your email")
                         .font(CarvisType.display)
                         .accessibilityAddTraits(.isHeader)
-                    HStack(spacing: 6) {
+                    let line = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                        : AnyLayout(HStackLayout(spacing: 6))
+                    line {
                         Text(email)
                             .font(CarvisType.detail)
                             .foregroundStyle(CarvisColor.muted)
-                            .lineLimit(1)
+                            .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                             .truncationMode(.middle)
                         Button("Change") {
                             code = ""
@@ -503,7 +515,10 @@ private struct CodeStage: View {
                         .font(CarvisType.detail)
                         .foregroundStyle(CarvisColor.muted)
                 }
-                HStack(spacing: CarvisSpace.s) {
+                // Side by side; stacked at accessibility sizes, where both no longer fit inside the margins.
+                let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: CarvisSpace.s))
+                    : AnyLayout(HStackLayout(spacing: CarvisSpace.s))
+                row {
                     PasteButton(payloadType: String.self) { strings in
                         guard let first = strings.first else { return }
                         code = SignInCode.sanitized(first)
@@ -513,8 +528,10 @@ private struct CodeStage: View {
                     .tint(CarvisColor.surface2)
                     .foregroundStyle(CarvisColor.text)
                     .disabled(isBusy)
-                    Spacer()
+                    if !typeSize.isAccessibilitySize { Spacer(minLength: CarvisSpace.s) }
                     resend
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
             }
             .animation(.carvisStatus, value: message)
