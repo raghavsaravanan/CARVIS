@@ -233,7 +233,7 @@ final class SessionStore {
     }
 
     func signOut(message: String? = nil) async {
-        sessionEpoch += 1
+        client.sessions.end()
         onSessionEnded?()
         let access = await auth.endLocally()
         deletionStatus = nil
@@ -261,20 +261,18 @@ final class SessionStore {
     /// Any `/v1` call that answers 401 comes here. A 401 also means the account is being deleted (05-api-v1.md,
     /// "Signing in during and after deletion"), so `GET /v1/me/deletion` is asked first (with a refreshed token after its
     /// own 401): a pending deletion shows its status and restore; anything else ends the session.
+    /// Only a 401 of a request sent in the current session acts (`SessionLedger`): a late 401 of an earlier session
+    /// (signed out, or another user signed in since) is dropped, so it never signs out or replaces the current one.
     func handle(_ failure: V1.Failure) async {
-        guard failure == .unauthorized else { return }
-        guard deletionStatus == nil, !probingDeletion else { return }
-        switch phase {
-        case .signedIn, .loadingAccount: break
-        default: return
-        }
+        guard failure == .unauthorized, client.sessions.takeUnauthorized() else { return }
+        guard deletionStatus == nil, !probingDeletion, stamp.active else { return }
         let asked = stamp
         let probe = await probeDeletion()
         // Signed out, or another user signed in, while the probe was in flight: its reply is not this session's.
         guard deletionStatus == nil else { return }
         switch DeletionGate.after401(probe, asked: asked, now: stamp) {
         case .pendingDeletion(let deletion):
-            enterDeletion(deletion)
+            enterDeletion(deletion, asked: asked)
         case .signOut:
             await signOut(message: SignInPhase.text(for: .unauthorized))
         case nil:
@@ -285,15 +283,13 @@ final class SessionStore {
     // MARK: Account deletion (M4-7)
 
     @ObservationIgnored private var probingDeletion = false
-    /// Counts ended sessions; with `me?.id` it tells a reply for this session from a late one (`SessionStamp`).
-    @ObservationIgnored private var sessionEpoch = 0
-
-    private var stamp: SessionStamp {
+    /// Taken by every caller before it awaits a `/v1` request, and handed back with the reply (`handle`, `enterDeletion`).
+    var stamp: SessionStamp {
         let active = switch phase {
         case .signedIn, .loadingAccount: true
         default: false
         }
-        return SessionStamp(epoch: sessionEpoch, userID: me?.id, active: active)
+        return SessionStamp(epoch: client.sessions.current, userID: me?.id, active: active)
     }
 
     private func probeDeletion() async -> Result<V1.Deletion, V1.Failure> {
@@ -307,9 +303,10 @@ final class SessionStore {
     }
 
     /// `DELETE /v1/me` answered: the account is being deleted. Any call ends and every protected screen and cache is
-    /// dropped; only the deletion status remains.
-    func enterDeletion(_ deletion: V1.Deletion) {
-        guard deletion.isDeleting else { return }
+    /// dropped; only the deletion status remains. `asked` is `stamp` from before the request: a reply that arrives after
+    /// the session ended or changed user is dropped (it must not show A's deletion, or clear B's session).
+    func enterDeletion(_ deletion: V1.Deletion, asked: SessionStamp) {
+        guard DeletionGate.enters(deletion, asked: asked, now: stamp) else { return }
         onSessionEnded?()
         me = nil
         workspaces = []
@@ -404,12 +401,12 @@ final class SessionStore {
                 // Signed out (or another account loaded) while the probe was in flight: drop this load entirely.
                 guard deletionStatus == nil, let decision = DeletionGate.after401(probe, asked: asked, now: stamp) else { return }
                 if case .pendingDeletion(let deletion) = decision {
-                    enterDeletion(deletion)
+                    enterDeletion(deletion, asked: asked)
                     return
                 }
             }
             if failure == .unauthorized || failure == .unsupportedClient {
-                sessionEpoch += 1
+                client.sessions.end()
                 await auth.signOut()
             }
             canRetryAccount = failure != .unauthorized && failure != .unsupportedClient

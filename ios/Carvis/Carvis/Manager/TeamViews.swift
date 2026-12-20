@@ -186,7 +186,7 @@ struct InviteSheet: View {
             .localOnly: true,
             .expirationDate: Date().addingTimeInterval(InvitationPasteboard.lifetime),
         ])
-        copied = "\(note) · This device only, for 10 minutes"
+        copied = "\(note) · This device only, for \(Int(InvitationPasteboard.lifetime / 60)) minutes"
     }
 }
 

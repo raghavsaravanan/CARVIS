@@ -173,6 +173,28 @@ struct HistoryAccountTests {
         } catch {
             check(error as? V1.Failure == .unauthorized && HistoryStub.seen.count == 1, "DELETE /v1/me is never resent by itself")
         }
+        // A 401 counts only in the session its request was sent in (SessionLedger): it may end that session once; a 401
+        // of a request sent before a sign-out never ends the session that started since.
+        check(client.sessions.takeUnauthorized(), "a 401 of the current session may end it")
+        check(!client.sessions.takeUnauthorized(), "and only once")
+        HistoryStub.reset([(401, "{}")])
+        _ = try? await client.requestDeletion()
+        client.sessions.end()
+        check(!client.sessions.takeUnauthorized(), "a sign-out drops the ended session's 401")
+        let ledger = SessionLedger()
+        let lateClient = V1Client(baseURL: client.baseURL, tokens: SigningOutTokens(ledger: ledger), clientVersion: "1.2.0",
+                              session: client.session, sessions: ledger)
+        HistoryStub.reset([(401, "{}")])
+        _ = try? await lateClient.requestDeletion()
+        check(!ledger.takeUnauthorized(), "signed out while the request was in flight: its late 401 ends nothing")
+        let ledgerUnit = SessionLedger()
+        ledgerUnit.recordUnauthorized(sentIn: ledgerUnit.current)
+        check(ledgerUnit.takeUnauthorized(), "recorded in the current session")
+        let old = ledgerUnit.current
+        ledgerUnit.end()
+        ledgerUnit.recordUnauthorized(sentIn: old)
+        check(!ledgerUnit.takeUnauthorized(), "a 401 sent in an ended session is not recorded in the new one")
+
         HistoryStub.reset([(401, "{}"), (401, "{}")])
         do {
             try await client.restoreAccount()
@@ -407,6 +429,13 @@ struct HistoryAccountTests {
               "nothing is applied while signed out")
         check(SessionStamp(epoch: 0, userID: nil, active: true).admits(replyTo: SessionStamp(epoch: 0, userID: nil, active: true)),
               "loading the account (no user yet) applies its own reply")
+        // A `DELETE /v1/me` reply shows the deletion status only in the session that sent it (it must not show A's deletion
+        // after sign-out, nor clear B's session).
+        check(DeletionGate.enters(deleting, asked: asked, now: asked), "same session: the deletion status is shown")
+        check(!DeletionGate.enters(active, asked: asked, now: asked), "an active account shows no deletion status")
+        check(!DeletionGate.enters(deleting, asked: asked, now: signedOut), "signed out meanwhile: no deletion status")
+        check(!DeletionGate.enters(deleting, asked: asked, now: SessionStamp(epoch: 4, userID: "u-bob", active: true)),
+              "another user signed in meanwhile: their session is left alone")
 
         var request = DeletionRequestMachine()
         check(!request.canSubmit("delete") && !request.canSubmit("DELET") && !request.canSubmit(""), "typed confirmation required")
@@ -480,6 +509,15 @@ struct HistoryAccountTests {
         check(promotion.named("u-tech") && promotion.phase == .named(tech), "named")
 
         print("History and account checks passed: \(checks)")
+    }
+}
+
+/// Ends the session while the request is in flight (after the request read its session), like a sign-out mid-request.
+struct SigningOutTokens: AccessTokenProvider {
+    let ledger: SessionLedger
+    func accessToken(forceRefresh: Bool) async throws -> String {
+        ledger.end()
+        return "t0"
     }
 }
 

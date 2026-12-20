@@ -26,6 +26,12 @@ nonisolated enum DeletionGate {
         guard now.admits(replyTo: asked) else { return nil }
         return after401(probe)
     }
+
+    /// A deletion reply (`DELETE /v1/me`, or the probe) shows the deletion status only for a deleting account and only in
+    /// the session that asked.
+    static func enters(_ deletion: V1.Deletion, asked: SessionStamp, now: SessionStamp) -> Bool {
+        deletion.isDeleting && now.admits(replyTo: asked)
+    }
 }
 
 /// Which session a reply belongs to: the sign-out count and the signed-in user when the request left. Any sign-out or

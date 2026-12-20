@@ -22,6 +22,8 @@ nonisolated struct V1Client: Sendable {
     let clientVersion: String
     var session: URLSession = .shared
     var timeout: TimeInterval = 20
+    /// Which sign-in session each request belongs to; shared by every copy of this client.
+    var sessions = SessionLedger()
 
     /// Sends a request and decodes a JSON body. `workspace` is sent as `X-Workspace-Id` (never authority).
     func send<Response: Decodable>(_ method: Method, _ path: String, query: [URLQueryItem] = [],
@@ -44,6 +46,19 @@ nonisolated struct V1Client: Sendable {
 
     func sendRaw(_ method: Method, _ path: String, query: [URLQueryItem] = [], body: Encodable? = nil,
                  workspace: String? = nil, idempotencyKey: String? = nil, timeout: TimeInterval? = nil) async throws -> Data {
+        let sentIn = sessions.current
+        do {
+            return try await sendOnce(method, path, query: query, body: body, workspace: workspace,
+                                      idempotencyKey: idempotencyKey, timeout: timeout)
+        } catch V1.Failure.unauthorized {
+            // Recorded under the session the request was sent in: a late 401 of an ended session ends nothing.
+            sessions.recordUnauthorized(sentIn: sentIn)
+            throw V1.Failure.unauthorized
+        }
+    }
+
+    private func sendOnce(_ method: Method, _ path: String, query: [URLQueryItem], body: Encodable?,
+                          workspace: String?, idempotencyKey: String?, timeout: TimeInterval?) async throws -> Data {
         let repeatable = method == .get || idempotencyKey != nil
         var token = try await tokens.accessToken(forceRefresh: false)
         var attempt = 0
@@ -99,4 +114,38 @@ private struct AnyEncodable: Encodable {
     let value: Encodable
     init(_ value: Encodable) { self.value = value }
     func encode(to encoder: Encoder) throws { try value.encode(to: encoder) }
+}
+
+/// The sign-in sessions of one app run, as the `/v1` client sees them. `SessionStore` ends a session with `end()` (sign-out,
+/// or an account dropped on a failed load). A 401 is recorded only when its request was sent in the current session, and
+/// `takeUnauthorized()` lets only such a 401 end the session, once: a reply from an earlier session never signs out the
+/// one that started since.
+nonisolated final class SessionLedger: @unchecked Sendable {
+    private let lock = NSLock()
+    private var epoch = 0
+    private var unauthorized = false
+
+    /// The current session's number; a request reads it before it is sent.
+    var current: Int {
+        lock.lock(); defer { lock.unlock() }
+        return epoch
+    }
+
+    func end() {
+        lock.lock(); defer { lock.unlock() }
+        epoch += 1
+        unauthorized = false
+    }
+
+    func recordUnauthorized(sentIn: Int) {
+        lock.lock(); defer { lock.unlock() }
+        if sentIn == epoch { unauthorized = true }
+    }
+
+    /// True when a request of the current session got a 401 not yet acted on; acting on it clears it.
+    func takeUnauthorized() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        defer { unauthorized = false }
+        return unauthorized
+    }
 }
