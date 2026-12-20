@@ -267,6 +267,7 @@ struct AddVehicleView: View {
         .onDisappear { store.clearNotice() }
         #if DEBUG
         .task { await LabScreens.fillVIN(into: $vin) }
+        .onAppear { if LabScreens.screen == "garage-manual" { mode = .manual; focus = nil } }
         #endif
     }
 
@@ -473,8 +474,6 @@ struct VehicleEditorView: View {
                         .buttonStyle(.carvisSecondary)
                 }
             }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 6) {
                 if let problem = draft.problem, store.notice == nil {
                     Text(problem)
@@ -487,15 +486,12 @@ struct VehicleEditorView: View {
                     if saving {
                         HStack(spacing: 10) { ProgressView().tint(CarvisColor.white); Text("Saving") }
                     } else {
-                        Label(start.editing == nil ? "Save and confirm" : "Save changes", systemImage: "checkmark")
+                        Label(start.editing == nil ? "Save vehicle" : "Save changes", systemImage: "checkmark")
                     }
                 }
                 .buttonStyle(.carvisPrimary)
                 .disabled(draft.problem != nil || saving)
             }
-            .padding(.horizontal, CarvisMetrics.inset)
-            .padding(.vertical, 10)
-            .background(CarvisColor.background)
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -640,26 +636,22 @@ struct ConfirmVehicleView: View {
                 CarvisScreenHeader(title: shown.title, subtitle: context.map { "For \($0)" } ?? "Is this the vehicle in your bay?")
             }
             .carvisArrival(0)
-            VehicleFacts(vehicle: shown)
+            HoldToConfirm(title: "Hold to confirm", busyTitle: "Confirming", doneTitle: "Confirmed",
+                          busy: confirming, done: confirmed, action: { Task { await confirm() } })
+                .disabled(shown.isArchived)
+                .accessibilityIdentifier("garageConfirm")
                 .carvisArrival(1)
             if let notice = store.notice {
                 GarageNotice(text: notice) { store.clearNotice() }
             }
+            VehicleFacts(vehicle: shown)
+                .carvisArrival(2)
             Button("Edit details") {
                 path.append(.edit(EditStart(draft: DraftBox(draft: VehicleDraft(vehicle: shown)), editing: shown, warnings: [])))
             }
             .buttonStyle(.carvisQuiet)
             .disabled(shown.isArchived || confirming)
             .opacity(onConfirmed == nil ? 1 : 0)
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            HoldToConfirm(title: "Hold to confirm", busyTitle: "Confirming", doneTitle: "Confirmed",
-                          busy: confirming, done: confirmed, action: { Task { await confirm() } })
-                .disabled(shown.isArchived)
-                .padding(.horizontal, CarvisMetrics.inset)
-                .padding(.vertical, 10)
-                .background(CarvisColor.background)
-                .accessibilityIdentifier("garageConfirm")
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -831,8 +823,17 @@ private struct VehicleFacts: View {
             if let vin = vehicle.vin {
                 row("VIN", vin, mono: true)
             }
-            ForEach(VehicleAttribute.allCases) { attribute in
+            ForEach(VehicleAttribute.allCases.filter { text(for: $0) != "Unknown" }) { attribute in
                 row(attribute.title.replacingOccurrences(of: " (YYYY-MM)", with: ""), text(for: attribute))
+            }
+            let unknown = VehicleAttribute.allCases.filter { text(for: $0) == "Unknown" }
+            if !unknown.isEmpty {
+                Text(unknown.count == VehicleAttribute.allCases.count ? "No other details recorded."
+                     : "\(unknown.count) other details not recorded.")
+                    .font(CarvisType.caption)
+                    .foregroundStyle(CarvisColor.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 10)
             }
         }
     }

@@ -211,3 +211,20 @@ nonisolated enum TypedPacing {
         max(0, minimumChecking - (arrived - sentAt))
     }
 }
+
+/// What a History row can add once its conversation has been read in this session: the first answer's value and how
+/// many sources it had, or that it was a refusal. The list API carries only the first question, so this is memory of
+/// what the caller already opened, never a guess.
+nonisolated struct HistoryRecall: Equatable {
+    var value: String?
+    var sources: Int
+    var refused: Bool
+
+    /// From the conversation's first turn (the one the list's preview is about); nil when there is none.
+    static func of(_ turns: [V1.Turn], status: (V1.Turn) -> AnswerStatus) -> HistoryRecall? {
+        guard let first = turns.first else { return nil }
+        let made = CallFeed.recorded(first, status: status(first))
+        if case .refused = made.status { return HistoryRecall(value: nil, sources: 0, refused: true) }
+        return HistoryRecall(value: made.value?.display, sources: made.evidence.count, refused: false)
+    }
+}

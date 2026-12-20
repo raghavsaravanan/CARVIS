@@ -9,6 +9,8 @@ import Observation
 @MainActor
 final class HistoryStore {
     private(set) var list = HistoryListMachine()
+    /// The first answer of each conversation opened in this session (its value and source count), for the list's rows.
+    private(set) var recalled: [String: HistoryRecall] = [:]
 
     @ObservationIgnored let session: SessionStore
 
@@ -43,7 +45,16 @@ final class HistoryStore {
     }
 
     /// Drops everything held (sign-out, a workspace or account change).
-    func clear() { list.reset(to: nil) }
+    func clear() {
+        list.reset(to: nil)
+        recalled = [:]
+    }
+
+    /// Remembers what an opened conversation's first turn said, so its row can show the value and sources.
+    func remember(_ conversationID: String, turns: [V1.Turn]) {
+        guard let recall = HistoryRecall.of(turns, status: HistoryText.status), recalled[conversationID] != recall else { return }
+        recalled[conversationID] = recall
+    }
 
     private func read(_ ticket: HistoryTicket, cursor: String?) async {
         do {

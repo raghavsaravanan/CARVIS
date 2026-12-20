@@ -1,17 +1,20 @@
 import SwiftUI
 
 /// The History tab (contract J-07, P10, P11, P13, E06, E07, X04; Figma "04 · History, evidence and account"): the caller's
-/// own conversations in the selected workspace, each answer or refusal exactly as recorded, its sources, and the
-/// caller's report on it. A turn whose text is no longer held shows neutral copy, never an error.
+/// own conversations in the selected workspace, grouped by day, each row the question that opened it. A conversation
+/// replays as the same cards the Call stage showed: the value, the reply verbatim, its sources and the caller's report.
+/// A turn whose text is no longer held shows neutral copy, never an error.
 struct HistoryView: View {
     let store: HistoryStore
     var openCall: () -> Void = {}
     @State private var search = ""
+    @State private var path = NavigationPath()
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             CarvisScreen(simulated: store.simulatedWorkspace) {
-                CarvisScreenHeader(title: "History", subtitle: "Your private conversations in this workspace")
+                CarvisScreenHeader(title: "History")
+                    .padding(.top, 12)
                 content
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -25,53 +28,65 @@ struct HistoryView: View {
                 SourceDetailView(evidence: route.evidence, simulated: route.simulated)
             }
         }
+        #if DEBUG
+        .task {
+            guard LabScreens.screen == "history-detail" else { return }
+            for _ in 0..<50 where store.list.items.isEmpty { try? await Task.sleep(for: .milliseconds(100)) }
+            try? await Task.sleep(for: .seconds(UserDefaults.standard.object(forKey: "CARVISLabOpenDelay") == nil ? 0.6
+                                                : UserDefaults.standard.double(forKey: "CARVISLabOpenDelay")))
+            if let first = store.list.items.first { path.append(first) }
+        }
+        #endif
     }
 
     @ViewBuilder
     private var content: some View {
         let list = store.list
-        if list.loaded && !list.items.isEmpty {
-            TextField("Find a loaded conversation", text: $search)
-                .font(CarvisFont.body)
-                .textInputAutocapitalization(.never)
-                .padding(.horizontal, 16)
-                .frame(minHeight: CarvisMetrics.control)
-                .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
-                .accessibilityHint("Filters the conversations loaded on this screen by vehicle or question")
-        }
-        if let problem = list.problem {
-            HistoryProblemCard(problem: problem) { Task { await store.reload() } }
-        }
-        if !list.loaded {
-            if list.loading {
-                ProgressView("Loading your history")
-                    .frame(maxWidth: .infinity)
-            } else if list.problem == nil {
-                ProgressView().frame(maxWidth: .infinity)
-            }
+        if let problem = list.problem, list.items.isEmpty {
+            // One state, never "Not loaded" over "No conversations yet".
+            HistoryProblemState(problem: problem) { Task { await store.reload() } }
+        } else if !list.loaded {
+            CarvisSkeleton(rows: 4, label: "Loading your history")
         } else if list.items.isEmpty {
-            CarvisUnavailableView(title: "No conversations yet",
-                                  message: "Your private conversations will appear here after your first question.",
-                                  actionTitle: "Go to Call", kind: .empty, action: openCall)
+            CarvisStateView(kind: .empty, title: "No conversations yet",
+                            message: "Ask CARVIS something. Every answer and its sources are kept here, for you only.",
+                            icon: "waveform", actionTitle: "Ask CARVIS", actionIcon: "waveform", action: openCall)
         } else {
+            if let problem = list.problem {
+                HistoryNotice(text: problem.message, retry: problem.isRetryable ? { Task { await store.reload() } } : nil)
+            }
+            if list.items.count > 6 {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(CarvisColor.muted)
+                    TextField("Find a question or vehicle", text: $search)
+                        .font(CarvisType.body)
+                        .textInputAutocapitalization(.never)
+                }
+                .carvisField(focused: false)
+                .accessibilityHint("Filters the conversations loaded on this screen by vehicle or question")
+            }
             let shown = list.filtered(search)
             if shown.isEmpty {
-                CarvisCard(title: "No loaded conversation matches", detail: "Only the conversations loaded on this screen are searched.",
-                           tone: .neutral)
-            }
-            ForEach(list.sections(shown), id: \.day) { section in
-                Text(Self.dayTitle(section.day))
-                    .font(CarvisFont.detail)
+                Text("No loaded conversation matches.")
+                    .font(CarvisType.detail)
                     .foregroundStyle(CarvisColor.muted)
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(section.items) { item in
-                    NavigationLink(value: item) { HistoryRow(item: item) }
-                        .buttonStyle(.plain)
+            }
+            ForEach(Array(list.sections(shown).enumerated()), id: \.element.day) { index, section in
+                CarvisSectionHeader(title: Self.dayTitle(section.day))
+                    .padding(.top, index == 0 ? 0 : CarvisSpace.xs)
+                VStack(spacing: 0) {
+                    ForEach(Array(section.items.enumerated()), id: \.element.id) { row, item in
+                        NavigationLink(value: item) {
+                            HistoryRow(item: item, recall: store.recalled[item.id], divider: row < section.items.count - 1)
+                        }
+                        .buttonStyle(.carvisRow)
+                        .carvisArrival(row)
+                    }
                 }
             }
             if list.nextCursor != nil {
-                Button(list.loading ? "Loading…" : "Load earlier conversations") { Task { await store.loadMore() } }
-                    .buttonStyle(.carvisSecondary)
+                Button(list.loading ? "Loading…" : "Earlier conversations") { Task { await store.loadMore() } }
+                    .buttonStyle(.carvisQuiet)
                     .disabled(!list.canLoadMore)
             }
         }
@@ -81,50 +96,78 @@ struct HistoryView: View {
         guard let day else { return "Date not available" }
         if Calendar.current.isDateInToday(day) { return "Today" }
         if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
-        return day.formatted(date: .abbreviated, time: .omitted)
+        return day.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
     }
 }
 
-/// A conversation in the list (P10): vehicle, first question (or neutral copy), time, status.
+/// A conversation in the list (P10): the question that opened it, the vehicle and time under it; once opened, the
+/// first answer's value in mono and its source count.
 private struct HistoryRow: View {
     let item: V1.ConversationSummary
+    var recall: HistoryRecall?
+    var divider = true
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: CarvisSpace.m) {
+            Image(systemName: recall?.refused == true ? "questionmark.bubble" : "waveform")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(CarvisColor.petrol)
+                .frame(width: 36, height: 36)
+                .background(CarvisColor.accentSoft, in: Circle())
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(item.vehicle.title)
-                    .font(CarvisFont.cardTitle)
-                    .foregroundStyle(CarvisColor.text)
                 Text(verbatim: HistoryText.preview(item))
-                    .font(CarvisFont.body)
+                    .font(CarvisType.headline)
                     .foregroundStyle(item.preview == nil ? CarvisColor.muted : CarvisColor.text)
-                    .lineLimit(2)
-                Text(statusLine)
-                    .font(CarvisFont.caption)
+                    .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(detailLine)
+                    .font(CarvisType.caption)
                     .foregroundStyle(CarvisColor.muted)
-                if item.simulated == true {
-                    SimulatedTag()
+                    .lineLimit(2)
+                if let recall, recall.value != nil || recall.sources > 0 {
+                    HStack(spacing: 8) {
+                        if let value = recall.value {
+                            Text(value)
+                                .font(CarvisFont.value(15, relativeTo: .subheadline))
+                                .foregroundStyle(CarvisColor.text)
+                        }
+                        if recall.sources > 0 {
+                            Label(recall.sources == 1 ? "1 source" : "\(recall.sources) sources", systemImage: "book.closed")
+                                .font(CarvisFont.ui(12, weight: .semibold, relativeTo: .caption))
+                                .foregroundStyle(CarvisColor.muted)
+                                .padding(.horizontal, 8)
+                                .frame(minHeight: 22)
+                                .background(CarvisColor.surface2, in: Capsule())
+                        }
+                    }
+                    .padding(.top, 2)
+                    .transition(.carvisText)
                 }
             }
             Spacer(minLength: 0)
             Image(systemName: "chevron.right")
-                .foregroundStyle(CarvisColor.muted)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(CarvisColor.muted.opacity(0.7))
                 .accessibilityHidden(true)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, minHeight: CarvisMetrics.control, alignment: .leading)
-        .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous))
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
         .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+            if divider { Rectangle().fill(CarvisColor.line.opacity(0.7)).frame(height: 0.5).padding(.leading, 52) }
+        }
+        .animation(.carvisStatus, value: recall)
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens the conversation")
-        .accessibilityAddTraits(.isButton)
     }
 
-    private var statusLine: String {
-        var parts: [String] = []
+    private var detailLine: String {
+        var parts = [item.vehicle.title]
         if let date = V1.date(item.lastActivityAt) { parts.append(date.formatted(date: .omitted, time: .shortened)) }
-        parts.append(item.turnCount == 1 ? "1 question" : "\(item.turnCount) questions")
-        parts.append(item.isOpen ? "Open" : "Ended")
+        if item.turnCount > 1 { parts.append("\(item.turnCount) questions") }
+        if item.isOpen { parts.append("Open") }
         return parts.joined(separator: " · ")
     }
 }
@@ -139,6 +182,9 @@ private struct ConversationHistoryView: View {
         Group {
             if let model {
                 ConversationHistoryScreen(summary: summary, model: model)
+                    .onChange(of: model.machine.turns.map(\.id), initial: true) { _, _ in
+                        store.remember(summary.id, turns: model.machine.turns.map(\.turn))
+                    }
             } else {
                 CarvisScreen {
                     CarvisUnavailableView(title: "Not available",
@@ -150,7 +196,8 @@ private struct ConversationHistoryView: View {
     }
 }
 
-/// One conversation (P11): the vehicle snapshot it was asked about, and each turn as recorded.
+/// One conversation (P11), replayed: the vehicle snapshot it was asked about, then each turn as the Call stage showed
+/// it, the value revealed again, the reply verbatim, its sources, and the caller's report under it.
 private struct ConversationHistoryScreen: View {
     let summary: V1.ConversationSummary
     let model: HistoryDetailModel
@@ -160,37 +207,51 @@ private struct ConversationHistoryScreen: View {
     var body: some View {
         let machine = model.machine
         CarvisScreen(simulated: model.simulatedWorkspace) {
-            CarvisScreenHeader(title: machine.detail?.vehicle.title ?? summary.vehicle.title, subtitle: subtitle)
+            VStack(alignment: .leading, spacing: 6) {
+                Label(machine.detail?.vehicle.title ?? summary.vehicle.title, systemImage: "car.side.fill")
+                    .font(CarvisFont.ui(15, weight: .semibold, relativeTo: .subheadline))
+                    .foregroundStyle(CarvisColor.text)
+                Text(subtitle)
+                    .font(CarvisType.caption)
+                    .foregroundStyle(CarvisColor.muted)
+            }
+            .accessibilityElement(children: .combine)
+            .carvisArrival(0)
             if let problem = machine.problem {
                 if problem.next == .gone {
                     CarvisUnavailableView(title: "Conversation not available", message: problem.message)
+                } else if machine.detail == nil {
+                    HistoryProblemState(problem: problem) { Task { await model.reload() } }
                 } else {
-                    HistoryProblemCard(problem: problem) { Task { await model.reload() } }
+                    HistoryNotice(text: problem.message, retry: problem.isRetryable ? { Task { await model.reload() } } : nil)
                 }
             }
             if machine.detail == nil && machine.loading {
-                ProgressView("Loading the conversation").frame(maxWidth: .infinity)
+                CarvisSkeleton(rows: 2, label: "Loading the conversation")
             }
             if machine.detail != nil && machine.turns.isEmpty {
-                CarvisCard(title: HistoryText.noTurns, detail: "Nothing was asked in this conversation.", tone: .neutral)
+                Text("Nothing was asked in this conversation.")
+                    .font(CarvisType.detail)
+                    .foregroundStyle(CarvisColor.muted)
             }
-            ForEach(machine.turns) { turn in
-                HistoryTurnCard(turn: turn, feedback: model.feedbackMachine(for: turn),
-                                report: { reporting = turn }, remove: { removing = turn },
-                                retryRemove: { Task { await model.removeFeedback(turn: turn) } })
+            ForEach(Array(machine.turns.enumerated()), id: \.element.id) { index, turn in
+                HistoryTurnReplay(turn: turn, feedback: model.feedbackMachine(for: turn),
+                                  report: { reporting = turn }, remove: { removing = turn },
+                                  retryRemove: { Task { await model.removeFeedback(turn: turn) } })
+                    .carvisArrival(index + 1)
             }
             if machine.nextCursor != nil && machine.detail != nil {
-                Button(machine.loading ? "Loading…" : "Load more questions") { Task { await model.loadMore() } }
-                    .buttonStyle(.carvisSecondary)
+                Button(machine.loading ? "Loading…" : "More questions") { Task { await model.loadMore() } }
+                    .buttonStyle(.carvisQuiet)
                     .disabled(!machine.canLoadMore)
             }
             if !machine.turns.isEmpty {
-                Text("This is a historical answer, not a current verification.")
-                    .font(CarvisFont.detail)
+                Label("A record of what was said then, not a current check.", systemImage: "clock.arrow.circlepath")
+                    .font(CarvisType.caption)
                     .foregroundStyle(CarvisColor.muted)
             }
         }
-        .navigationTitle("Conversation")
+        .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.reload() }
         .onAppear { Task { await model.appeared() } }
@@ -211,14 +272,14 @@ private struct ConversationHistoryScreen: View {
         if let date = V1.date(model.machine.detail?.createdAt ?? summary.createdAt) {
             parts.append(date.formatted(date: .abbreviated, time: .shortened))
         }
-        parts.append("Original vehicle snapshot")
+        parts.append("Vehicle as it was then")
         if let ended = HistoryText.endReason(model.machine.detail?.endReason ?? summary.endReason) { parts.append(ended) }
         return parts.joined(separator: " · ")
     }
 }
 
-/// One turn: what was asked, the reply as recorded (verbatim), its sources and the caller's report.
-private struct HistoryTurnCard: View {
+/// One turn, replayed as its Call card (answer or refusal), then the caller's report as one quiet line.
+private struct HistoryTurnReplay: View {
     let turn: V1.HistoryTurn
     let feedback: FeedbackMachine
     let report: () -> Void
@@ -227,90 +288,70 @@ private struct HistoryTurnCard: View {
 
     var body: some View {
         let t = turn.turn
-        let status = HistoryText.status(t)
-        VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("You asked")
-                    .font(CarvisFont.detail)
-                    .foregroundStyle(CarvisColor.muted)
-                if let question = t.questionText {
-                    Text(verbatim: question)
-                        .font(CarvisFont.body)
-                        .foregroundStyle(CarvisColor.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                } else {
-                    Text(t.textAvailable ? HistoryText.questionUnavailable : HistoryText.textUnavailable)
-                        .font(CarvisFont.body)
-                        .foregroundStyle(CarvisColor.muted)
-                }
+        let stage = CallFeed.recorded(t, status: HistoryText.status(t))
+        VStack(alignment: .leading, spacing: 10) {
+            if !t.textAvailable || (stage.isAnswer && t.answerText == nil) {
+                unavailable(stage)
+            } else if case .refused(let reason) = stage.status {
+                StageRefusalCard(turn: stage, reason: reason, fill: CarvisColor.surface)
+            } else {
+                StageAnswerCard(turn: stage, fill: CarvisColor.surface)
             }
-            .accessibilityElement(children: .combine)
-            Rectangle().fill(CarvisColor.line).frame(height: 1).accessibilityHidden(true)
-            if t.simulated { SimulatedTag() }
-            Text(heading(status))
-                .font(CarvisFont.cardTitle)
-                .foregroundStyle(status == .answered ? CarvisColor.text : CarvisColor.warning)
-            if let answer = t.answerText {
-                Text(verbatim: answer)
-                    .font(CarvisFont.body)
-                    .foregroundStyle(CarvisColor.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-            }
-            if !t.textAvailable {
-                CarvisCard(title: HistoryText.textUnavailable, detail: HistoryText.textUnavailableDetail, tone: .neutral)
-            }
-            if case .refused(let reason) = status {
-                Text(reason.explanation)
-                    .font(CarvisFont.detail)
-                    .foregroundStyle(CarvisColor.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if !t.evidence.isEmpty {
-                Text(t.evidence.count == 1 ? "Source" : "Sources")
-                    .font(CarvisFont.detail)
-                    .foregroundStyle(CarvisColor.muted)
-                    .accessibilityAddTraits(.isHeader)
-                ForEach(t.evidence) { evidence in
-                    NavigationLink(value: SourceRoute(evidence: evidence, simulated: t.simulated)) {
-                        EvidenceRow(evidence: evidence, simulated: t.simulated)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            feedbackSection
+            feedbackLine
         }
-        .padding(16)
+    }
+
+    private func unavailable(_ stage: StageTurn) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(verbatim: stage.question.isEmpty
+                 ? (stage.textAvailable ? HistoryText.questionUnavailable : HistoryText.textUnavailable) : stage.question)
+                .font(CarvisType.headline)
+                .foregroundStyle(stage.question.isEmpty ? CarvisColor.muted : CarvisColor.text)
+            Label(HistoryText.textUnavailableDetail, systemImage: "text.badge.xmark")
+                .font(CarvisType.detail)
+                .foregroundStyle(CarvisColor.muted)
+            ForEach(Array(stage.evidence.enumerated()), id: \.element.id) { index, evidence in
+                NavigationLink(value: SourceRoute(evidence: evidence, simulated: stage.simulated)) {
+                    EvidenceRow(evidence: evidence, simulated: stage.simulated, divider: index < stage.evidence.count - 1)
+                }
+                .buttonStyle(.carvisRow)
+            }
+        }
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous))
+        .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisRadius.panel, style: .continuous))
     }
 
     @ViewBuilder
-    private var feedbackSection: some View {
+    private var feedbackLine: some View {
         if let existing = feedback.existing {
-            CarvisCard(title: "Your report: \(existing.kind.title)", detail: existing.comment, status: "Submitted", tone: .neutral)
-            if case .removeFailed(let problem) = feedback.phase {
-                CarvisCard(title: problem.title("Not removed"), detail: problem.message, tone: .negative)
-                if problem.isRetryable {
-                    Button("Try removing again", action: retryRemove).buttonStyle(.carvisSecondary)
-                }
+            HStack(spacing: 8) {
+                Label("You reported: \(existing.kind.title)", systemImage: "flag.fill")
+                    .font(CarvisType.caption)
+                    .foregroundStyle(CarvisColor.muted)
+                Spacer(minLength: 4)
+                Button(feedback.phase == .removing ? "Removing…" : "Remove", action: remove)
+                    .font(CarvisFont.ui(13, weight: .semibold, relativeTo: .footnote))
+                    .foregroundStyle(CarvisColor.petrol)
+                    .frame(minHeight: 44)
+                    .disabled(feedback.isBusy)
             }
-            Button(feedback.phase == .removing ? "Removing…" : "Remove feedback", action: remove)
-                .buttonStyle(.carvisSecondary)
-                .disabled(feedback.isBusy)
+            .padding(.horizontal, 4)
+            if case .removeFailed(let problem) = feedback.phase {
+                HistoryNotice(text: "\(problem.title("Not removed")). \(problem.message)",
+                              retry: problem.isRetryable ? retryRemove : nil)
+            }
         } else {
-            Button(feedback.isBusy ? "Sending…" : "Report an issue", action: report)
-                .buttonStyle(.carvisSecondary)
-                .disabled(feedback.isBusy)
-                .accessibilityHint("Report this answer as incorrect, not useful or missing information")
-        }
-    }
-
-    private func heading(_ status: AnswerStatus) -> String {
-        switch status {
-        case .answered: "CARVIS answer"
-        case .refused(let reason): reason.title
+            Button(action: report) {
+                Label(feedback.isBusy ? "Sending…" : "Report an issue", systemImage: "flag")
+                    .font(CarvisFont.ui(13, weight: .semibold, relativeTo: .footnote))
+                    .foregroundStyle(CarvisColor.muted)
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, 4)
+            }
+            .buttonStyle(.carvisObject)
+            .disabled(feedback.isBusy)
+            .accessibilityHint("Report this answer as incorrect, not useful or missing information")
         }
     }
 }
@@ -404,17 +445,40 @@ private struct FeedbackSheet: View {
     }
 }
 
-/// A failed read: what happened, and "Try again" only when that is safe.
-private struct HistoryProblemCard: View {
+/// A failed first read: offline or an error, as one state with "Try again" only when that is safe.
+private struct HistoryProblemState: View {
     let problem: HistoryProblem
     let retry: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
-            CarvisCard(title: "Not loaded", detail: problem.message, tone: .negative)
-            if problem.isRetryable {
-                Button("Try again", action: retry).buttonStyle(.carvisPrimary)
+        let offline = problem.message.contains("offline")
+        CarvisStateView(kind: offline ? .offline : .error,
+                        title: offline ? "You're offline" : "History not loaded",
+                        message: offline ? "Your conversations will show when you're connected." : problem.message,
+                        actionTitle: problem.isRetryable ? "Try again" : nil,
+                        action: problem.isRetryable ? retry : nil)
+    }
+}
+
+/// A failed read over content already shown: one quiet line with a retry.
+private struct HistoryNotice: View {
+    let text: String
+    var retry: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "wifi.exclamationmark").foregroundStyle(CarvisColor.muted).accessibilityHidden(true)
+            Text(text).font(CarvisType.detail).foregroundStyle(CarvisColor.text).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            if let retry {
+                Button("Retry", action: retry)
+                    .font(CarvisFont.ui(14, weight: .semibold, relativeTo: .subheadline))
+                    .foregroundStyle(CarvisColor.petrol)
+                    .frame(minHeight: 44)
             }
         }
+        .padding(.horizontal, 14)
+        .background(CarvisColor.surface2, in: RoundedRectangle(cornerRadius: CarvisRadius.small, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }

@@ -102,6 +102,11 @@ struct CallFeedTests {
         // A recorded turn whose text is gone keeps its outcome and sources.
         let recorded = CallFeed.recorded(reply.turn!, status: .answered)
         check(recorded.origin == .recorded && recorded.value?.number == "143" && recorded.textAvailable, "recorded answer")
+        let recall = HistoryRecall.of([reply.turn!], status: { _ in .answered })
+        check(recall?.value == "143 N·m" && recall?.refused == false, "History recalls the first answer's value")
+        check(HistoryRecall.of([reply.turn!], status: { _ in .refused(.clarification) })?.refused == true,
+              "a refusal is recalled as one, with no value")
+        check(HistoryRecall.of([], status: { _ in .answered }) == nil, "nothing read, nothing recalled")
 
         // MARK: Pacing
 
