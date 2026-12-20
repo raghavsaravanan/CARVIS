@@ -105,8 +105,8 @@ nonisolated enum DictationState: Equatable, Sendable {
 nonisolated enum DictationEvent: Equatable, Sendable {
     case foreground
     case background
-    /// The job screen is shown or left (another screen, another tab, sign-out).
-    case screenAppeared
+    /// The job screen is shown (with the read-back on it, if any) or left (another screen, another tab, sign-out).
+    case screenAppeared(DictationReadBack?)
     case screenLeft
     /// A call or `VoiceSessionController` holds the audio, or is about to take it.
     case callStarted
@@ -204,8 +204,10 @@ nonisolated struct DictationMachine: Equatable, Sendable {
             isForeground = false
             return halt()
 
-        case .screenAppeared:
+        case .screenAppeared(let shown):
             onScreen = true
+            // Leaving forgot the read-back; one still on screen when the technician returns may be confirmed again.
+            readBack = shown
             return []
 
         case .screenLeft:

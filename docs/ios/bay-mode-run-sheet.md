@@ -103,6 +103,9 @@ Turn the harness off. Workspace (or Call tab) › **Enable Bay Mode** › **Enab
 12. **Live call only (separately authorized):** say "Hey CARVIS" ten times across the shift. Each time the dial
    shows Activating, the capture is released (indicator blinks off), and the existing call starts. After the call
    ends, standby returns. The harness's "Wake to listening" reads these activations.
+13. Tap **Pause Bay Mode**, **Resume Bay Mode**, **Pause Bay Mode** as fast as you can (repeat five times), ending
+    paused. Record whether the indicator is off within 1 s and stays off for 10 s (a start stopped while it waits never begins
+    capturing; one stopped before its task runs is stopped right after it starts, so the indicator may blink).
 
 Bay Mode with job dictation (one microphone user at a time) is in the
 [job dictation run sheet](job-dictation-run-sheet.md), D5.
@@ -188,6 +191,7 @@ Device: not run. iOS: not run. Headset: not run. Build commit: not run. Tester a
 | R6.10 | Lock without a passcode | Both | Bay Mode paused? | not run | paused (finding 5) | |
 | R6.11 | Shop radio from this iPhone | Both | other audio stops at standby? resumes after pause? | not run | decide from data (finding 6) | |
 | R6.12 | Live call (authorized only) | Both | wake to listening p90 | not run | ≤ 1.5 s | |
+| R6.13 | Fast Pause/Resume/Pause | Both | indicator off ≤ 1 s, stays off | not run | no capture while paused | |
 
 If the false-wake or battery threshold fails with Apple Speech, the documented fallback is a dedicated
 keyword-spotting model (openWakeWord-class, Core ML). It is a new dependency and needs an ADR first.

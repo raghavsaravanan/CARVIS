@@ -54,10 +54,10 @@ final class DictationController: DraftInput {
 
     // MARK: The job screen
 
-    func screenAppeared(_ id: UUID) {
+    func screenAppeared(_ id: UUID, readBack: DictationReadBack?) {
         if let screen, screen != id { send(.screenLeft) }
         screen = id
-        send(.screenAppeared)
+        send(.screenAppeared(readBack))
     }
 
     func screenLeft(_ id: UUID) {

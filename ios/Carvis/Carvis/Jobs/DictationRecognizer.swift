@@ -171,9 +171,10 @@ final class DictationRecognizer {
         current = ""
     }
 
-    /// Deactivates the shared session, unless a call owns the audio.
+    /// Deactivates the shared session, unless a call owns the audio or the other local capture holds the
+    /// microphone (its claim was refused, or it claimed after this stop).
     private func releaseSession() {
-        guard !AudioOwnership.conversationOwnsAudio else { return }
+        guard !AudioOwnership.conversationOwnsAudio, LocalMicrophone.claims.mayDeactivateSession(.dictation) else { return }
         AudioSessionQueue.runDetached {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }

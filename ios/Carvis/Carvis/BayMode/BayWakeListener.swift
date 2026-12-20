@@ -144,15 +144,16 @@ final class BayWakeListener {
     func stopAndRelease() async {
         starter.invalidate()
         teardown()
-        guard !AudioOwnership.conversationOwnsAudio else { return }
+        guard !AudioOwnership.conversationOwnsAudio, LocalMicrophone.claims.mayDeactivateSession(.bayMode) else { return }
         _ = try? await AudioSessionQueue.run {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
 
-    /// Deactivates the shared session, unless a call owns the audio (as `VoiceListener.stop()` does).
+    /// Deactivates the shared session, unless a call owns the audio or the other local capture holds the
+    /// microphone (its claim was refused, or it claimed after this stop) (as `VoiceListener.stop()` does).
     private func releaseSession() {
-        guard !AudioOwnership.conversationOwnsAudio else { return }
+        guard !AudioOwnership.conversationOwnsAudio, LocalMicrophone.claims.mayDeactivateSession(.bayMode) else { return }
         AudioSessionQueue.runDetached {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }

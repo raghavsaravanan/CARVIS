@@ -223,7 +223,7 @@ struct JobDetailView: View {
             if done == .observationSent { observationDraft = JobDraft() }
             if done == .completed { summaryDraft = JobDraft(); finishing = false }
         }
-        .onAppear { dictation.screenAppeared(screenID) }
+        .onAppear { dictation.screenAppeared(screenID, readBack: machine.readBack) }
         .onDisappear { dictation.screenLeft(screenID) }
         // Only the read-back waiting for confirmation may be confirmed by voice; sending or editing closes the window.
         .onChange(of: machine.readBack, initial: true) { _, readBack in
