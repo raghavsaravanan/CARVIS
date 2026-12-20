@@ -38,8 +38,12 @@ final class VoiceSessionController {
     /// Set between `.connected` and the session's close, so exactly one `.ended` is reported.
     private var live = false
 
-    /// True from a start until its shutdown completes.
-    var isBusy: Bool { startTask != nil || acquired || shuttingDown }
+    /// Starts that were abandoned (End, sign-out, a vehicle switch or shutdown while acquiring) and whose acquire has
+    /// not returned yet. Each releases whatever its acquire took when it returns, so no capture outlives its session.
+    private var abandonedStarts = 0
+
+    /// True from a start until its shutdown completes, and until every abandoned start has released its audio.
+    var isBusy: Bool { startTask != nil || acquired || shuttingDown || abandonedStarts > 0 }
 
     init(audio: any VoiceSessionAudio, engine: VoiceTurnEngine) {
         self.audio = audio
@@ -50,7 +54,7 @@ final class VoiceSessionController {
 
     /// Takes the session's audio. Reports `.connected` once the capture is acquired, or `.startFailed`.
     func start() {
-        guard startTask == nil, !acquired, !shuttingDown else { return }
+        guard !isBusy else { return }
         attempt += 1
         let token = attempt
         startTask = Task { [weak self] in
@@ -59,17 +63,35 @@ final class VoiceSessionController {
                 try await audio.acquire(
                     onInterrupted: { [weak self] reason in self?.interrupted(token, reason: reason) },
                     onRouteChange: { [weak self] in self?.routeChanged(token) })
+                guard token == attempt, !Task.isCancelled else {
+                    // Abandoned while acquiring: the acquire still completed, so give the audio straight back.
+                    await audio.release()
+                    abandonedStarts -= 1
+                    return
+                }
                 acquired = true
-                guard token == attempt, !Task.isCancelled else { return }
                 startTask = nil
                 live = true
                 onEvent?(.connected)
             } catch {
-                guard token == attempt else { return }
+                guard token == attempt, !Task.isCancelled else {
+                    abandonedStarts -= 1
+                    return
+                }
                 startTask = nil
                 onEvent?(.startFailed(error.localizedDescription))
             }
         }
+    }
+
+    /// Gives up the start in progress without waiting for its acquire: the task is cancelled (the real acquire checks
+    /// cancellation before it claims the tap) and releases the audio itself if the acquire completes anyway.
+    private func abandonStart() {
+        guard let starting = startTask else { return }
+        startTask = nil
+        attempt += 1
+        abandonedStarts += 1
+        starting.cancel()
     }
 
     /// Checks the route; the first good route opens the session's first turn.
@@ -112,9 +134,7 @@ final class VoiceSessionController {
             return
         }
         if startTask != nil {
-            attempt += 1
-            startTask?.cancel()
-            startTask = nil
+            abandonStart()
             onEvent?(.ended(Self.message(reason)))
         }
     }
@@ -123,10 +143,8 @@ final class VoiceSessionController {
     func shutdown() {
         guard !shuttingDown else { return }
         shuttingDown = true
+        abandonStart()
         attempt += 1
-        let starting = startTask
-        startTask = nil
-        starting?.cancel()
         routeTask?.cancel()
         routeTask = nil
         routeReady = false
@@ -134,7 +152,6 @@ final class VoiceSessionController {
         if engine.isOpen { engine.close(.ended) }
         Task { [weak self] in
             guard let self else { return }
-            await starting?.value
             await audio.release()
             acquired = false
             shuttingDown = false

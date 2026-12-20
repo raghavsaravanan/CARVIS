@@ -245,6 +245,10 @@ final class CarvisConversationCoordinator {
             self?.answers?.recordSpoken(exchange)
         }
         appleSession.engine.shownTurnID = { [weak self] in self?.voiceExchange?.reply?.turn?.id }
+        appleSession.engine.isVehicleCurrent = { [weak self] in
+            guard let self, let pinned = self.voiceSnapshotID else { return false }
+            return self.answers?.confirmedSnapshotID == pinned
+        }
 
         let wake = glasses.wakeListener
         wake.wakeDetected

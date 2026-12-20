@@ -18,6 +18,7 @@ final class AppleSessionAudio: VoiceSessionAudio {
     func acquire(onInterrupted: @escaping @MainActor (String) -> Void,
                  onRouteChange: @escaping @MainActor () -> Void) async throws {
         try await AppleSTTStream.prepare()
+        try Task.checkCancellation()   // abandoned while speech permission was pending
         interrupted = false
         let stt = stt
         var callbacks = VoiceAudioEngine.Callbacks(buffer: { buffer in stt.append(buffer) })

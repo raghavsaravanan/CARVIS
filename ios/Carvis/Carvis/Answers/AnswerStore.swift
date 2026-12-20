@@ -82,6 +82,8 @@ final class AnswerStore {
         guard confirmedSnapshotID == snapshotID else { return .problem(Self.noVehicle) }
         let answer = await transact(body, key: QuestionBody.newKey(), snapshotID: snapshotID)
         if case .problem(let problem) = answer { await follow(problem.next) }
+        // The vehicle changed while the question was in flight: its reply is never returned for the new one.
+        guard confirmedSnapshotID == snapshotID else { return .problem(Self.noVehicle) }
         return answer
     }
 

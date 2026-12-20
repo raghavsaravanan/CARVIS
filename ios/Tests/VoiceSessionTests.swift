@@ -104,6 +104,9 @@ final class FakeAudio: VoiceSessionAudio {
     var acquireContinuation: CheckedContinuation<Void, Never>?
     var acquired = 0
     var released = 0
+    /// True while a completed acquire's claim is held, as `VoiceAudioEngine` would hold it. A release before the
+    /// acquire completes releases nothing (the real engine's release is a no-op for a claim not yet taken).
+    var holding = false
     var current: VoiceRouteStatus = .ready
     var interrupt: ((String) -> Void)?
     var routeChange: (() -> Void)?
@@ -114,9 +117,14 @@ final class FakeAudio: VoiceSessionAudio {
         routeChange = onRouteChange
         if holdAcquire { await withCheckedContinuation { acquireContinuation = $0 } }
         if let acquireError { throw acquireError }
+        // Worst case: the acquire completes even when its task was cancelled meanwhile.
+        holding = true
     }
     func status() -> VoiceRouteStatus { current }
-    func release() async { released += 1 }
+    func release() async {
+        released += 1
+        holding = false
+    }
 }
 
 struct AudioDenied: LocalizedError { var errorDescription: String? { "Allow microphone access for CARVIS in Settings." } }
@@ -201,6 +209,9 @@ struct VoiceSessionTests {
         await speechOnlyForShownTurn()
         await idleWakeAndBargeIn()
         await startFailureAndAbandon()
+        await abandonedAcquireReleases()
+        await vehicleChangedInFlight()
+        await tapEndsTheTurn()
         await muteAndRoute()
         print("VoiceSessionTests: \(checks) checks passed")
     }
@@ -433,8 +444,94 @@ struct VoiceSessionTests {
         rig.controller.shutdown()
         rig.audio.acquireContinuation?.resume()
         await until("shutdown") { rig.events.contains(.shutdownComplete) }
-        check(!rig.events.contains(.connected) && rig.audio.released == 1 && !rig.engine.isOpen,
-              "an abandoned start never connects and is released")
+        await until("abandoned start settled") { !rig.controller.isBusy }
+        check(!rig.events.contains(.connected) && !rig.audio.holding && !rig.engine.isOpen,
+              "an abandoned start never connects and holds no claim")
+    }
+
+    // MARK: B1: an acquire that completes after End and shutdown is released, and the controller starts again
+
+    static func abandonedAcquireReleases() async {
+        for endFirst in [true, false] {
+            let label = endFirst ? "End then shutdown" : "shutdown alone"
+            let rig = Rig()
+            rig.audio.holdAcquire = true
+            rig.controller.start()
+            await until("acquiring") { rig.audio.acquireContinuation != nil }
+            if endFirst {
+                rig.controller.end()
+                check(rig.endedCount() == 1, "\(label): End while acquiring ends at once")
+            }
+            rig.controller.shutdown()
+            await until("shutdown") { rig.events.contains(.shutdownComplete) }
+            check(!rig.audio.holding, "\(label): nothing held yet")
+            rig.audio.holdAcquire = false
+            let continuation = rig.audio.acquireContinuation
+            rig.audio.acquireContinuation = nil
+            continuation?.resume()   // the acquire finishes after shutdown: it took the claim
+            await until("released") { !rig.controller.isBusy }
+            check(!rig.audio.holding, "\(label): the late claim is released at once")
+            check(!rig.events.contains(.connected) && !rig.engine.isOpen && !rig.stt.running,
+                  "\(label): the stale start never connects or opens a turn")
+            rig.controller.start()
+            await until("connected again") { rig.events.contains(.connected) }
+            check(rig.audio.holding && rig.audio.acquired == 2, "\(label): the controller can start again")
+            rig.controller.end()
+            rig.controller.shutdown()
+            await until("second shutdown") { rig.events.filter { $0 == .shutdownComplete }.count == 2 }
+            check(!rig.audio.holding, "\(label): released after the second session")
+        }
+    }
+
+    // MARK: N1: a vehicle switch while a question is in flight
+
+    static func vehicleChangedInFlight() async {
+        let rig = Rig()
+        var current = true
+        rig.engine.isVehicleCurrent = { current }
+        rig.submitter.hold = true
+        await rig.live()
+        rig.stt.say("what's the coolant type")
+        rig.clock.advance(0.7)
+        await until("held") { rig.submitter.held.count == 1 }
+        current = false
+        rig.submitter.release(.reply(reply(id: "t1", text: "Simulated data. Old vehicle.")))
+        await until("ended") { rig.endedCount() == 1 }
+        check(rig.presented.isEmpty && rig.player.spoken.isEmpty, "a reply for the old vehicle is never shown or spoken")
+        check(rig.events.contains(.ended("The vehicle changed. Start a new session for the confirmed vehicle.")),
+              "the session closes as a vehicle switch")
+        rig.controller.shutdown()
+        await until("shutdown") { rig.events.contains(.shutdownComplete) }
+        check(!rig.audio.holding, "released")
+    }
+
+    // MARK: N2: a tap while words are being collected ends the turn at once
+
+    static func tapEndsTheTurn() async {
+        let rig = Rig()
+        await rig.live()
+        rig.stt.say("what's the torque for the")
+        rig.controller.tap()
+        check(rig.engine.phase == .thinking, "tap during heard ends the turn without waiting")
+        await until("asked") { rig.submitter.asked.count == 1 }
+        check(rig.submitter.asked == ["what's the torque for the"] && rig.engine.timings.last?.reason == .explicit,
+              "submitted as an explicit end")
+        await until("speaking") { rig.engine.phase == .speaking }
+        rig.player.finish()
+        check(rig.engine.phase == .followUp, "follow-up window")
+        rig.controller.tap()
+        check(rig.engine.phase == .followUp, "a tap in a silent follow-up window changes nothing")
+        rig.stt.say("and the rear")
+        rig.controller.tap()
+        check(rig.engine.phase == .thinking, "a tap after follow-up words ends that turn")
+        await until("asked twice") { rig.submitter.asked.count == 2 }
+        await until("speaking again") { rig.engine.phase == .speaking }
+        rig.player.finish()
+        rig.clock.advance(10)
+        rig.controller.tap()
+        check(rig.engine.phase == .listening, "idle: a tap opens a turn")
+        rig.controller.tap()
+        check(rig.engine.phase == .idle, "a tap with nothing said ends the empty turn")
     }
 
     // MARK: Mute and route

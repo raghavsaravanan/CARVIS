@@ -257,8 +257,8 @@ events. Physical iPhone audio and a live Vapi call still require device validati
 
 **Vendor-free Apple loop (ADR-0013, VC-1).** Signed in to a workspace, the Call screen's voice no
 longer uses Vapi. `VoiceSessionController` owns one voice session on the shared `VoiceAudioEngine`
-(`.playAndRecord`, `.voiceChat`, HFP, voice processing; Bay Mode's wake listener and the session
-share its tap through `AudioClaims`, and the session preempts the wake listener). A
+(`.playAndRecord`, `.voiceChat`, HFP, voice processing; Bay Mode's wake listener, job dictation and
+the session share its tap through `AudioClaims`, and the session preempts the other two). A
 `VoiceTurnEngine` runs the turns: Apple on-device recognition (`AppleSTTStream`,
 `requiresOnDeviceRecognition`), patient end of turn (`EndOfTurnDetector`: 0.7 s after a complete
 utterance, 2.5 s after an incomplete one, longer after a filler, fragments merged, "go ahead" or a tap
@@ -269,7 +269,8 @@ shown turn's recorded reply text verbatim, or a bundled fixed phrase; earcons ar
 A reply for a stale generation, or one arriving after End, sign-out, a vehicle switch or an audio
 interruption, is never shown or spoken (A13). No audio leaves the phone. Pure and fake-driven checks:
 `ios/Tests/VoiceTurnTests.swift`, `ios/Tests/VoiceSessionTests.swift`; device behaviour (recognition,
-echo cancellation, barge-in, routes, timings) needs the owner's iPhone.
+echo cancellation, barge-in, routes, timings) needs the owner's iPhone:
+[VC-1 device run sheet](vc1-device-run-sheet.md).
 
 `CarvisConversationCoordinator` presents the phone and glasses entry paths and camera state.
 `ConversationMachine` defines the transitions for both transports. On the local path, and behind

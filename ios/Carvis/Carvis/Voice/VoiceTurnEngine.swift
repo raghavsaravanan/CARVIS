@@ -81,6 +81,10 @@ final class VoiceTurnEngine {
     var onClosed: ((VoiceSessionCloseReason) -> Void)?
     /// The turn the screen shows now; speech is approved only for that turn. Nil means the last presented one.
     var shownTurnID: (() -> String?)?
+    /// Whether the session's confirmed vehicle snapshot is still the confirmed one. Checked when a reply arrives,
+    /// before anything of it is shown, recorded or spoken; false drops the reply and closes the session
+    /// (`.vehicleSwitched`). Nil means always current.
+    var isVehicleCurrent: (() -> Bool)?
 
     private(set) var machine: VoiceTurnMachine
     private(set) var presented: VoiceExchange?
@@ -130,7 +134,20 @@ final class VoiceTurnEngine {
     }
 
     func close(_ reason: VoiceSessionCloseReason) { send(.close(reason)) }
-    func tap() { send(.tap) }
+
+    /// Tap: while a turn is collecting words it ends the turn at once (explicit end); otherwise it opens a turn or
+    /// stops CARVIS speaking.
+    func tap() {
+        switch machine.phase {
+        case .listening, .heard, .stopped:
+            endTurnNow()
+        case .followUp:
+            // Already listening without the wake phrase; a tap ends the turn only once words have arrived.
+            if detector?.hasSpeech == true { endTurnNow() }
+        default:
+            send(.tap)
+        }
+    }
 
     /// The technician ended the turn explicitly (the headset button, or a tap while speaking).
     func endTurnNow() {
@@ -325,6 +342,12 @@ final class VoiceTurnEngine {
         submissions[ticket] = nil
         guard machine.isOpen, machine.pending == ticket, questions[ticket] != nil else {
             questions[ticket] = nil
+            return
+        }
+        // The vehicle changed while the question was in flight: the reply is for the old vehicle.
+        guard isVehicleCurrent?() ?? true else {
+            questions[ticket] = nil
+            close(.vehicleSwitched)
             return
         }
         answers[ticket] = answer

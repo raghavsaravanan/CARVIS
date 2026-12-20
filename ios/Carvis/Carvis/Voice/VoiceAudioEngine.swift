@@ -5,12 +5,13 @@ import AVFoundation
 /// one microphone tap, and two player nodes on the same engine for the development voice and the earcons, so the
 /// echo canceller hears what CARVIS plays.
 ///
-/// The tap's buffers go only to the current claim holder (`AudioClaims`): Bay Mode's wake listener (`.wake`) or the
-/// voice session (`.session`); dictation (`.dictation`) joins with VC-5. A session claim preempts the wake listener.
-/// Buffers are handed straight on and never copied or kept, and nothing here sends audio anywhere.
+/// The tap's buffers go only to the current claim holder (`AudioClaims`): Bay Mode's wake listener (`.wake`), job
+/// dictation (`.dictation`) or the voice session (`.session`). A session claim preempts the wake listener and
+/// dictation; wake and dictation never preempt each other. Buffers are handed straight on and never copied or kept,
+/// and nothing here sends audio anywhere.
 ///
 /// Capture stops when the last claim is released, and at once on an audio interruption, a configuration change or a
-/// media-services reset (the holder is told and must release). Replaces `PhoneAudioRoute` for the Apple loop; that
+/// media-services reset: the claim is revoked (`AudioClaims.revoke()`) and the holder is told. Replaces `PhoneAudioRoute` for the Apple loop; that
 /// type stays for the dormant provider path until VC-13. Device behaviour needs the owner's iPhone (VC-1 run sheet).
 @MainActor
 final class VoiceAudioEngine {
@@ -68,6 +69,8 @@ final class VoiceAudioEngine {
     /// buffers. Throws `.refused` when another claimant holds it and `who` may not preempt.
     func acquire(_ who: AudioClaimant, callbacks: Callbacks) async throws {
         guard await AVAudioApplication.requestRecordPermission() else { throw Failure.microphonePermission }
+        // A start abandoned while permission was pending never claims the tap.
+        try Task.checkCancellation()
         if who != .session, AudioOwnership.conversationOwnsAudio { throw Failure.audioBusy }
         switch claims.claim(who) {
         case .refused:
@@ -88,8 +91,12 @@ final class VoiceAudioEngine {
             stopIfIdle()
             throw error
         }
-        // A release (or a preemption) while the engine was starting wins.
+        // A release (or a preemption) while the engine was starting wins; so does a cancelled start.
         guard claims.holder == who else { throw Failure.refused }
+        if Task.isCancelled {
+            release(who)
+            throw CancellationError()
+        }
         router.set(callbacks.buffer)
     }
 
@@ -101,9 +108,22 @@ final class VoiceAudioEngine {
         router.set(nil)
         callbacks[who] = nil
         stopIfIdle()
-        let deactivate = who == .session
-            || (!AudioOwnership.conversationOwnsAudio && LocalMicrophone.claims.mayDeactivateSession(.bayMode))
-        guard deactivate, claims.holder == nil else { return }
+        deactivateSession(after: who)
+    }
+
+    /// Deactivates the shared session once nobody holds the tap: always after the voice session; after a local capture
+    /// (wake, dictation) only if no call owns the audio and the other local capture does not hold the microphone (its
+    /// claim was refused, or it claimed after this stop), as `VoiceListener.stop()` does.
+    private func deactivateSession(after who: AudioClaimant) {
+        guard claims.holder == nil else { return }
+        switch who {
+        case .session:
+            break
+        case .wake:
+            guard !AudioOwnership.conversationOwnsAudio, LocalMicrophone.claims.mayDeactivateSession(.bayMode) else { return }
+        case .dictation:
+            guard !AudioOwnership.conversationOwnsAudio, LocalMicrophone.claims.mayDeactivateSession(.dictation) else { return }
+        }
         AudioSessionQueue.runDetached {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
@@ -184,12 +204,17 @@ final class VoiceAudioEngine {
         inputDescription = "Not started"
     }
 
-    /// Stops the capture now and tells the holder, which must still release its claim.
+    /// Stops the capture now, revokes the claim and tells the holder (its later release is a no-op).
     private func endCapture(_ notify: (Callbacks) -> Void) {
         router.set(nil)
-        let holder = claims.holder
+        guard let holder = claims.revoke() else {
+            teardown()
+            return
+        }
+        let told = callbacks.removeValue(forKey: holder)
         teardown()
-        if let holder, let told = callbacks[holder] { notify(told) }
+        deactivateSession(after: holder)
+        if let told { notify(told) }
     }
 
     // MARK: System notifications while running
