@@ -28,54 +28,60 @@ struct CreateShopView: View {
 
     @ViewBuilder
     private var form: some View {
-        CarvisScreenHeader(title: "Set up your shop", subtitle: "Create a shop. You become its owner.")
+        FlowHeading(title: "Set up your shop", context: "You become its owner")
         ManagerTextField(title: "Shop name, for example Northline Auto", text: $name)
-        ManagerSectionTitle(text: "Kind of shop")
-        kindOption(true, "Simulated shop (demonstration)",
-                   "Rehearse onboarding and invitations with fictional data. Its invitations admit only to it. At most three.")
-        kindOption(false, "Real shop", "Your actual shop. It holds real vehicles and jobs and is never simulated.")
-        CarvisCard(title: "Your role", detail: "Owner · Manage shop and members", tone: .neutral)
+        CarvisRowGroup(title: "Kind of shop") {
+            kindOption(true, "Simulated shop", "Rehearse with fictional data. Its invitations admit only to it. At most three.",
+                       icon: "theatermasks")
+            kindOption(false, "Real shop", "Your actual shop: real vehicles and jobs, never simulated.", icon: CarvisIcon.shop,
+                       divider: false)
+        }
+        CarvisRowGroup(title: "Your role") {
+            CarvisRow(icon: "key", title: "Owner", detail: "Manage the shop and its members", divider: false)
+        }
         if let problem = store.create.problem {
             ManagerProblemBanner(problem: problem, retry: nil)
         }
-        Button(store.create.isSending ? "Creating…" : (store.create.problem?.isRetryable == true ? "Try again" : "Create shop")) {
+        Button {
             Task { await store.createShop(ShopCreateBody(name: name, simulated: simulated)) }
+        } label: {
+            Label(store.create.isSending ? "Creating…" : (store.create.problem?.isRetryable == true ? "Try again" : "Create shop"),
+                  systemImage: CarvisIcon.shop)
         }
         .buttonStyle(.carvisPrimary)
         .disabled(ShopCreateBody(name: name, simulated: simulated) == nil || store.create.isSending)
-        if ShopCreateBody(name: name, simulated: simulated) == nil {
-            Text("A shop name is 1 to 100 characters.").font(CarvisFont.caption).foregroundStyle(CarvisColor.muted)
+        if !name.isEmpty && ShopCreateBody(name: name, simulated: simulated) == nil {
+            Label("A shop name is 1 to 100 characters.", systemImage: CarvisIcon.attention)
+                .font(CarvisType.detail).foregroundStyle(CarvisColor.red)
         }
     }
 
-    private func kindOption(_ value: Bool, _ title: String, _ detail: String) -> some View {
-        Button { simulated = value } label: {
-            CarvisCard(title: title, detail: detail, status: value ? "Simulated data · Not for repair" : nil, tone: .neutral) {
-                Image(systemName: simulated == value ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(simulated == value ? CarvisColor.green : CarvisColor.muted)
-                    .accessibilityHidden(true)
-            }
+    private func kindOption(_ value: Bool, _ title: String, _ detail: String, icon: String, divider: Bool = true) -> some View {
+        Button { withAnimation(.carvisStatus) { simulated = value } } label: {
+            CarvisRow(icon: icon, title: title, detail: detail, status: value ? "Simulated data · Not for repair" : nil,
+                      tone: .neutral, accessory: .selected(simulated == value), divider: divider)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.carvisRow)
         .disabled(store.create.isSending)
-        .accessibilityAddTraits(simulated == value ? [.isButton, .isSelected] : .isButton)
+        .sensoryFeedback(.selection, trigger: simulated)
     }
 
     // M02 · Connect your tools (read-only; nothing is connected here)
 
     @ViewBuilder
     private func created(_ shop: V1.Workspace) -> some View {
-        CarvisScreenHeader(title: shop.name, subtitle: "Created · You are its owner")
+        CarvisMoment(title: shop.name, detail: "Created · You are its owner", symbol: CarvisIcon.shop)
+            .padding(.top, CarvisSpace.l)
         if let label = ShopKind(shop).label { SimulatedDataLabel(text: label) }
-        ManagerSectionTitle(text: "Connect your tools · Optional")
+        CarvisSectionHeader(title: "Connect your tools · Optional")
         IntegrationsList(items: store.integrations, problem: store.integrationsProblem) {
             Task { await store.loadIntegrations(shop.id) }
         }
         if store.session.workspaces.contains(where: { $0.id == shop.id }) {
-            Button("Open \(shop.name)") {
+            Button {
                 store.open(shop.id)
                 dismiss()
-            }
+            } label: { Label("Open \(shop.name)", systemImage: "arrow.right") }
             .buttonStyle(.carvisPrimary)
         } else {
             WorkspaceListRefresh(session: store.session,
@@ -102,21 +108,25 @@ struct JoinShopView: View {
             if let shop = store.joined {
                 joined(shop)
             } else {
-                CarvisScreenHeader(title: "Join a shop", subtitle: "Enter the invitation code or link the shop shared with you.")
+                FlowHeading(title: "Join a shop", context: "With the invitation the shop shared")
                 ManagerTextField(title: "Invitation code or carvis://invite link", text: $code, autocapitalize: false)
                 if !code.isEmpty && InviteToken.parse(code) == nil {
-                    Text("This is not an invitation code. Paste the whole code or link.")
-                        .font(CarvisFont.caption).foregroundStyle(CarvisColor.warning)
+                    Label("Not an invitation code. Paste the whole code or link.", systemImage: CarvisIcon.attention)
+                        .font(CarvisType.detail).foregroundStyle(CarvisColor.red)
                 }
-                CarvisCard(title: "What joining does",
-                           detail: "You join that one shop as a technician. An invitation to a simulated shop admits only to that simulated shop.",
-                           tone: .neutral)
+                CarvisRowGroup(title: "Joining") {
+                    CarvisRow(icon: "wrench.and.screwdriver", title: "As a technician", detail: "In that one shop only")
+                    CarvisRow(icon: "theatermasks", title: "Simulated shops stay simulated",
+                              detail: "An invitation to one admits only to it", divider: false)
+                }
                 if let problem = store.joinProblem {
                     ManagerProblemBanner(problem: problem, retry: nil)
                 }
-                Button(store.joining ? "Joining…" : "Join shop") { Task { await store.accept(code) } }
-                    .buttonStyle(.carvisPrimary)
-                    .disabled(InviteToken.parse(code) == nil || store.joining)
+                Button { Task { await store.accept(code) } } label: {
+                    Label(store.joining ? "Joining…" : "Join shop", systemImage: CarvisIcon.join)
+                }
+                .buttonStyle(.carvisPrimary)
+                .disabled(InviteToken.parse(code) == nil || store.joining)
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -124,18 +134,18 @@ struct JoinShopView: View {
 
     @ViewBuilder
     private func joined(_ shop: V1.Workspace) -> some View {
-        CarvisScreenHeader(title: "You joined \(shop.name)", subtitle: MemberRole.title(shop.role))
+        CarvisMoment(title: "You joined \(shop.name)", detail: MemberRole.title(shop.role), symbol: "person.badge.plus")
+            .padding(.top, CarvisSpace.l)
         if let label = ShopKind(shop).label {
             SimulatedDataLabel(text: label)
-            CarvisCard(title: "Simulated shop only",
-                       detail: "This invitation admitted you to \(shop.name) and to no other shop. Its data is simulated; never use it for a repair.",
-                       tone: .warning)
+            CarvisNotice(kind: .info,
+                         message: "This invitation admitted you to \(shop.name) only. Its data is simulated; never use it for a repair.")
         }
         if store.session.workspaces.contains(where: { $0.id == shop.id }) {
-            Button("Open \(shop.name)") {
+            Button {
                 store.open(shop.id)
                 dismiss()
-            }
+            } label: { Label("Open \(shop.name)", systemImage: "arrow.right") }
             .buttonStyle(.carvisPrimary)
         } else {
             WorkspaceListRefresh(session: store.session,
@@ -215,11 +225,14 @@ struct PendingJobLink: Identifiable, Equatable {
     var id: String { jobID }
 }
 
-/// Shows the job a link names, after sign-in, if the signed-in user may read it (`GET /v1/jobs/{id}`). A job of another
-/// of the user's shops is opened by switching to that shop on the user's tap; the link grants nothing by itself.
+/// Shows the job a link names, after sign-in, if the signed-in user may read it (`GET /v1/jobs/{id}`). A job of the open
+/// workspace opens straight into its screen; a job of another of the user's shops opens after the user's tap switches to
+/// that shop. The link grants nothing by itself.
 struct JobLinkView: View {
     let session: SessionStore
     let jobID: String
+    /// Pushes the job in the Workspace tab (the sheet closes first).
+    var open: ((V1.Job) -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var job: V1.Job?
     @State private var problem: String?
@@ -228,20 +241,25 @@ struct JobLinkView: View {
         NavigationStack {
             CarvisScreen(simulated: job?.simulated == true) {
                 if let job {
-                    CarvisScreenHeader(title: job.heading,
-                                       subtitle: job.status.title)
-                    if job.simulated {
-                        SimulatedDataLabel(text: "Simulated job · not synchronized anywhere")
-                    }
+                    FlowHeading(title: job.title, context: job.roLabel)
+                    CarvisStatusChip(text: job.status.title, tone: job.status == .completed ? .positive : .neutral)
                     if let summary = job.completionSummary {
-                        CarvisCard(title: "Completion summary", detail: summary, tone: .neutral)
+                        CarvisQuote(text: summary, byline: "Completion summary")
                     }
                     destination(for: job)
                 } else if let problem {
-                    CarvisScreenHeader(title: "Job link", subtitle: nil)
-                    CarvisCard(title: "Cannot open this job", detail: problem, tone: .warning)
+                    CarvisStateView(kind: .error, title: "Can't open this job", message: problem, icon: "link")
                 } else {
-                    CarvisScreenHeader(title: "Opening the job…", subtitle: nil)
+                    VStack(spacing: CarvisSpace.m) {
+                        CarvisIconBadge(symbol: "link", size: 64, tint: CarvisColor.petrol, fill: CarvisColor.petrol.opacity(0.12))
+                            .symbolEffect(.pulse, options: .repeating)
+                        Text("Opening the job")
+                            .font(CarvisType.title3)
+                            .foregroundStyle(CarvisColor.text)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, CarvisSpace.xxl)
+                    .accessibilityElement(children: .combine)
                 }
             }
             .navigationBarTitleDisplayMode(.inline)
@@ -255,24 +273,38 @@ struct JobLinkView: View {
         switch JobLink.destination(jobWorkspaceID: job.workspaceID, selected: session.selectedWorkspaceID,
                                    workspaces: session.workspaces) {
         case .here:
-            Text("This job is in the open workspace. Find it on the Jobs tab.")
-                .font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
+            Button { openHere(job) } label: { Label("Open job", systemImage: "arrow.right") }
+                .buttonStyle(.carvisPrimary)
         case .switchTo(let workspaceID, let name):
-            Button("Open \(name)") {
+            Text("This job is in \(name).")
+                .font(CarvisType.detail).foregroundStyle(CarvisColor.muted)
+            Button {
                 if let shop = session.workspaces.first(where: { $0.id == workspaceID }) { session.select(shop) }
-                dismiss()
-            }
+                openHere(job)
+            } label: { Label("Switch to \(name)", systemImage: CarvisIcon.switchView) }
             .buttonStyle(.carvisPrimary)
         case .notAvailable:
-            Text("This job belongs to a shop you are not in.")
-                .font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
+            CarvisRow(icon: "lock", title: "Not in your shops", detail: "This job belongs to a shop you are not in.",
+                      divider: false)
         }
+    }
+
+    private func openHere(_ job: V1.Job) {
+        dismiss()
+        open?(job)
     }
 
     private func load() async {
         guard job == nil, problem == nil else { return }
         do {
-            job = try await session.client.job(id: jobID)
+            let loaded = try await session.client.job(id: jobID)
+            job = loaded
+            // The open workspace's own job: straight into it, the way a tap on its row would.
+            if open != nil, case .here = JobLink.destination(jobWorkspaceID: loaded.workspaceID,
+                                                             selected: session.selectedWorkspaceID,
+                                                             workspaces: session.workspaces) {
+                openHere(loaded)
+            }
         } catch let failure as V1.Failure {
             problem = JobLink.problem(failure)
             await session.handle(failure)

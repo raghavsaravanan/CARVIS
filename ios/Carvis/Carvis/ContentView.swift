@@ -35,6 +35,8 @@ struct ContentView: View {
     @State private var pendingInvite: PendingInvite?
     /// A `carvis://job/<id>` link opened on this device (M4-13); the job is shown once signed in, if the user may read it.
     @State private var pendingJob: PendingJobLink?
+    /// The job a link opened, handed to the Workspace tab's stack once it has been read.
+    @State private var linkedJob: V1.Job?
     @Namespace private var zoom
     /// The access flow holds the screen through "You're in" and its hand-off, even once the account is ready.
     @State private var accessHolding = false
@@ -144,7 +146,10 @@ struct ContentView: View {
         }
         // An opened job link waits until the user is signed in with a workspace open, then shows the job.
         .sheet(item: Binding(get: { store.isReady && pendingInvite == nil ? pendingJob : nil }, set: { pendingJob = $0 })) { link in
-            JobLinkView(session: store, jobID: link.jobID)
+            JobLinkView(session: store, jobID: link.jobID) { job in
+                tab = .workspace
+                linkedJob = job
+            }
         }
         .onChange(of: store.isReady ? store.selectedWorkspaceID : nil, initial: true) { _, workspace in
             garage = workspace == nil ? nil : GarageStore(session: store)
@@ -178,7 +183,7 @@ struct ContentView: View {
                         requestedView: shellView, jobs: jobsTab, team: teamTab, call: shellCall,
                         callScreen: callScreen) {
             AccountWorkspaceHome(store: store, garage: garage, jobs: jobs, manager: manager, shellView: $shellView,
-                                 openGarage: { tab = .garage }, openJobs: { tab = .jobs })
+                                 openGarage: { tab = .garage }, openJobs: { tab = .jobs }, linkedJob: $linkedJob)
         }
         .environment(assistant)
         .environment(bay)

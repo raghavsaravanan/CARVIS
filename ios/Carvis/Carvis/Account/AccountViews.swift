@@ -13,46 +13,31 @@ struct PrivacyDataView: View {
 
     var body: some View {
         CarvisScreen {
-            CarvisScreenHeader(title: "Privacy & data")
-            VStack(alignment: .leading, spacing: 0) {
-                RetentionRow(title: "Transcript text", detail: "Kept up to 90 days; then metadata only.")
-                RetentionRow(title: "Raw audio", detail: "Not stored by CARVIS.")
-                RetentionRow(title: "Feedback comments", detail: "Up to 90 days; feedback itself until you delete it.", last: true)
+            FlowHeading(title: "Privacy & data")
+            CarvisRowGroup(title: "What CARVIS keeps") {
+                CarvisRow(icon: "text.quote", title: "Transcript text", detail: "Up to 90 days, then metadata only")
+                CarvisRow(icon: "waveform.slash", title: "Raw audio", detail: "Not stored by CARVIS")
+                CarvisRow(icon: "bubble.left", title: "Feedback comments",
+                          detail: "Up to 90 days; the feedback itself until you delete it", divider: false)
             }
-            .padding(.horizontal, 16)
-            .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous))
-            Text("Your account")
-                .font(CarvisFont.cardTitle)
-                .accessibilityAddTraits(.isHeader)
-            Text("Request a copy of the data CARVIS holds about you, or schedule deletion.")
-                .font(CarvisFont.detail)
-                .foregroundStyle(CarvisColor.muted)
-            NavigationLink("Export my data") { ExportView(store: store) }
-                .buttonStyle(.carvisSecondary)
-            NavigationLink("Delete account") { DeleteAccountView(store: store) }
-                .buttonStyle(.carvisDestructive)
+            CarvisRowGroup(title: "Your data") {
+                NavigationLink { ExportView(store: store) } label: {
+                    CarvisRow(icon: "square.and.arrow.down", title: "Export my data",
+                              detail: "One file of everything CARVIS holds about you", accessory: .chevron, divider: false)
+                }
+                .buttonStyle(.carvisRow)
+            }
+            CarvisRowGroup(title: "Delete") {
+                NavigationLink { DeleteAccountView(store: store) } label: {
+                    CarvisRow(icon: "trash", title: "Delete account", detail: "30 days to change your mind",
+                              accessory: .chevron, divider: false, titleColor: CarvisColor.red)
+                }
+                .buttonStyle(.carvisRow)
+                .accessibilityIdentifier("deleteAccount")
+            }
+            .padding(.top, CarvisSpace.m)
         }
-        .navigationTitle("Privacy & data")
         .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-private struct RetentionRow: View {
-    let title: String
-    let detail: String
-    var last = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(CarvisFont.cardTitle)
-            Text(detail).font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 12)
-        .overlay(alignment: .bottom) {
-            if !last { Rectangle().fill(CarvisColor.line).frame(height: 1) }
-        }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -60,49 +45,60 @@ private struct RetentionRow: View {
 private struct ExportView: View {
     let store: AccountLifecycleStore
 
+    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
         CarvisScreen {
             switch store.export.phase {
             case .idle:
-                CarvisScreenHeader(title: "Export my data",
-                                   subtitle: "One JSON file of everything CARVIS holds about you. It contains personal data.")
-                Text("Preparing it can take up to 5 minutes. Keep CARVIS open meanwhile.")
-                    .font(CarvisFont.detail)
-                    .foregroundStyle(CarvisColor.muted)
-                Button("Prepare export") { store.startExport() }
+                FlowHeading(title: "Export my data")
+                CarvisRowGroup {
+                    CarvisRow(icon: "doc.text", title: "One JSON file", detail: "Everything CARVIS holds about you")
+                    CarvisRow(icon: "person.crop.circle", title: "Contains personal data", detail: "Keep it somewhere private")
+                    CarvisRow(icon: "clock", title: "Up to 5 minutes", detail: "Keep CARVIS open meanwhile", divider: false)
+                }
+                Button { store.startExport() } label: { Label("Prepare export", systemImage: "square.and.arrow.down") }
                     .buttonStyle(.carvisPrimary)
             case .preparing:
-                CarvisScreenHeader(title: "Preparing your export",
-                                   subtitle: "CARVIS is collecting the data it holds about you. This can take a few minutes.")
-                ProgressView("Please wait").frame(maxWidth: .infinity)
-                Text("No partial export will be shared.")
-                    .font(CarvisFont.detail)
-                    .foregroundStyle(CarvisColor.muted)
+                VStack(spacing: CarvisSpace.m) {
+                    CarvisIconBadge(symbol: "doc.text.magnifyingglass", size: 72, tint: CarvisColor.petrol,
+                                    fill: CarvisColor.petrol.opacity(0.12))
+                        .symbolEffect(.pulse, options: .repeating)
+                    Text("Preparing your export")
+                        .font(CarvisType.title3)
+                        .foregroundStyle(CarvisColor.text)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("This can take a few minutes. Nothing partial is shared.")
+                        .font(CarvisType.detail)
+                        .foregroundStyle(CarvisColor.muted)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, CarvisSpace.xl)
                 Button("Cancel") { store.clearExport() }
                     .buttonStyle(.carvisSecondary)
             case .ready(let data):
-                CarvisScreenHeader(title: "Your export is ready")
-                CarvisCard(title: "CARVIS account data", detail: "JSON · Contains personal data", status: byteCount(data),
-                           tone: .neutral)
+                CarvisMoment(title: "Export ready", detail: "JSON · \(byteCount(data)) · Contains personal data",
+                             symbol: "doc.text")
+                    .padding(.top, CarvisSpace.l)
                 ShareLink(item: ExportFile(data: data), preview: SharePreview("CARVIS account data")) {
-                    Text("Save or share file")
+                    Label("Save or share file", systemImage: "square.and.arrow.up")
                 }
                 .buttonStyle(.carvisPrimary)
-                Text("Keep this file somewhere private. CARVIS does not keep a copy on this iPhone.")
-                    .font(CarvisFont.detail)
+                Text("CARVIS keeps no copy on this iPhone.")
+                    .font(CarvisType.detail)
                     .foregroundStyle(CarvisColor.muted)
-                Button("Done") { store.clearExport() }
+                    .frame(maxWidth: .infinity)
+                Button("Done") { store.clearExport(); dismiss() }
                     .buttonStyle(.carvisSecondary)
             case .failed(let problem):
-                CarvisScreenHeader(title: "Export my data")
-                CarvisCard(title: "Not exported", detail: problem.message, tone: .negative)
-                if problem.isRetryable {
-                    Button("Try again") { store.startExport() }
-                        .buttonStyle(.carvisPrimary)
-                }
+                FlowHeading(title: "Export my data")
+                CarvisNotice(kind: .error, message: "Not exported. \(problem.message)",
+                             actionTitle: problem.isRetryable ? "Try again" : nil, actionIcon: CarvisIcon.retry,
+                             action: problem.isRetryable ? { store.startExport() } : nil)
             }
         }
-        .navigationTitle("Export")
+        .animation(.carvisCard, value: store.export.isPreparing)
         .navigationBarTitleDisplayMode(.inline)
         .onDisappear { store.clearExport() }
     }
@@ -128,49 +124,62 @@ private struct DeleteAccountView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var typed = ""
 
+    @FocusState private var focused: Bool
+
     var body: some View {
         CarvisScreen {
-            CarvisScreenHeader(title: "Delete your account?",
-                               subtitle: "You have 30 days to restore your account before deletion completes.")
-            CarvisCard(title: "What happens",
-                       detail: "Your open conversation ends now, and CARVIS signs you out of everything but the deletion "
-                           + "status. Your personal content is purged after 30 days; limited pseudonymous security records "
-                           + "may remain. If you are the only owner of a shop that others use, make one of them an owner first.",
-                       tone: .neutral)
-            Text("Type \(AccountPath.deletionWord) to confirm.")
-                .font(CarvisFont.cardTitle)
-            TextField(AccountPath.deletionWord, text: $typed)
-                .font(CarvisFont.body)
-                .textInputAutocapitalization(.characters)
-                .autocorrectionDisabled()
-                .padding(.horizontal, 16)
-                .frame(minHeight: CarvisMetrics.control)
-                .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
-                .disabled(store.deletion.isSending)
-                .accessibilityLabel("Type \(AccountPath.deletionWord) to confirm")
+            CarvisIconBadge(symbol: "trash", size: 52, tint: CarvisColor.red, fill: CarvisColor.red.opacity(0.1))
+            FlowHeading(title: "Delete your account?")
+            CarvisRowGroup {
+                CarvisRow(icon: "calendar.badge.clock", title: "30 days to restore",
+                          detail: "Sign in within 30 days to keep everything")
+                CarvisRow(icon: "phone.down", title: "Signed out now",
+                          detail: "Your open conversation ends. Only the deletion status stays.")
+                CarvisRow(icon: "trash", title: "Personal content purged",
+                          detail: "Limited pseudonymous security records may remain")
+                CarvisRow(icon: "key", title: "Shops you own",
+                          detail: "If others use a shop only you own, make one of them an owner first", divider: false)
+            }
+            VStack(alignment: .leading, spacing: CarvisSpace.xs) {
+                Text("Type \(AccountPath.deletionWord) to confirm")
+                    .font(CarvisType.label)
+                    .foregroundStyle(CarvisColor.muted)
+                TextField(AccountPath.deletionWord, text: $typed)
+                    .font(.system(size: 19, weight: .semibold, design: .monospaced))
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    .focused($focused)
+                    .submitLabel(.done)
+                    .onSubmit { focused = false }   // the keyboard steps aside; the button below stays the only action
+                    .carvisField(focused: focused)
+                    .disabled(store.deletion.isSending)
+                    .accessibilityLabel("Type \(AccountPath.deletionWord) to confirm")
+            }
             if case .failed(let problem) = store.deletion.phase {
-                CarvisCard(title: problem.title("Not scheduled"), detail: problem.message, tone: .negative)
+                CarvisNotice(kind: .error, message: "\(problem.title("Not scheduled")). \(problem.message)")
                 if case .nameOwner(let id) = problem.next, let shop = store.shop(id: id) {
-                    NavigationLink("Make another owner of \(shop.name)") {
+                    NavigationLink {
                         ShopOwnersView(session: store.session, workspaceID: shop.id, shopName: shop.name)
+                    } label: {
+                        CarvisRow(icon: "key", title: "Make another owner of \(shop.name)", accessory: .chevron, divider: false)
                     }
-                    .buttonStyle(.carvisSecondary)
+                    .buttonStyle(.carvisRow)
                 } else if case .nameOwner = problem.next {
                     Text("Open that shop's workspace, then Profile, Shop owners.")
-                        .font(CarvisFont.detail)
+                        .font(CarvisType.detail)
                         .foregroundStyle(CarvisColor.muted)
                 }
             }
-            Button(store.deletion.isSending ? "Scheduling…" : "Schedule deletion") {
-                Task { await store.scheduleDeletion(confirmation: typed) }
+            Button { Task { await store.scheduleDeletion(confirmation: typed) } } label: {
+                Label(store.deletion.isSending ? "Scheduling…" : "Schedule deletion", systemImage: "trash")
             }
             .buttonStyle(.carvisDestructive)
             .disabled(!store.deletion.canSubmit(typed))
+            .accessibilityIdentifier("scheduleDeletion")
             Button("Keep my account") { dismiss() }
                 .buttonStyle(.carvisSecondary)
                 .disabled(store.deletion.isSending)
         }
-        .navigationTitle("Delete account")
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(store.deletion.isSending)
         .onAppear { store.resetDeletion() }
@@ -261,42 +270,44 @@ struct ShopOwnersView: View {
 
     var body: some View {
         CarvisScreen {
-            CarvisScreenHeader(title: "Shop owners", subtitle: model.shopName)
-            Text("An owner can make another active member an owner. It takes effect at once and does not remove your own role.")
-                .font(CarvisFont.detail)
+            FlowHeading(title: "Shop owners", context: model.shopName)
+            Text("Make another active member an owner. It takes effect at once and keeps your own role.")
+                .font(CarvisType.detail)
                 .foregroundStyle(CarvisColor.muted)
             if let problem = model.problem {
-                CarvisCard(title: "Not loaded", detail: problem.message, tone: .negative)
-                if problem.isRetryable {
-                    Button("Try again") { Task { await model.reload() } }.buttonStyle(.carvisPrimary)
-                }
+                CarvisNotice(kind: .error, message: "Not loaded. \(problem.message)",
+                             actionTitle: problem.isRetryable ? "Try again" : nil, actionIcon: CarvisIcon.retry,
+                             action: problem.isRetryable ? { Task { await model.reload() } } : nil)
             }
             if !model.loaded && model.loading {
-                ProgressView("Loading members").frame(maxWidth: .infinity)
+                CarvisSkeleton(rows: 3)
             }
             promotionOutcome
             if model.loaded {
-                ForEach(model.owners) { member in
-                    CarvisCard(title: member.name, detail: member.email, status: "Owner", tone: .neutral)
+                CarvisRowGroup(title: "Owners") {
+                    ForEach(Array(model.owners.enumerated()), id: \.element.id) { index, member in
+                        OwnerRow(member: member, divider: index < model.owners.count - 1) {
+                            CarvisStatusChip(text: "Owner", icon: "key", tone: .neutral)
+                        }
+                    }
                 }
                 let eligible = model.others.filter { model.promotion.eligible($0) }
-                if eligible.isEmpty {
-                    CarvisCard(title: "No eligible member",
-                               detail: "There is no other active member to make an owner.", tone: .neutral)
-                }
-                ForEach(eligible) { member in
-                    CarvisCard(title: member.name, detail: member.email, status: WorkspaceRoleText.title(member.role),
-                               tone: .neutral) {
-                        Button("Make owner") { model.choose(member) }
-                            .buttonStyle(.carvisSecondary)
-                            .frame(maxWidth: 140)
-                            .disabled(model.promotion.isSending)
-                            .accessibilityLabel("Make \(member.name) an owner")
+                CarvisRowGroup(title: "Other members") {
+                    if eligible.isEmpty {
+                        CarvisRow(icon: "person.2.slash", title: "No other active member", divider: false)
+                    }
+                    ForEach(Array(eligible.enumerated()), id: \.element.id) { index, member in
+                        OwnerRow(member: member, divider: index < eligible.count - 1) {
+                            Button("Make owner") { model.choose(member) }
+                                .buttonStyle(.carvisQuiet)
+                                .tint(CarvisColor.petrol)
+                                .disabled(model.promotion.isSending)
+                                .accessibilityLabel("Make \(member.name) an owner")
+                        }
                     }
                 }
             }
         }
-        .navigationTitle("Shop owners")
         .navigationBarTitleDisplayMode(.inline)
         .task { await model.reload() }
         .refreshable { await model.reload() }
@@ -313,11 +324,11 @@ struct ShopOwnersView: View {
     private var promotionOutcome: some View {
         switch model.promotion.phase {
         case .sending(let member):
-            ProgressView("Making \(member.name) an owner").frame(maxWidth: .infinity)
+            CarvisNotice(kind: .info, message: "Making \(member.name) an owner…")
         case .named(let member):
-            CarvisCard(title: "\(member.name) is now an owner", detail: model.shopName, status: "Owner", tone: .positive)
+            CarvisMoment(title: "\(member.name) is now an owner", detail: model.shopName, symbol: "key")
         case .failed(_, let problem):
-            CarvisCard(title: problem.title("Not changed"), detail: problem.message, tone: .negative)
+            CarvisNotice(kind: .error, message: "\(problem.title("Not changed")). \(problem.message)")
         case .idle, .confirming:
             EmptyView()
         }
@@ -331,6 +342,33 @@ struct ShopOwnersView: View {
 
     private var confirming: Binding<Bool> {
         Binding(get: { confirmingMember != nil }, set: { if !$0 { model.cancelPromotion() } })
+    }
+}
+
+/// A member on the Shop owners screen: initials, name, email, and what can be done.
+private struct OwnerRow<Trailing: View>: View {
+    let member: V1.Member
+    var divider = true
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(spacing: CarvisSpace.m) {
+            CarvisAvatar(name: TeamRoster.name(member), size: 40)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(TeamRoster.name(member)).font(CarvisType.headline).foregroundStyle(CarvisColor.text)
+                Text([WorkspaceRoleText.title(member.role), member.email].compactMap { $0 }.joined(separator: " · "))
+                    .font(CarvisType.detail)
+                    .foregroundStyle(CarvisColor.muted)
+                    .lineLimit(2)
+            }
+            Spacer(minLength: CarvisSpace.xs)
+            trailing()
+        }
+        .padding(.vertical, 11)
+        .frame(minHeight: 60)
+        .overlay(alignment: .bottom) {
+            if divider { Rectangle().fill(CarvisColor.line.opacity(0.7)).frame(height: 0.5).padding(.leading, 56) }
+        }
     }
 }
 

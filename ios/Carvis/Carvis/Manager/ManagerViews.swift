@@ -61,7 +61,7 @@ struct ManagerHomeView: View {
             .navigationDestination(isPresented: showProfile) { profileScreen() }
             .navigationDestination(isPresented: showSwitch) { switchScreen() }
         }
-        .onChange(of: linkedJob.wrappedValue) { _, job in
+        .onChange(of: linkedJob.wrappedValue, initial: true) { _, job in
             guard let job else { return }
             path = [.job(job)]
             linkedJob.wrappedValue = nil

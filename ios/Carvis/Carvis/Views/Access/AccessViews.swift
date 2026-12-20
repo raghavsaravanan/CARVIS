@@ -958,7 +958,7 @@ struct AccountWorkspaceHome: View {
             showSwitch = false
             showProfile = false
         }
-        .onChange(of: linkedJob.wrappedValue) { _, job in
+        .onChange(of: linkedJob.wrappedValue, initial: true) { _, job in
             // A manager in Manage shop opens it in the overview's own stack (ManagerHomeView).
             guard let job, !(store.role == .manager && shellView.wrappedValue == .manageShop && manager != nil) else { return }
             showProfile = false
