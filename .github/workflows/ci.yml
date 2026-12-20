@@ -1033,6 +1033,19 @@ jobs:
             -o /tmp/carvis-history-tests
           /tmp/carvis-history-tests
 
+      - name: Call stage feed and work context
+        run: |
+          swiftc ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Vehicles.swift \
+            ios/Carvis/Carvis/Backend/V1/V1Jobs.swift \
+            ios/Carvis/Carvis/Views/Call/CallFeed.swift \
+            ios/Carvis/Carvis/Views/Home/WorkContext.swift \
+            ios/Tests/CallFeedTests.swift \
+            -o /tmp/carvis-callfeed-tests
+          /tmp/carvis-callfeed-tests
+
       - name: Design Lab fixture backend
         run: |
           swiftc -D DEBUG \

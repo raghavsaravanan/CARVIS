@@ -1,250 +1,77 @@
 import SwiftUI
 
-/// Typed questions from the Call screen (contract P07–P09; roadmap 15, M4-6a): the fallback when voice is not
-/// available, and Stage S end to end. Each reply shows the server's text verbatim, its refusal reason in plain words,
-/// its sources, and "Simulated data · Not for repair" whenever the server marks it simulated.
-struct TypedQuestionsView: View {
-    let store: AnswerStore
-    let openGarage: () -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var draft = ""
-    @FocusState private var fieldFocused: Bool
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @Environment(\.carvisBarInset) private var barInset
+// Answer pieces shared by the Call stage and History (contract P07–P09, P11, X03): the simulated tag, a cited
+// source's row and the source screen. The typed questions themselves live on the Call stage (`CallView`), drawn as
+// the same card objects as a spoken question (`CallCards.swift`).
 
-    var body: some View {
-        CarvisScreen(simulated: store.simulatedWorkspace) {
-            CarvisScreenHeader(title: "Type a question", subtitle: store.vehicle.map { "About the \($0.title)" })
-            if store.vehicle == nil {
-                if store.garage.loading && !store.garage.loaded {
-                    ProgressView("Loading your vehicle")
-                        .frame(maxWidth: .infinity)
-                } else {
-                    CarvisUnavailableView(
-                        title: "No vehicle confirmed",
-                        message: "CARVIS answers about the confirmed vehicle in your bay. Choose and confirm it in Garage.",
-                        actionTitle: "Open Garage", action: goToGarage)
-                }
-            }
-            ForEach(store.machine.exchanges) { exchange in
-                QuestionBubble(text: exchange.question)
-                ReplyCard(reply: exchange.reply)
-            }
-            phaseContent
-        }
-        .modifier(ConversationAnchor())
-        .safeAreaInset(edge: .bottom) { composer.padding(.bottom, barInset) }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            // The keyboard always has a way down (audit: it could not be dismissed).
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") { fieldFocused = false }
-                    .font(CarvisType.button)
-            }
-        }
-        .navigationDestination(for: SourceRoute.self) { route in
-            SourceDetailView(evidence: route.evidence, simulated: route.simulated)
-        }
-        .task { await store.loadVehicle() }
-        .onChange(of: store.machine.failedQuestion) { _, text in
-            // A question that cannot be retried as is goes back into the field, to edit or send again.
-            if let text, draft.isEmpty { draft = text }
-        }
-    }
-
-    @ViewBuilder
-    private var phaseContent: some View {
-        switch store.machine.phase {
-        case .sending(let pending):
-            QuestionBubble(text: pending.body.text)
-            HStack(spacing: 10) {
-                ProgressView()
-                Text("Waiting for CARVIS")
-                    .font(CarvisFont.detail)
-                    .foregroundStyle(CarvisColor.muted)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Waiting for CARVIS to answer")
-        case .failed(let pending, let problem):
-            QuestionBubble(text: pending.body.text)
-            ProblemCard(problem: problem, retry: { Task { await store.retry() } }, openGarage: goToGarage)
-        case .idle, .replied:
-            EmptyView()
-        }
-    }
-
-    private var composer: some View {
-        let canSend = store.vehicle != nil && !store.machine.isSending && QuestionBody(draft) != nil
-        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10))
-            : AnyLayout(HStackLayout(alignment: .bottom, spacing: 10))
-        return layout {
-            TextField("Ask about this vehicle", text: $draft, axis: .vertical)
-                .font(CarvisFont.body)
-                .lineLimit(1...5)
-                .focused($fieldFocused)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 14)
-                .frame(minHeight: CarvisMetrics.control)
-                .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
-                .disabled(store.vehicle == nil)
-                .accessibilityLabel("Question")
-                .accessibilityHint("Up to 2,000 characters. CARVIS answers about the confirmed vehicle.")
-            Button {
-                let text = draft
-                draft = ""
-                Task {
-                    if !(await store.ask(text)) { draft = text }
-                }
-            } label: {
-                Text(store.machine.isSending ? "Sending" : "Send")
-            }
-            .buttonStyle(CarvisButtonStyle(kind: .primary))
-            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: false)
-            .disabled(!canSend)
-            .accessibilityHint(store.machine.isSending ? "A question is being answered." : "Sends your question to CARVIS.")
-        }
-        .padding(.horizontal, CarvisMetrics.inset)
-        .padding(.vertical, 10)
-        .background(CarvisColor.background)
-    }
-
-    private func goToGarage() {
-        dismiss()
-        openGarage()
-    }
-}
-
-/// What the technician typed, right-aligned like a sent message.
-private struct QuestionBubble: View {
-    let text: String
-
-    var body: some View {
-        HStack {
-            Spacer(minLength: 40)
-            Text(verbatim: text)
-                .font(CarvisFont.body)
-                .foregroundStyle(CarvisColor.text)
-                .padding(12)
-                .background(CarvisColor.accentSoft, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("You asked: \(text)")
-    }
-}
-
-/// One reply: the server's text verbatim, the reason in plain words for a refusal, the simulated label, the sources.
-struct ReplyCard: View {
-    let reply: V1.QuestionReply
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
-            VStack(alignment: .leading, spacing: 8) {
-                if reply.isSimulated {
-                    SimulatedTag()
-                }
-                Text(heading)
-                    .font(CarvisFont.cardTitle)
-                    .foregroundStyle(headingColor)
-                Text(verbatim: reply.text)
-                    .font(CarvisFont.body)
-                    .foregroundStyle(CarvisColor.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                if case .refused(let reason) = reply.status {
-                    Text(reason.explanation)
-                        .font(CarvisFont.detail)
-                        .foregroundStyle(CarvisColor.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(spokenSummary)
-            if !reply.evidence.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(reply.evidence.count == 1 ? "Source" : "Sources")
-                        .font(CarvisFont.detail)
-                        .foregroundStyle(CarvisColor.muted)
-                        .accessibilityAddTraits(.isHeader)
-                    ForEach(reply.evidence) { evidence in
-                        NavigationLink(value: SourceRoute(evidence: evidence, simulated: reply.isSimulated)) {
-                            EvidenceRow(evidence: evidence, simulated: reply.isSimulated)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous))
-    }
-
-    private var heading: String {
-        switch reply.status {
-        case .answered: "CARVIS answer"
-        case .refused(let reason): reason.title
-        }
-    }
-
-    private var headingColor: Color {
-        if case .refused = reply.status { CarvisColor.warning } else { CarvisColor.text }
-    }
-
-    private var spokenSummary: String {
-        var parts: [String] = []
-        if reply.isSimulated { parts.append("Simulated data, not for repair.") }
-        parts.append(heading + ".")
-        parts.append(reply.text)
-        if case .refused(let reason) = reply.status { parts.append(reason.explanation) }
-        return parts.joined(separator: " ")
-    }
-}
-
-/// "Simulated data · Not for repair" on a synthetic answer, refusal or source (also History, M4-7).
+/// "Simulated data · Not for repair" on a synthetic answer, refusal or source: a small neutral tag, the object's own
+/// marking where the contract asks for one (roadmap 15: every synthetic answer, refusal and job record).
 struct SimulatedTag: View {
     var text = "Simulated data · Not for repair"
+    /// "Simulated · Not for repair", for a card's corner.
+    var compact = false
 
     var body: some View {
-        Text(text)
-            .font(CarvisFont.caption)
-            .foregroundStyle(CarvisColor.warning)
+        Label(compact ? "Simulated · Not for repair" : text, systemImage: "flask")
+            .labelStyle(TagLabel())
+            .font(CarvisFont.ui(11, weight: .semibold, relativeTo: .caption2))
+            .foregroundStyle(CarvisColor.muted)
+            .lineLimit(1)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(CarvisColor.board.opacity(0.6), in: Capsule())
+            .background(CarvisColor.surface2, in: Capsule())
+            .fixedSize()
+            .accessibilityLabel("Simulated data, not for repair")
+    }
+
+    private struct TagLabel: LabelStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            HStack(spacing: 4) {
+                configuration.icon.font(.system(size: 9, weight: .bold))
+                configuration.title
+            }
+        }
     }
 }
 
-/// A cited source in the reply: its title (or its number when the server has none), and where in it (also History).
+/// A cited source: a book glyph, its title (or number when the server sent none), where in it, and a chevron. An
+/// open row; put it in a NavigationLink with `.buttonStyle(.carvisRow)`.
 struct EvidenceRow: View {
     let evidence: V1.Evidence
     let simulated: Bool
+    var divider = true
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(evidence.title.map { "\(evidence.ordinal). \($0)" } ?? "Source \(evidence.ordinal)")
-                    .font(CarvisFont.ui(14, weight: .semibold, relativeTo: .subheadline))
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: "book.closed.fill")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(CarvisColor.petrol)
+                .frame(width: 34, height: 34)
+                .background(CarvisColor.surface2, in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(EvidenceLocator.headline(evidence))
+                    .font(CarvisFont.ui(15, weight: .semibold, relativeTo: .subheadline))
                     .foregroundStyle(CarvisColor.text)
-                if let locator = SourceLocator.line(evidence) {
-                    Text(locator)
-                        .font(CarvisFont.detail)
+                    .lineLimit(2)
+                if let detail = EvidenceLocator.detail(evidence) {
+                    Text(detail)
+                        .font(CarvisFont.ui(13, weight: .medium, relativeTo: .footnote))
                         .foregroundStyle(CarvisColor.muted)
+                        .lineLimit(1)
                 }
-                Text(EvidenceStatusText.text(evidence.status, simulated: simulated))
-                    .font(CarvisFont.caption)
-                    .foregroundStyle(evidence.status == .simulated || simulated ? CarvisColor.warning : CarvisColor.muted)
             }
-            Spacer(minLength: 0)
-            Image(systemName: "chevron.right")
-                .foregroundStyle(CarvisColor.muted)
+            Spacer(minLength: 6)
+            Image(systemName: CarvisIcon.chevron)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(CarvisColor.muted.opacity(0.7))
                 .accessibilityHidden(true)
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, minHeight: CarvisMetrics.control, alignment: .leading)
-        .background(CarvisColor.background, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
+        .padding(.vertical, 11)
+        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
         .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+            if divider { Rectangle().fill(CarvisColor.line.opacity(0.6)).frame(height: 0.5).padding(.leading, 46) }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
         .accessibilityHint("Shows the source details")
@@ -260,106 +87,107 @@ struct EvidenceRow: View {
     }
 }
 
+/// A source row's two lines: the section when there is one ("Wheels"), then the page and the book; otherwise the
+/// book's title, then where in it. Only what the server sent. Two rows from the same book then read apart at a glance.
+enum EvidenceLocator {
+    static func headline(_ evidence: V1.Evidence) -> String {
+        evidence.section ?? evidence.title ?? "Source \(evidence.ordinal)"
+    }
+
+    static func detail(_ evidence: V1.Evidence) -> String? {
+        let parts: [String]
+        if evidence.section != nil {
+            parts = [evidence.page.map { "Page \($0)" }, evidence.title].compactMap { $0 }
+        } else {
+            parts = [evidence.page.map { "Page \($0)" }, evidence.publisher].compactMap { $0 }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
 struct SourceRoute: Hashable {
     let evidence: V1.Evidence
     let simulated: Bool
 }
 
-/// Source details (P08, X03): each field only when the server sent it. No excerpt text exists to show.
+/// Source details (P08, X03), pushed from an answer: the book, where in it, and its review status, each field only when
+/// the server sent it. No excerpt text exists to show.
 struct SourceDetailView: View {
     let evidence: V1.Evidence
     let simulated: Bool
+    @State private var shown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         CarvisScreen(simulated: simulated) {
-            CarvisScreenHeader(title: evidence.title ?? "Source \(evidence.ordinal)")
-            if evidence.status == .simulated || simulated {
-                SimulatedTag(text: "Simulated source · Not for repair")
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                if let title = evidence.title { DetailRow(label: "Title", value: title) }
-                if let publisher = evidence.publisher { DetailRow(label: "Publisher", value: publisher) }
-                if let revision = evidence.revision { DetailRow(label: "Revision", value: revision) }
-                if let page = evidence.page { DetailRow(label: "Page", value: String(page)) }
-                if let section = evidence.section { DetailRow(label: "Section", value: section) }
-                if let table = evidence.table { DetailRow(label: "Table", value: table) }
-                if let conditions = evidence.conditions, !conditions.isEmpty {
-                    DetailRow(label: conditions.count == 1 ? "Condition" : "Conditions",
-                              value: conditions.joined(separator: "\n"))
+            VStack(alignment: .leading, spacing: CarvisSpace.m) {
+                ZStack {
+                    Circle().fill(CarvisColor.surface2)
+                    Image(systemName: "book.closed.fill")
+                        .font(.system(size: 26, weight: .semibold))
+                        .foregroundStyle(CarvisColor.petrol)
+                        .symbolEffect(.bounce, options: .nonRepeating, value: shown)
                 }
-                DetailRow(label: "Review status", value: EvidenceStatusText.text(evidence.status, simulated: simulated))
-                DetailRow(label: "Cited record version", value: String(evidence.version), last: true)
+                .frame(width: 64, height: 64)
+                .scaleEffect(shown || reduceMotion ? 1 : 0.7)
+                .opacity(shown ? 1 : 0)
+                .accessibilityHidden(true)
+                CarvisScreenHeader(title: evidence.title ?? "Source \(evidence.ordinal)", subtitle: byline)
+                CarvisStatusChip(text: statusText, icon: isSimulated ? "flask" : "eye.slash", tone: .neutral)
             }
-            .padding(.horizontal, 16)
-            .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous))
+            .carvisArrival(0)
+            if let page = evidence.page {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Page")
+                        .font(CarvisType.detail)
+                        .foregroundStyle(CarvisColor.muted)
+                    Text(String(page))
+                        .font(CarvisFont.value(44, relativeTo: .largeTitle))
+                }
+                .padding(.top, CarvisSpace.xs)
+                .accessibilityElement(children: .combine)
+                .carvisArrival(1)
+            }
+            VStack(spacing: 0) {
+                let rows = rows
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    CarvisRow(icon: row.icon, title: row.value, detail: row.label, divider: index < rows.count - 1)
+                        .carvisArrival(index + 2)
+                }
+            }
             if evidence.title == nil && evidence.publisher == nil && evidence.page == nil {
-                CarvisCard(title: "Source details not available",
-                           detail: "The server did not send details for this source version.", tone: .neutral)
+                CarvisStateView(kind: .unavailable, title: "No details for this source",
+                                message: "The server sent none for this version.", icon: CarvisIcon.source)
             }
         }
         .navigationTitle("Source")
         .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-private struct DetailRow: View {
-    let label: String
-    let value: String
-    var last = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(label)
-                .font(CarvisFont.detail)
-                .foregroundStyle(CarvisColor.muted)
-            Text(verbatim: value)
-                .font(CarvisFont.body)
-                .foregroundStyle(CarvisColor.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 12)
-        .overlay(alignment: .bottom) {
-            if !last { Rectangle().fill(CarvisColor.line).frame(height: 1) }
-        }
-        .accessibilityElement(children: .combine)
-    }
-}
-
-/// A failed question: what happened, and the one next step (Try again with the same key, or Garage).
-private struct ProblemCard: View {
-    let problem: QuestionProblem
-    let retry: () -> Void
-    let openGarage: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
-            CarvisCard(title: "Not answered", detail: problem.message, tone: .negative)
-            switch problem.next {
-            case .retry:
-                Button("Try again", action: retry)
-                    .buttonStyle(.carvisPrimary)
-                    .accessibilityHint("Sends the same question again. It is answered once.")
-            case .reconfirmVehicle:
-                Button("Confirm vehicle in Garage", action: openGarage)
-                    .buttonStyle(.carvisPrimary)
-            case .newConversation, .signedOut, .none:
-                EmptyView()
-            }
+        .onAppear {
+            withAnimation(reduceMotion ? .carvisFade : .carvisStep.delay(0.08)) { shown = true }
         }
     }
-}
 
-/// A short conversation starts under its title; new answers then keep the latest exchange in view.
-private struct ConversationAnchor: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 18.0, *) {
-            content
-                .defaultScrollAnchor(.top, for: .initialOffset)
-                .defaultScrollAnchor(.bottom, for: .sizeChanges)
-        } else {
-            content.defaultScrollAnchor(.bottom)
+    private var isSimulated: Bool { simulated || evidence.status == .simulated }
+
+    /// "Simulated source · Not for repair" or "Review status not shown": never "verified".
+    private var statusText: String { EvidenceStatusText.text(evidence.status, simulated: simulated) }
+
+    private var byline: String? {
+        let parts = [evidence.publisher, evidence.revision.map { "Revision \($0)" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private struct Row { let icon: String; let label: String; let value: String }
+
+    private var rows: [Row] {
+        var rows: [Row] = []
+        if let section = evidence.section { rows.append(Row(icon: "list.bullet.indent", label: "Section", value: section)) }
+        if let table = evidence.table { rows.append(Row(icon: "tablecells", label: "Table", value: table)) }
+        if let conditions = evidence.conditions, !conditions.isEmpty {
+            rows.append(Row(icon: "info.circle", label: conditions.count == 1 ? "Condition" : "Conditions",
+                            value: conditions.joined(separator: "\n")))
         }
+        rows.append(Row(icon: "number", label: "Cited record version", value: "Version \(evidence.version)"))
+        return rows
     }
 }

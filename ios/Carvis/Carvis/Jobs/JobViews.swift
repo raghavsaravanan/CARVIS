@@ -84,8 +84,7 @@ private struct JobRow: View {
         CarvisCard(title: job.heading,
                    detail: [vehicle?.title ?? "Vehicle in this shop's Garage", job.status.title, viewer.assignment(job)]
                        .joined(separator: " · "),
-                   status: job.simulated ? "Simulated data · Not for repair" : nil,
-                   tone: job.simulated ? .warning : .neutral) {
+                   tone: .neutral) {
             Image(systemName: "chevron.right").foregroundStyle(CarvisColor.muted).accessibilityHidden(true)
         }
         .accessibilityHint("Opens the job")
@@ -417,7 +416,7 @@ struct JobDetailView: View {
         CarvisCard(title: model.sync.title,
                    detail: model.sync.detail,
                    status: job.simulated ? "Simulated data · Not for repair" : "Shop system: \(model.sync.label)",
-                   tone: job.simulated ? .warning : .neutral)
+                   tone: .neutral)
     }
 
     private var activitySection: some View {

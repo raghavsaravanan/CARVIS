@@ -14,6 +14,9 @@ enum LabScreens {
     static var tab: ShellTab? {
         switch screen {
         case "ask", "baysetup": .call
+        case "mywork", "baysetup-home": .workspace
+        case let name? where name.hasPrefix("garage-"): .garage
+        case let name? where name.hasPrefix("history-"): .history
         case "invite": .team
         default: screen.flatMap(ShellTab.init(rawValue:))
         }
@@ -47,6 +50,60 @@ enum LabScreens {
         send()
     }
 
+    /// `-CARVISLabAsk "<question>"` on the Call tab: opens the composer, types the question and sends it through the
+    /// real `AnswerStore` (the fixture backend answers it). `-CARVISLabAskDelay <s>` waits first (default 2.2).
+    @MainActor static func askQuestion(into draft: Binding<String>, compose: () -> Void, send: () -> Void) async {
+        guard let question = UserDefaults.standard.string(forKey: "CARVISLabAsk"), !question.isEmpty,
+              !consumed.contains("asked") else { return }
+        consumed.insert("asked")
+        let wait = UserDefaults.standard.object(forKey: "CARVISLabAskDelay") == nil ? 2.2
+            : UserDefaults.standard.double(forKey: "CARVISLabAskDelay")
+        try? await Task.sleep(for: .seconds(wait))
+        compose()
+        try? await Task.sleep(for: .seconds(0.9))
+        for character in question {
+            draft.wrappedValue.append(character)
+            try? await Task.sleep(for: .milliseconds(character == " " ? 70 : 42))
+        }
+        try? await Task.sleep(for: .seconds(0.6))
+        send()
+    }
+
+    /// Garage pushes: `garage-add` opens Add vehicle (and types a VIN), `garage-confirm` opens the first vehicle that
+    /// is not in the bay, `garage-details` the vehicle in the bay.
+    @MainActor static func openGarage(_ store: GarageStore, path: Binding<[GarageRoute]>) async {
+        guard let screen, screen.hasPrefix("garage-"), !consumed.contains("garage") else { return }
+        consumed.insert("garage")
+        for _ in 0..<40 where !store.loaded { try? await Task.sleep(for: .milliseconds(100)) }
+        try? await Task.sleep(for: .seconds(0.4))
+        switch screen {
+        case "garage-add", "garage-manual": path.wrappedValue = [.add]
+        case "garage-confirm":
+            if let vehicle = store.vehicles.first(where: { !store.isActive($0) && !$0.isArchived }) { path.wrappedValue = [.confirm(vehicle)] }
+        case "garage-details":
+            if let vehicle = store.activeVehicle ?? store.vehicles.first { path.wrappedValue = [.details(vehicle)] }
+        default: break
+        }
+    }
+
+    @MainActor static func fillVIN(into vin: Binding<String>) async {
+        guard screen == "garage-add", !consumed.contains("vin") else { return }
+        consumed.insert("vin")
+        try? await Task.sleep(for: .seconds(1.0))
+        for character in "SMLAB9Z8Y7X6W5V4U" {
+            vin.wrappedValue.append(character)
+            try? await Task.sleep(for: .milliseconds(60))
+        }
+    }
+
+    /// `-CARVISLabHold YES` confirms by itself after the screen settles (the simulator cannot press and hold).
+    @MainActor static func holdConfirm(_ confirm: () -> Void) async {
+        guard UserDefaults.standard.bool(forKey: "CARVISLabHold"), !consumed.contains("hold") else { return }
+        consumed.insert("hold")
+        try? await Task.sleep(for: .seconds(2.4))
+        confirm()
+    }
+
     @MainActor static func typeCode(into code: Binding<String>) async {
         guard screen == "codeerror" || screen == "youresin", wants("typecode") else { return }
         try? await Task.sleep(for: .seconds(1.3))
@@ -74,6 +131,22 @@ enum LabTour {
         }
     }
 
+    /// `-CARVISLabTour call`: taps the home dial after the screen settles, for the home → answer recording.
+    @MainActor static func tapDial(talk: () -> Void) async {
+        guard UserDefaults.standard.string(forKey: "CARVISLabTour") == "call", !dialTapped else { return }
+        dialTapped = true
+        try? await Task.sleep(for: .seconds(2.6))
+        talk()
+    }
+
+    /// `-CARVISLabTour call`: back to the first tab once the answer has landed, so the mini bar shows over home.
+    @MainActor static func returnHome(tap: () -> Void) async {
+        guard UserDefaults.standard.string(forKey: "CARVISLabTour") == "call" else { return }
+        try? await Task.sleep(for: .seconds(17))
+        tap()
+    }
+
     @MainActor private static var played = false
+    @MainActor private static var dialTapped = false
 }
 #endif

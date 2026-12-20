@@ -11,10 +11,16 @@ struct CallPill: View {
         case active
         /// Red pill: End call.
         case end
+        /// Petrol pill on paper: the one primary action (Talk).
+        case primary
+        /// White pill on petrol: the primary action on the voice surface.
+        case primaryOnVoice
     }
 
     let title: String
     let asset: String
+    /// An SF Symbol instead of the asset, for pills Figma has no glyph for (Type, Talk, Bay Mode).
+    var systemImage: String?
     var kind: Kind = .plain
     /// Draws a slash through the icon (microphone off); animates in and out.
     var slashed = false
@@ -22,7 +28,7 @@ struct CallPill: View {
 
     var body: some View {
         Button(action: action) {
-            CallPillLabel(title: title, asset: asset, kind: kind, slashed: slashed)
+            CallPillLabel(title: title, asset: asset, systemImage: systemImage, kind: kind, slashed: slashed)
         }
         .buttonStyle(CallPillStyle(kind: kind))
     }
@@ -31,6 +37,7 @@ struct CallPill: View {
 struct CallPillLabel: View {
     let title: String
     let asset: String
+    var systemImage: String?
     var kind: CallPill.Kind = .plain
     var slashed = false
     @Environment(\.callPillPressed) private var pressed
@@ -38,10 +45,7 @@ struct CallPillLabel: View {
 
     var body: some View {
         VStack(spacing: 3) {
-            Image(asset)
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
+            icon
                 .frame(width: 21, height: 21)
                 .overlay { PillSlash(progress: slashed ? 1 : 0, ink: foreground, under: background) }
                 .rotationEffect(.degrees(kind == .end && pressed ? -14 : 0))
@@ -63,8 +67,25 @@ struct CallPillLabel: View {
         .animation(.carvis(Choreography.step), value: kind)
     }
 
+    @ViewBuilder
+    private var icon: some View {
+        if let systemImage {
+            Image(systemName: systemImage)
+                .font(.system(size: 18, weight: .semibold))
+        } else {
+            Image(asset)
+                .renderingMode(.template)
+                .resizable()
+                .scaledToFit()
+        }
+    }
+
     private var foreground: Color {
-        kind == .plain ? CarvisColor.text : CarvisColor.white
+        switch kind {
+        case .plain: CarvisColor.text
+        case .primaryOnVoice: CarvisColor.petrol
+        case .active, .end, .primary: CarvisColor.white
+        }
     }
 
     private var background: Color {
@@ -72,6 +93,8 @@ struct CallPillLabel: View {
         case .plain: CarvisColor.surface2
         case .active: CarvisColor.text
         case .end: CarvisColor.red
+        case .primary: CarvisColor.petrol
+        case .primaryOnVoice: CarvisColor.white
         }
     }
 }

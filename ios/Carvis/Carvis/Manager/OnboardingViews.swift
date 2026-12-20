@@ -50,7 +50,7 @@ struct CreateShopView: View {
 
     private func kindOption(_ value: Bool, _ title: String, _ detail: String) -> some View {
         Button { simulated = value } label: {
-            CarvisCard(title: title, detail: detail, status: value ? "Simulated data · Not for repair" : nil, tone: .warning) {
+            CarvisCard(title: title, detail: detail, status: value ? "Simulated data · Not for repair" : nil, tone: .neutral) {
                 Image(systemName: simulated == value ? "checkmark.circle.fill" : "circle")
                     .foregroundStyle(simulated == value ? CarvisColor.green : CarvisColor.muted)
                     .accessibilityHidden(true)

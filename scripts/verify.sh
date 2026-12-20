@@ -172,6 +172,19 @@ swiftc -module-cache-path /tmp/carvis-history-swift-cache \
   -o /tmp/carvis-history-tests
 /tmp/carvis-history-tests
 
+echo "== Call stage feed, answer value, transcript revision and work context =="
+swiftc -module-cache-path /tmp/carvis-callfeed-swift-cache \
+  ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Client.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Vehicles.swift \
+  ios/Carvis/Carvis/Backend/V1/V1Jobs.swift \
+  ios/Carvis/Carvis/Views/Call/CallFeed.swift \
+  ios/Carvis/Carvis/Views/Home/WorkContext.swift \
+  ios/Tests/CallFeedTests.swift \
+  -o /tmp/carvis-callfeed-tests
+/tmp/carvis-callfeed-tests
+
 echo "== Design Lab fixture backend: every fixture reply decodes with the app's decoders =="
 swiftc -D DEBUG -module-cache-path /tmp/carvis-lab-fixture-swift-cache \
   ios/Carvis/Carvis/Backend/V1/V1Contract.swift \

@@ -9,7 +9,7 @@ struct BayModeSetupSheet: View {
     var simulated = false
 
     var body: some View {
-        let supported = BayWakeListener.onDeviceSupported
+        let supported = Self.supported
         CarvisScreen(simulated: simulated) {
             CarvisScreenHeader(title: "Hands-free mode", subtitle: "Use your headset with CARVIS during this shift.")
             CarvisCard(title: "Microphone access",
@@ -38,6 +38,13 @@ struct BayModeSetupSheet: View {
             #endif
         }
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private static var supported: Bool {
+        #if DEBUG
+        if LabBay.isActive { return true }
+        #endif
+        return BayWakeListener.onDeviceSupported
     }
 
     /// The output route iOS is using now; the microphone follows it once Bay Mode starts.

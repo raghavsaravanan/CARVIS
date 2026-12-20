@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// Figma P04 · Garage: the workspace's vehicles, the active one first.
+/// Figma P04 · Garage: the workspace's vehicles as rows with a car glyph, the active one first and unmistakable.
+/// Adding (VIN or year, make and model), the editor, confirmation (one deliberate hold) and details are pushes in the
+/// tab's stack. Every request is the store's, unchanged.
 struct GarageView: View {
     let store: GarageStore
     let simulated: Bool
@@ -10,61 +12,94 @@ struct GarageView: View {
     var body: some View {
         NavigationStack(path: $path) {
             CarvisScreen(simulated: simulated) {
-                CarvisScreenHeader(title: "Garage")
-                    .padding(.top, 12)
-                Button {
-                    path.append(.add)
-                } label: {
-                    Label("Add vehicle", systemImage: "plus")
+                HStack(alignment: .center) {
+                    CarvisScreenHeader(title: "Garage")
+                    Spacer()
+                    Button { path.append(.add) } label: {
+                        Image(systemName: CarvisIcon.add)
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(CarvisColor.white)
+                            .frame(width: 44, height: 44)
+                            .background(CarvisColor.petrol, in: Circle())
+                    }
+                    .buttonStyle(.carvisObject)
+                    .accessibilityLabel("Add vehicle")
+                    .accessibilityIdentifier("garageAdd")
                 }
-                .buttonStyle(.carvisPrimary)
-                if let notice = store.notice {
+                .padding(.top, 12)
+                if let notice = store.notice, store.loaded {
                     GarageNotice(text: notice) { store.clearNotice() }
                 }
-                if store.vehicles.count > 3 {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Search vehicles").font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
-                        GarageTextField(title: "Enter make, model or year", text: $search)
-                    }
+                if store.vehicles.count > 5 {
+                    GarageSearchField(text: $search)
                 }
                 content
-                Toggle("Show archived", isOn: Binding(get: { store.showArchived }, set: { value in
-                    store.showArchived = value
-                    Task { await store.reload() }
-                }))
-                .font(CarvisFont.detail)
-                .tint(CarvisColor.green)
             }
             .refreshable { await store.reload() }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: GarageRoute.self) { route in
                 switch route {
                 case .add: AddVehicleView(store: store, simulated: simulated, path: $path)
-                case .edit(let draftBox): VehicleEditorView(store: store, simulated: simulated, start: draftBox, path: $path)
+                case .edit(let start): VehicleEditorView(store: store, simulated: simulated, start: start, path: $path)
                 case .confirm(let vehicle): ConfirmVehicleView(store: store, vehicle: vehicle, simulated: simulated, path: $path)
                 case .details(let vehicle): VehicleDetailsView(store: store, vehicle: vehicle, simulated: simulated, path: $path)
                 }
             }
         }
         .task { if !store.loaded { await store.reload() } }
+        #if DEBUG
+        .task { await LabScreens.openGarage(store, path: $path) }
+        #endif
     }
 
     @ViewBuilder
     private var content: some View {
         if !store.loaded && store.loading {
-            ProgressView().frame(maxWidth: .infinity)
+            CarvisSkeleton(rows: 3, label: "Loading vehicles")
+        } else if !store.loaded, let notice = store.notice {
+            CarvisStateView(kind: notice.lowercased().contains("offline") ? .offline : .error, title: "Garage not loaded",
+                            message: notice, icon: nil, actionTitle: "Try again") { Task { await store.reload() } }
         } else if store.loaded && store.vehicles.isEmpty {
-            CarvisCard(title: "No vehicles yet", detail: "Add the vehicle in your bay by VIN, or enter it manually.")
+            CarvisStateView(kind: .empty, title: "No vehicles yet", message: "Add the vehicle in your bay.",
+                            icon: CarvisIcon.vehicle, actionTitle: "Add vehicle", actionIcon: CarvisIcon.add) {
+                path.append(.add)
+            }
         } else {
-            ForEach(sorted) { vehicle in
-                VehicleCard(vehicle: vehicle, active: store.isActive(vehicle)) {
-                    if vehicle.isArchived || store.isActive(vehicle) {
-                        path.append(.details(vehicle))
-                    } else {
-                        path.append(.confirm(vehicle))
+            if let active = sorted.first(where: { store.isActive($0) }) {
+                Button { path.append(.details(active)) } label: { ActiveVehicleCard(vehicle: active) }
+                    .buttonStyle(.carvisObject)
+                    .carvisArrival(0)
+            } else if store.loaded {
+                Label("Choose the vehicle in your bay to ask about it.", systemImage: "hand.point.down")
+                    .font(CarvisType.detail)
+                    .foregroundStyle(CarvisColor.muted)
+            }
+            let others = sorted.filter { !store.isActive($0) }
+            if !others.isEmpty {
+                CarvisSectionHeader(title: store.activeVehicle == nil ? "Vehicles" : "Other vehicles")
+                VStack(spacing: 0) {
+                    ForEach(Array(others.enumerated()), id: \.element.id) { index, vehicle in
+                        Button {
+                            path.append(vehicle.isArchived ? .details(vehicle) : .confirm(vehicle))
+                        } label: {
+                            VehicleRow(vehicle: vehicle, divider: index < others.count - 1)
+                        }
+                        .buttonStyle(.carvisRow)
+                        .carvisArrival(index + 1)
+                        .accessibilityHint(vehicle.isArchived ? "Opens the vehicle" : "Confirm this vehicle for your bay")
                     }
                 }
             }
+            Toggle(isOn: Binding(get: { store.showArchived }, set: { value in
+                store.showArchived = value
+                Task { await store.reload() }
+            })) {
+                Label("Show archived", systemImage: "archivebox")
+                    .font(CarvisType.detail)
+                    .foregroundStyle(CarvisColor.muted)
+            }
+            .tint(CarvisColor.petrol)
+            .padding(.top, CarvisSpace.xs)
         }
     }
 
@@ -102,83 +137,254 @@ struct DraftBox: Hashable {
     func hash(into hasher: inout Hasher) { hasher.combine(id) }
 }
 
-private struct VehicleCard: View {
+// MARK: Rows and the active card
+
+/// The active vehicle: the one card on Garage, because it is the object every answer is about.
+private struct ActiveVehicleCard: View {
     let vehicle: V1.Vehicle
-    let active: Bool
-    let open: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if active {
-                Text("Active vehicle").font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top) {
+                CarGlyph(size: 58, active: true)
+                Spacer()
+                CarvisStatusChip(text: "Confirmed", icon: CarvisIcon.confirmed, tone: .positive)
             }
-            Text(vehicle.title).font(CarvisFont.ui(18, weight: .semibold, relativeTo: .title3))
-            if let summary = vehicle.summary {
-                Text(summary).font(CarvisFont.body).foregroundStyle(CarvisColor.muted)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("In your bay")
+                    .font(CarvisFont.ui(13, weight: .semibold, relativeTo: .footnote))
+                    .foregroundStyle(CarvisColor.muted)
+                Text(vehicle.title)
+                    .font(CarvisFont.heading(24, relativeTo: .title2))
+                    .foregroundStyle(CarvisColor.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let summary = vehicle.summary {
+                    Text(summary).font(CarvisType.detail).foregroundStyle(CarvisColor.muted)
+                }
             }
-            Text(status.text).font(CarvisFont.detail).foregroundStyle(status.tone.color)
-            Button(buttonTitle, action: open)
-                .buttonStyle(.carvisSecondary)
-                .padding(.top, 6)
-                .accessibilityLabel("\(buttonTitle), \(vehicle.title)")
+            if let vin = vehicle.vin {
+                Text(vin)
+                    .font(CarvisFont.value(14, relativeTo: .footnote))
+                    .foregroundStyle(CarvisColor.muted)
+                    .accessibilityLabel("VIN \(vin)")
+            }
         }
-        .padding(16)
+        .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous))
+        .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisRadius.panel, style: .continuous))
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Shows the vehicle")
+        .accessibilityIdentifier("garageActiveVehicle")
     }
+}
 
-    private var status: (text: String, tone: CarvisStatusTone) {
-        if vehicle.isArchived { return ("Archived", .neutral) }
-        if active { return ("Confirmed", .positive) }
-        return ("Not confirmed for this job", .warning)
+private struct VehicleRow: View {
+    let vehicle: V1.Vehicle
+    var divider = true
+
+    var body: some View {
+        HStack(spacing: CarvisSpace.m) {
+            CarGlyph(size: 40, active: false)
+                .opacity(vehicle.isArchived ? 0.5 : 1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(vehicle.title)
+                    .font(CarvisType.headline)
+                    .foregroundStyle(vehicle.isArchived ? CarvisColor.muted : CarvisColor.text)
+                if let line = [vehicle.summary, vehicle.isArchived ? "Archived" : nil].compactMap({ $0 }).first {
+                    Text(line).font(CarvisType.detail).foregroundStyle(CarvisColor.muted)
+                }
+            }
+            Spacer(minLength: CarvisSpace.xs)
+            if vehicle.isArchived {
+                Image(systemName: "archivebox").foregroundStyle(CarvisColor.muted)
+            } else {
+                Text("Use")
+                    .font(CarvisFont.ui(14, weight: .semibold, relativeTo: .subheadline))
+                    .foregroundStyle(CarvisColor.petrol)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 34)
+                    .background(CarvisColor.accentSoft, in: Capsule())
+            }
+        }
+        .padding(.vertical, 12)
+        .frame(minHeight: 64)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+            if divider { Rectangle().fill(CarvisColor.line.opacity(0.7)).frame(height: 0.5).padding(.leading, 56) }
+        }
+        .accessibilityElement(children: .combine)
     }
+}
 
-    private var buttonTitle: String {
-        if vehicle.isArchived { return "Vehicle details" }
-        return active ? "Vehicle details" : "Select vehicle"
+/// The car glyph in a soft disc; petrol when it is the vehicle in the bay.
+struct CarGlyph: View {
+    var size: CGFloat = 40
+    var active = false
+
+    var body: some View {
+        Image(systemName: "car.side.fill")
+            .font(.system(size: size * 0.42, weight: .medium))
+            .foregroundStyle(active ? CarvisColor.white : CarvisColor.text.opacity(0.75))
+            .frame(width: size, height: size)
+            .background(active ? CarvisColor.petrol : CarvisColor.surface2, in: Circle())
+            .accessibilityHidden(true)
     }
 }
 
 // MARK: P05 · Add vehicle
 
+/// Add a vehicle: by VIN (decoded, then reviewed), or by year, make and model with sensible defaults (this year and
+/// the last few as one-tap chips; the makes already in this Garage).
 struct AddVehicleView: View {
     let store: GarageStore
     let simulated: Bool
     @Binding var path: [GarageRoute]
+    enum Mode: String, CaseIterable { case vin = "VIN", manual = "Year, make, model" }
+    @State private var mode: Mode = .vin
     @State private var vin = ""
+    @State private var year = ""
+    @State private var make = ""
+    @State private var model = ""
     @State private var decoding = false
+    @FocusState private var focus: Field?
+    enum Field { case vin, year, make, model }
 
     var body: some View {
         CarvisScreen(simulated: simulated) {
-            CarvisScreenHeader(title: "Add vehicle", subtitle: "Enter the VIN to identify the vehicle.")
-            VStack(alignment: .leading, spacing: 6) {
-                Text("VIN (17 characters)").font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
-                GarageTextField(title: "Enter VIN", text: $vin)
-                    .font(CarvisFont.value(17, relativeTo: .body))
-                    .textInputAutocapitalization(.characters)
-                    .autocorrectionDisabled()
+            CarvisScreenHeader(title: "Add vehicle")
+            Picker("Add by", selection: $mode.animation(.carvisStatus)) {
+                ForEach(Mode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }
+            .pickerStyle(.segmented)
             if let notice = store.notice {
                 GarageNotice(text: notice) { store.clearNotice() }
             }
-            Button(decoding ? "Decoding…" : "Decode VIN") { Task { await decode() } }
-                .buttonStyle(.carvisPrimary)
-                .disabled(!VehicleDraft.isPlausibleVIN(vin) || decoding)
-            Text("or").font(CarvisFont.detail).foregroundStyle(CarvisColor.muted).frame(maxWidth: .infinity)
-            Button("Enter vehicle manually") {
-                var draft = VehicleDraft()
-                if VehicleDraft.isPlausibleVIN(vin) { draft.vin = VehicleDraft.normalizedVIN(vin) }
-                path.append(.edit(EditStart(draft: DraftBox(draft: draft), editing: nil, warnings: [])))
-            }
-            .buttonStyle(.carvisSecondary)
-            CarvisCard(title: "You’ll confirm the result",
-                       detail: "VIN decode identifies the vehicle. It does not guarantee repair-data coverage.")
+            if mode == .vin { vinEntry.transition(.carvisPush(forward: false)) } else { manualEntry.transition(.carvisPush()) }
         }
         .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { focus = .vin }
         .onDisappear { store.clearNotice() }
+        #if DEBUG
+        .task { await LabScreens.fillVIN(into: $vin) }
+        #endif
+    }
+
+    private var vinEntry: some View {
+        VStack(alignment: .leading, spacing: CarvisSpace.m) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("VIN", systemImage: CarvisIcon.vin)
+                        .font(CarvisType.label)
+                        .foregroundStyle(CarvisColor.muted)
+                    Spacer()
+                    Text("\(VehicleDraft.normalizedVIN(vin).count)/17")
+                        .font(CarvisFont.value(13, relativeTo: .footnote))
+                        .foregroundStyle(VehicleDraft.isPlausibleVIN(vin) ? CarvisColor.green : CarvisColor.muted)
+                        .contentTransition(.numericText())
+                        .animation(.carvisNumber, value: vin)
+                }
+                TextField("17 characters", text: Binding(get: { vin }, set: { vin = String($0.uppercased().prefix(20)) }))
+                    .font(CarvisFont.value(20, relativeTo: .title3))
+                    .textInputAutocapitalization(.characters)
+                    .autocorrectionDisabled()
+                    .focused($focus, equals: .vin)
+                    .submitLabel(.go)
+                    .onSubmit { Task { await decode() } }
+                    .carvisField(focused: focus == .vin)
+                    .accessibilityIdentifier("garageVIN")
+            }
+            Button { Task { await decode() } } label: {
+                if decoding {
+                    HStack(spacing: 10) { ProgressView().tint(CarvisColor.white); Text("Decoding") }
+                } else {
+                    Label("Decode VIN", systemImage: CarvisIcon.forward).labelStyle(TrailingIcon())
+                }
+            }
+            .buttonStyle(.carvisPrimary)
+            .disabled(!VehicleDraft.isPlausibleVIN(vin) || decoding)
+            Text("You review what the VIN says before it is saved.")
+                .font(CarvisType.caption)
+                .foregroundStyle(CarvisColor.muted)
+        }
+    }
+
+    private var manualEntry: some View {
+        VStack(alignment: .leading, spacing: CarvisSpace.m) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Year").font(CarvisType.label).foregroundStyle(CarvisColor.muted)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Self.recentYears, id: \.self) { value in
+                            ChoiceChip(title: String(value), selected: year == String(value), mono: true) {
+                                year = String(value)
+                                if make.isEmpty { focus = .make }
+                            }
+                        }
+                    }
+                }
+                TextField("Another year", text: $year)
+                    .keyboardType(.numberPad)
+                    .font(CarvisFont.value(17, relativeTo: .body))
+                    .focused($focus, equals: .year)
+                    .carvisField(focused: focus == .year)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Make").font(CarvisType.label).foregroundStyle(CarvisColor.muted)
+                if !knownMakes.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(knownMakes, id: \.self) { value in
+                            ChoiceChip(title: value, selected: make == value) { make = value; focus = .model }
+                        }
+                    }
+                }
+                TextField("Make", text: $make)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .focused($focus, equals: .make)
+                    .submitLabel(.next)
+                    .onSubmit { focus = .model }
+                    .carvisField(focused: focus == .make)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Model").font(CarvisType.label).foregroundStyle(CarvisColor.muted)
+                TextField("Model", text: $model)
+                    .textInputAutocapitalization(.words)
+                    .autocorrectionDisabled()
+                    .focused($focus, equals: .model)
+                    .submitLabel(.done)
+                    .carvisField(focused: focus == .model)
+            }
+            Button {
+                var draft = VehicleDraft()
+                draft.year = year
+                draft.make = make.trimmingCharacters(in: .whitespaces)
+                draft.model = model.trimmingCharacters(in: .whitespaces)
+                if VehicleDraft.isPlausibleVIN(vin) { draft.vin = VehicleDraft.normalizedVIN(vin) }
+                path.append(.edit(EditStart(draft: DraftBox(draft: draft), editing: nil, warnings: [])))
+            } label: {
+                Label("Continue", systemImage: CarvisIcon.forward).labelStyle(TrailingIcon())
+            }
+            .buttonStyle(.carvisPrimary)
+            .disabled(Int(year).map { (1900...2100).contains($0) } != true || make.trimmingCharacters(in: .whitespaces).isEmpty
+                      || model.trimmingCharacters(in: .whitespaces).isEmpty)
+        }
+    }
+
+    /// This model year and the six before it: most vehicles in a bay are recent.
+    private static var recentYears: [Int] {
+        let now = Calendar.current.component(.year, from: Date()) + 1
+        return Array((now - 7...now).reversed())
+    }
+
+    /// Makes already in this Garage, at most four, most common first.
+    private var knownMakes: [String] {
+        let counts = Dictionary(grouping: store.vehicles.map(\.make), by: { $0 }).mapValues(\.count)
+        return counts.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }.prefix(4).map(\.key)
     }
 
     private func decode() async {
+        guard VehicleDraft.isPlausibleVIN(vin), !decoding else { return }
         decoding = true
         defer { decoding = false }
         store.clearNotice()
@@ -188,8 +394,40 @@ struct AddVehicleView: View {
     }
 }
 
+private struct ChoiceChip: View {
+    let title: String
+    let selected: Bool
+    var mono = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(mono ? CarvisFont.value(15, relativeTo: .subheadline) : CarvisFont.ui(15, weight: .semibold, relativeTo: .subheadline))
+                .foregroundStyle(selected ? CarvisColor.white : CarvisColor.text)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(selected ? CarvisColor.petrol : CarvisColor.surface, in: Capsule())
+        }
+        .buttonStyle(.carvisObject)
+        .sensoryFeedback(.selection, trigger: selected)
+        .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+private struct TrailingIcon: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 8) {
+            configuration.title
+            configuration.icon.font(.system(size: 15, weight: .semibold))
+        }
+    }
+}
+
 // MARK: Editor (decode review, manual entry, edit)
 
+/// The vehicle's profile: identity first (VIN, year, make, model), then what you can see on it. Unknown stays empty;
+/// "N/A" marks a detail that does not apply. Save is pinned at the bottom.
 struct VehicleEditorView: View {
     let store: GarageStore
     let simulated: Bool
@@ -205,33 +443,62 @@ struct VehicleEditorView: View {
 
     var body: some View {
         CarvisScreen(simulated: simulated) {
-            CarvisScreenHeader(title: start.editing == nil ? "Vehicle details" : "Edit vehicle",
-                               subtitle: start.draft.draft.decodedVIN != nil && start.editing == nil
-                                   ? "Decoded from the VIN. Check every value against the vehicle; correct anything wrong."
-                                   : "Enter what you can see on the vehicle. Leave unknown values empty.")
+            CarvisScreenHeader(title: start.editing == nil ? "Check the details" : "Edit vehicle", subtitle: subtitle)
             ForEach(start.warnings, id: \.self) { warning in
-                Text(warning).font(CarvisFont.detail).foregroundStyle(CarvisColor.warning)
+                Label(warning, systemImage: CarvisIcon.attention)
+                    .font(CarvisType.detail)
+                    .foregroundStyle(CarvisColor.muted)
             }
-            field("VIN (optional)", text: $draft.vin, mono: true)
-            field("Year", text: $draft.year, keyboard: .numberPad)
-            field("Make", text: $draft.make)
-            field("Model", text: $draft.model)
-            ForEach(VehicleAttribute.allCases) { attribute in
-                attributeField(attribute)
+            CarvisSectionHeader(title: "Vehicle")
+            VStack(spacing: 0) {
+                EditorField(label: "VIN", text: $draft.vin, mono: true, capitals: true, placeholder: "Optional")
+                EditorField(label: "Year", text: $draft.year, mono: true, keyboard: .numberPad, placeholder: "Required")
+                EditorField(label: "Make", text: $draft.make, placeholder: "Required")
+                EditorField(label: "Model", text: $draft.model, placeholder: "Required", divider: false)
             }
+            .padding(.horizontal, 16)
+            .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisRadius.card, style: .continuous))
+            CarvisSectionHeader(title: "Details")
+            VStack(spacing: 0) {
+                ForEach(Array(VehicleAttribute.allCases.enumerated()), id: \.element.id) { index, attribute in
+                    attributeField(attribute, last: index == VehicleAttribute.allCases.count - 1)
+                }
+            }
+            .padding(.horizontal, 16)
+            .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisRadius.card, style: .continuous))
             if let notice = store.notice {
                 GarageNotice(text: notice) { store.clearNotice() }
                 if case .existing(let id?, _, _) = store.lastOutcome {
                     Button("Open that vehicle") { Task { await openExisting(id) } }
                         .buttonStyle(.carvisSecondary)
                 }
-            } else if let problem = draft.problem {
-                Text(problem).font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
             }
-            Button(saving ? "Saving…" : "Save and review") { Task { await save() } }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 6) {
+                if let problem = draft.problem, store.notice == nil {
+                    Text(problem)
+                        .font(CarvisType.caption)
+                        .foregroundStyle(CarvisColor.muted)
+                        .contentTransition(.opacity)
+                        .animation(.carvisStatus, value: problem)
+                }
+                Button { Task { await save() } } label: {
+                    if saving {
+                        HStack(spacing: 10) { ProgressView().tint(CarvisColor.white); Text("Saving") }
+                    } else {
+                        Label(start.editing == nil ? "Save and confirm" : "Save changes", systemImage: "checkmark")
+                    }
+                }
                 .buttonStyle(.carvisPrimary)
                 .disabled(draft.problem != nil || saving)
+            }
+            .padding(.horizontal, CarvisMetrics.inset)
+            .padding(.vertical, 10)
+            .background(CarvisColor.background)
         }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
         .onAppear {
             guard !began else { return }
             began = true
@@ -245,32 +512,40 @@ struct VehicleEditorView: View {
         .onChange(of: draft) { _, _ in attemptKey = UUID().uuidString }
     }
 
-    private func field(_ title: String, text: Binding<String>, keyboard: UIKeyboardType = .default, mono: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
-            GarageTextField(title: title, text: text)
-                .keyboardType(keyboard)
-                .font(mono ? CarvisFont.value(17, relativeTo: .body) : CarvisFont.body)
-                .textInputAutocapitalization(mono ? .characters : .words)
-                .autocorrectionDisabled()
-        }
+    private var subtitle: String {
+        if start.editing != nil { return "Changes need a new confirmation." }
+        return start.draft.draft.decodedVIN != nil ? "Decoded from the VIN. Correct anything that is wrong." : "Leave what you can't see empty."
     }
 
-    private func attributeField(_ attribute: VehicleAttribute) -> some View {
+    private func attributeField(_ attribute: VehicleAttribute, last: Bool) -> some View {
         let notApplicable = Binding(get: { draft.notApplicable.contains(attribute) }, set: { on in
             if on { draft.notApplicable.insert(attribute); draft.values[attribute] = nil } else { draft.notApplicable.remove(attribute) }
         })
-        return VStack(alignment: .leading, spacing: 6) {
-            Text(attribute.title).font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
-            if !notApplicable.wrappedValue {
-                GarageTextField(title: "Unknown", text: Binding(get: { draft.values[attribute] ?? "" },
-                                                                set: { draft.values[attribute] = $0 }))
-                    .autocorrectionDisabled()
+        return HStack(spacing: 10) {
+            EditorField(label: attribute.title.replacingOccurrences(of: " (YYYY-MM)", with: ""),
+                        text: Binding(get: { draft.values[attribute] ?? "" }, set: { draft.values[attribute] = $0 }),
+                        mono: attribute == .productionDate,
+                        placeholder: notApplicable.wrappedValue ? "Does not apply" : (attribute == .productionDate ? "YYYY-MM" : "Unknown"),
+                        divider: false)
+                .disabled(notApplicable.wrappedValue)
+            Button { notApplicable.wrappedValue.toggle() } label: {
+                Text("N/A")
+                    .font(CarvisFont.ui(12, weight: .semibold, relativeTo: .caption))
+                    .foregroundStyle(notApplicable.wrappedValue ? CarvisColor.white : CarvisColor.muted)
+                    .padding(.horizontal, 10)
+                    .frame(minWidth: 44, minHeight: 32)
+                    .background(notApplicable.wrappedValue ? CarvisColor.petrol : CarvisColor.surface2, in: Capsule())
             }
-            Toggle("Does not apply to this vehicle", isOn: notApplicable)
-                .font(CarvisFont.caption)
-                .tint(CarvisColor.green)
+            .buttonStyle(.carvisObject)
+            .frame(minHeight: 44)
+            .sensoryFeedback(.selection, trigger: notApplicable.wrappedValue)
+            .accessibilityLabel("\(attribute.title) does not apply")
+            .accessibilityAddTraits(notApplicable.wrappedValue ? [.isButton, .isSelected] : .isButton)
         }
+        .overlay(alignment: .bottom) {
+            if !last { Rectangle().fill(CarvisColor.line.opacity(0.6)).frame(height: 0.5) }
+        }
+        .animation(.carvisStatus, value: notApplicable.wrappedValue)
     }
 
     private func save() async {
@@ -303,14 +578,55 @@ struct VehicleEditorView: View {
     }
 }
 
+/// One labelled field in the editor's grouped list: the label above, the value below, no box of its own.
+private struct EditorField: View {
+    let label: String
+    @Binding var text: String
+    var mono = false
+    var capitals = false
+    var keyboard: UIKeyboardType = .default
+    var placeholder = ""
+    var divider = true
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label)
+                .font(CarvisType.caption)
+                .foregroundStyle(focused ? CarvisColor.petrol : CarvisColor.muted)
+                .animation(.carvisStatus, value: focused)
+            TextField(placeholder, text: $text)
+                .font(mono ? CarvisFont.value(17, relativeTo: .body) : CarvisType.body)
+                .keyboardType(keyboard)
+                .textInputAutocapitalization(capitals ? .characters : .words)
+                .autocorrectionDisabled()
+                .focused($focused)
+        }
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { focused = true }
+        .overlay(alignment: .bottom) {
+            if divider { Rectangle().fill(CarvisColor.line.opacity(0.6)).frame(height: 0.5) }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 // MARK: P06 · Confirm vehicle
 
+/// Check the vehicle, then hold to confirm it: one deliberate action, a fill under the finger, a success haptic and the
+/// saved cue. Confirmation is what makes a vehicle answerable (the contract's), so it is never a stray tap.
 struct ConfirmVehicleView: View {
     let store: GarageStore
     let vehicle: V1.Vehicle
     let simulated: Bool
     @Binding var path: [GarageRoute]
+    /// The job the vehicle is confirmed for, when it comes from the home's context picker.
+    var context: String?
+    var onConfirmed: (() -> Void)?
     @State private var confirming = false
+    @State private var confirmed = false
     @State private var attempt: (version: Int, key: String)?
 
     /// The version on screen is the version confirmed; a reload after a conflict replaces it visibly.
@@ -318,29 +634,114 @@ struct ConfirmVehicleView: View {
 
     var body: some View {
         CarvisScreen(simulated: simulated) {
-            CarvisScreenHeader(title: "Confirm vehicle", subtitle: "Check this matches the vehicle in your bay.")
+            VStack(alignment: .leading, spacing: CarvisSpace.m) {
+                CarGlyph(size: 64, active: confirmed)
+                    .animation(.carvisStatus, value: confirmed)
+                CarvisScreenHeader(title: shown.title, subtitle: context.map { "For \($0)" } ?? "Is this the vehicle in your bay?")
+            }
+            .carvisArrival(0)
             VehicleFacts(vehicle: shown)
+                .carvisArrival(1)
             if let notice = store.notice {
                 GarageNotice(text: notice) { store.clearNotice() }
             }
-            Button(confirming ? "Confirming…" : "Use this vehicle") { Task { await confirm() } }
-                .buttonStyle(.carvisPrimary)
-                .disabled(confirming || shown.isArchived)
             Button("Edit details") {
                 path.append(.edit(EditStart(draft: DraftBox(draft: VehicleDraft(vehicle: shown)), editing: shown, warnings: [])))
             }
-            .buttonStyle(.carvisSecondary)
-            .disabled(shown.isArchived)
+            .buttonStyle(.carvisQuiet)
+            .disabled(shown.isArchived || confirming)
+            .opacity(onConfirmed == nil ? 1 : 0)
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            HoldToConfirm(title: "Hold to confirm", busyTitle: "Confirming", doneTitle: "Confirmed",
+                          busy: confirming, done: confirmed, action: { Task { await confirm() } })
+                .disabled(shown.isArchived)
+                .padding(.horizontal, CarvisMetrics.inset)
+                .padding(.vertical, 10)
+                .background(CarvisColor.background)
+                .accessibilityIdentifier("garageConfirm")
+        }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
+        #if DEBUG
+        .task { await LabScreens.holdConfirm { Task { await confirm() } } }
+        #endif
     }
 
     private func confirm() async {
+        guard !confirming, !confirmed else { return }
         confirming = true
-        defer { confirming = false }
         store.clearNotice()
         let vehicle = shown
         if attempt?.version != vehicle.version { attempt = (vehicle.version, UUID().uuidString) }
-        if await store.confirm(vehicle, attemptKey: attempt!.key) { path.removeAll() }
+        let ok = await store.confirm(vehicle, attemptKey: attempt!.key)
+        confirming = false
+        guard ok else { return }
+        withAnimation(.carvisStatus) { confirmed = true }
+        MomentCues.play(.saved)
+        try? await Task.sleep(for: .seconds(0.75))
+        if let onConfirmed { onConfirmed() } else { path.removeAll() }
+    }
+}
+
+/// A capsule you hold for 0.55 s: petrol fills it from the leading edge, a light tick on touch-down, the action at the
+/// end. Let go early and it drains back. VoiceOver's activation confirms at once (a double tap is already deliberate).
+struct HoldToConfirm: View {
+    let title: String
+    let busyTitle: String
+    let doneTitle: String
+    let busy: Bool
+    let done: Bool
+    let action: () -> Void
+    @State private var progress: Double = 0
+    @State private var holding = false
+    @Environment(\.isEnabled) private var isEnabled
+    static let duration = 0.55
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            Capsule().fill(CarvisColor.surface2)
+            GeometryReader { geometry in
+                Capsule()
+                    .fill(done ? CarvisColor.green : CarvisColor.petrol)
+                    .frame(width: max(geometry.size.height, geometry.size.width * (done || busy ? 1 : progress)))
+                    .opacity(progress > 0 || busy || done ? 1 : 0)
+            }
+            HStack(spacing: 10) {
+                Spacer()
+                if busy {
+                    ProgressView().tint(CarvisColor.white)
+                } else {
+                    Image(systemName: done ? "checkmark" : "hand.tap")
+                        .font(.system(size: 16, weight: .bold))
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                Text(done ? doneTitle : (busy ? busyTitle : title))
+                    .font(CarvisType.button)
+                    .contentTransition(.opacity)
+                Spacer()
+            }
+            .foregroundStyle(progress > 0.5 || busy || done ? CarvisColor.white : CarvisColor.text)
+        }
+        .frame(height: CarvisMetrics.control)
+        .opacity(isEnabled ? 1 : 0.45)
+        .scaleEffect(holding ? 0.98 : 1)
+        .animation(.carvisPress, value: holding)
+        .contentShape(Capsule())
+        .onLongPressGesture(minimumDuration: Self.duration, maximumDistance: 40) {
+            guard !busy, !done else { return }
+            action()
+        } onPressingChanged: { pressing in
+            guard !busy, !done, isEnabled else { return }
+            holding = pressing
+            withAnimation(pressing ? .linear(duration: Self.duration) : .carvisRelease) { progress = pressing ? 1 : 0 }
+        }
+        .sensoryFeedback(.impact(weight: .light), trigger: holding) { _, new in new }
+        .sensoryFeedback(.success, trigger: done) { _, new in new }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(done ? doneTitle : "Confirm vehicle")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { if !busy && !done { action() } }
     }
 }
 
@@ -355,35 +756,53 @@ struct VehicleDetailsView: View {
 
     var body: some View {
         CarvisScreen(simulated: simulated) {
-            CarvisScreenHeader(title: shown.title, subtitle: shown.isArchived ? "Archived" :
-                                (store.isActive(shown) ? "Active vehicle · Confirmed" : "Not confirmed for this job"))
+            VStack(alignment: .leading, spacing: CarvisSpace.m) {
+                CarGlyph(size: 64, active: store.isActive(shown))
+                CarvisScreenHeader(title: shown.title)
+                if shown.isArchived {
+                    CarvisStatusChip(text: "Archived", icon: "archivebox", tone: .neutral)
+                } else if store.isActive(shown) {
+                    CarvisStatusChip(text: "In your bay · Confirmed", icon: CarvisIcon.confirmed, tone: .positive)
+                }
+            }
+            .carvisArrival(0)
             VehicleFacts(vehicle: shown)
+                .carvisArrival(1)
             if let notice = store.notice {
                 GarageNotice(text: notice) { store.clearNotice() }
             }
-            if shown.isArchived {
-                Button("Restore vehicle") {
-                    Task {
-                        if let restored = await store.restore(shown) {
-                            path.removeAll()
-                            path.append(.confirm(restored))
+            VStack(spacing: 0) {
+                if shown.isArchived {
+                    Button {
+                        Task {
+                            if let restored = await store.restore(shown) {
+                                path.removeAll()
+                                path.append(.confirm(restored))
+                            }
                         }
+                    } label: {
+                        CarvisRow(icon: "arrow.uturn.backward", title: "Restore vehicle", detail: "Confirm it again before use",
+                                  accessory: .chevron, divider: false, titleColor: CarvisColor.petrol)
                     }
-                }
-                .buttonStyle(.carvisPrimary)
-                Text("A restored vehicle must be confirmed again before use.")
-                    .font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
-            } else {
-                if !store.isActive(shown) {
-                    Button("Review and confirm") { path.append(.confirm(shown)) }
-                        .buttonStyle(.carvisPrimary)
-                }
-                Button("Edit details") {
-                    path.append(.edit(EditStart(draft: DraftBox(draft: VehicleDraft(vehicle: shown)), editing: shown, warnings: [])))
-                }
-                .buttonStyle(.carvisSecondary)
-                Button("Archive vehicle") { confirmArchive = true }
-                    .buttonStyle(.carvisSecondary)
+                    .buttonStyle(.carvisRow)
+                } else {
+                    if !store.isActive(shown) {
+                        Button { path.append(.confirm(shown)) } label: {
+                            CarvisRow(icon: CarvisIcon.confirmed, title: "Confirm for your bay", accessory: .chevron,
+                                      titleColor: CarvisColor.petrol)
+                        }
+                        .buttonStyle(.carvisRow)
+                    }
+                    Button {
+                        path.append(.edit(EditStart(draft: DraftBox(draft: VehicleDraft(vehicle: shown)), editing: shown, warnings: [])))
+                    } label: {
+                        CarvisRow(icon: "pencil", title: "Edit details", accessory: .chevron)
+                    }
+                    .buttonStyle(.carvisRow)
+                    Button { confirmArchive = true } label: {
+                        CarvisRow(icon: "archivebox", title: "Archive vehicle", divider: false, titleColor: CarvisColor.red)
+                    }
+                    .buttonStyle(.carvisRow)
                     .confirmationDialog("Archive \(shown.title)?", isPresented: $confirmArchive, titleVisibility: .visible) {
                         Button("Archive", role: .destructive) {
                             Task {
@@ -394,52 +813,53 @@ struct VehicleDetailsView: View {
                     } message: {
                         Text("Its history is kept. You can restore it from Show archived.")
                     }
+                }
             }
+            .carvisArrival(2)
         }
+        .navigationTitle("")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-/// The confirmed-facts card: year, make, model, VIN and every attribute's state, unknown said as unknown.
+/// The confirmed facts: VIN and every attribute's state, unknown said as unknown. Open rows, one hairline each.
 private struct VehicleFacts: View {
     let vehicle: V1.Vehicle
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(vehicle.title)
-                .font(CarvisFont.ui(18, weight: .semibold, relativeTo: .title3))
-                .padding(.bottom, 10)
+        VStack(spacing: 0) {
             if let vin = vehicle.vin {
                 row("VIN", vin, mono: true)
             }
             ForEach(VehicleAttribute.allCases) { attribute in
-                if let value = text(for: attribute) {
-                    row(attribute.title.replacingOccurrences(of: " (YYYY-MM)", with: ""), value)
-                }
+                row(attribute.title.replacingOccurrences(of: " (YYYY-MM)", with: ""), text(for: attribute))
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.cardRadius, style: .continuous))
     }
 
-    private func text(for attribute: VehicleAttribute) -> String? {
+    private func text(for attribute: VehicleAttribute) -> String {
         guard let a = vehicle.attributes[attribute.rawValue] else { return "Unknown" }
         switch a.state {
-        case .known: return a.value
+        case .known: return a.value ?? "Unknown"
         case .unknown: return "Unknown"
         case .notApplicable: return "Does not apply"
         }
     }
 
     private func row(_ title: String, _ value: String, mono: Bool = false) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Divider().overlay(CarvisColor.line)
-            Text(title).font(CarvisFont.detail).foregroundStyle(CarvisColor.muted).padding(.top, 8)
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Text(title)
+                .font(CarvisType.detail)
+                .foregroundStyle(CarvisColor.muted)
+            Spacer(minLength: 8)
             Text(value)
-                .font(mono ? CarvisFont.value(16, relativeTo: .body) : CarvisFont.ui(17, relativeTo: .body))
-                .foregroundStyle(value == "Unknown" ? CarvisColor.muted : CarvisColor.text)
-                .padding(.bottom, 8)
+                .font(mono ? CarvisFont.value(15, relativeTo: .subheadline) : CarvisFont.ui(16, weight: .medium, relativeTo: .body))
+                .foregroundStyle(value == "Unknown" || value == "Does not apply" ? CarvisColor.muted : CarvisColor.text)
+                .multilineTextAlignment(.trailing)
         }
+        .padding(.vertical, 12)
+        .frame(minHeight: 46)
+        .overlay(alignment: .bottom) { Rectangle().fill(CarvisColor.line.opacity(0.6)).frame(height: 0.5) }
         .accessibilityElement(children: .combine)
     }
 }
@@ -449,29 +869,35 @@ private struct GarageNotice: View {
     let dismiss: () -> Void
 
     var body: some View {
-        HStack(alignment: .top) {
-            Text(text).font(CarvisFont.detail).foregroundStyle(CarvisColor.warning)
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: CarvisIcon.attention)
+                .foregroundStyle(CarvisColor.muted)
+                .accessibilityHidden(true)
+            Text(text).font(CarvisType.detail).foregroundStyle(CarvisColor.text)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
-            Button(action: dismiss) { Image(systemName: "xmark") }
+            Button(action: dismiss) { Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)) }
+                .foregroundStyle(CarvisColor.muted)
                 .accessibilityLabel("Dismiss")
                 .frame(minWidth: 44, minHeight: 44)
         }
-        .padding(.horizontal, 14)
-        .background(CarvisColor.accentSoft, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
+        .padding(.leading, 14)
+        .background(CarvisColor.surface2, in: RoundedRectangle(cornerRadius: CarvisRadius.small, style: .continuous))
         .accessibilityElement(children: .combine)
+        .transition(.carvisText)
     }
 }
 
-private struct GarageTextField: View {
-    let title: String
+private struct GarageSearchField: View {
     @Binding var text: String
 
     var body: some View {
-        TextField(title, text: $text)
-            .font(CarvisFont.body)
-            .padding(.horizontal, 16)
-            .frame(minHeight: CarvisMetrics.control)
-            .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisMetrics.buttonRadius, style: .continuous))
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(CarvisColor.muted)
+            TextField("Make, model, year or VIN", text: $text)
+                .font(CarvisType.body)
+                .autocorrectionDisabled()
+        }
+        .carvisField(focused: false)
     }
 }

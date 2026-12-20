@@ -772,7 +772,7 @@ struct WorkspacePickerView: View {
 }
 
 /// One workspace: what it is (icon), its name, your role, and whether it is simulated.
-private struct WorkspaceCard: View {
+struct WorkspaceCard: View {
     let workspace: V1.Workspace
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -975,34 +975,9 @@ struct AccountWorkspaceHome: View {
 
     private var workHome: some View {
         NavigationStack(path: $path) {
-            CarvisScreen(simulated: store.selectedWorkspace?.simulated == true) {
-                HStack(alignment: .top) {
-                    CarvisScreenHeader(title: "Ready for work", subtitle: workspaceLine)
-                    Button { showProfile = true } label: { CarvisAvatar(name: personName) }
-                        .buttonStyle(.carvisObject)
-                        .accessibilityLabel("Profile")
-                }
-                if let vehicle = garage?.activeVehicle {
-                    CarvisCard(title: vehicle.title, detail: vehicle.summary, status: "Active vehicle · Confirmed",
-                               icon: CarvisIcon.vehicle)
-                    Button(action: openGarage) { Label("Change vehicle", systemImage: CarvisIcon.garage) }
-                        .buttonStyle(.carvisSecondary)
-                } else if garage?.loaded == false {
-                    CarvisSkeleton(rows: 1, label: "Loading your vehicle")
-                } else {
-                    CarvisStateView(kind: .empty, title: "No vehicle yet", message: "Confirm the vehicle in your bay.",
-                                    icon: CarvisIcon.vehicle, actionTitle: "Choose vehicle", action: openGarage)
-                }
-                BayModeWorkspaceSection(simulated: store.selectedWorkspace?.simulated == true)
-                if let jobs {
-                    if store.role == .manager {
-                        MyWorkJobsSection(jobs: jobs) { showSwitch = true }
-                    } else {
-                        WorkspaceJobsSection(store: jobs)
-                    }
-                }
-            }
-            .toolbar(.hidden, for: .navigationBar)
+            WorkHome(store: store, garage: garage, jobs: jobs, openGarage: openGarage,
+                     openProfile: { showProfile = true },
+                     switchView: store.role == .manager ? { showSwitch = true } : nil)
             .task(id: garage.map(ObjectIdentifier.init)) {
                 await garage?.reload()
                 await jobs?.reload()

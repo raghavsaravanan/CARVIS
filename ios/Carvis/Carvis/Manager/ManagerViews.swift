@@ -346,7 +346,7 @@ struct ManagerJobDetailView: View {
                 CarvisScreenHeader(title: job.reference.map { "RO \($0)" } ?? job.title,
                                    subtitle: [model.vehicle?.title, job.title].compactMap { $0 }.joined(separator: " · "))
                 CarvisCard(title: model.assignee, detail: statusLine, status: job.simulated ? "Simulated data · Not for repair" : nil,
-                           tone: .warning)
+                           tone: .neutral)
                 if let problem = model.gate.problem {
                     ManagerProblemBanner(problem: problem, retry: model.canRetryPatch ? { Task { await model.retryPatch() } } : nil)
                 }
@@ -521,7 +521,7 @@ struct ServiceHistoryView: View {
             ForEach(model.jobs) { job in
                 CarvisCard(title: job.heading, detail: job.completionSummary ?? "Completed without a summary.",
                            status: "Completed \(ManagerTime.text(job.completedAt))\(job.simulated ? " · Simulated" : "")",
-                           tone: job.simulated ? .warning : .positive)
+                           tone: .positive)
             }
         }
         .navigationTitle("History")
@@ -643,9 +643,7 @@ struct MyWorkJobsSection: View {
             }
             ForEach(mine.prefix(8)) { job in
                 NavigationLink(value: JobRoute.job(job)) {
-                    CarvisCard(title: job.heading, detail: job.status.title,
-                               status: job.simulated ? "Simulated data · Not for repair" : nil,
-                               tone: job.simulated ? .warning : .neutral) { chevron }
+                    CarvisCard(title: job.heading, detail: job.status.title, tone: .neutral) { chevron }
                 }
                 .buttonStyle(.plain)
             }

@@ -79,6 +79,7 @@ struct AppShell<Workspace: View>: View {
         }
         #if DEBUG
         .task { await LabTour.play(tabs: tabs, tap: tap) }
+        .task { if let first = tabs.first { await LabTour.returnHome { tap(first) } } }
         #endif
     }
 

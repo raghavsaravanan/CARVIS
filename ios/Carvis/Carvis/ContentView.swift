@@ -155,6 +155,9 @@ struct ContentView: View {
             manager = garage.map { ManagerStore(session: store, garage: $0) }
             team = garage.map { _ in TeamStore(session: store) }
             shellView = .manageShop
+            #if DEBUG
+            if LabScreens.screen == "mywork" { shellView = .myWork }
+            #endif
             // Voice over /v1 uses the same conversation as typed questions; only read with the M4-6b switch on.
             assistant.v1Voice = answers.map { V1VoiceBackend(answers: $0, client: store.client) }
         }
@@ -178,6 +181,34 @@ struct ContentView: View {
         .environment(assistant)
         .environment(bay)
         .environment(dictation)
+        .environment(\.carvisTalk, startTalking)
+        #if DEBUG
+        .onAppear {
+            // The fixture backend has no Vapi: Bay Mode's hand-off and the dial start the lab's scripted call.
+            guard LabBackend.isActive else { return }
+            let call = labCall, bay = bay
+            LabBay.startCall = { call.start() }
+            LabBay.endCall = { call.end() }
+            call.onEnded = { bay.send(.callReleased) }
+        }
+        #endif
+    }
+
+    /// Talk to CARVIS from anywhere: the Call tab opens and the call starts the existing way (Bay Mode's hand-off when
+    /// it is listening, so its state machine stays the one owner of the microphone; else the phone call).
+    private func startTalking() {
+        tab = .call
+        if bay.isOn {
+            if bay.state == .standby { bay.startCall() }
+            return
+        }
+        #if DEBUG
+        if LabBackend.isActive {
+            labCall.start()
+            return
+        }
+        #endif
+        assistant.startPhoneConversation()
     }
 
     /// The live call for the mini bar: the real phone call, or (Debug) the lab's scripted one.
@@ -191,7 +222,7 @@ struct ContentView: View {
 
     private var callScreen: (() -> AnyView)? {
         #if DEBUG
-        if labCall.isLive { return { AnyView(DesignLabView(embedded: true)) } }
+        if labCall.isLive { return { AnyView(labCall.stage()) } }
         #endif
         return nil
     }

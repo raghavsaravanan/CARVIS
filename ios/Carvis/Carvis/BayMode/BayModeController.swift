@@ -49,6 +49,14 @@ final class BayModeController {
         observeApp()
         watchCall()
         if UIApplication.shared.applicationState == .active { send(.foreground) }
+        #if DEBUG
+        if LabBay.isActive, let initial = LabBay.initial {
+            // Launch arguments run before the app is active: report the foreground the lab is about to have.
+            send(.foreground)
+            send(.enable)
+            if initial == "paused" { send(.pause) }
+        }
+        #endif
     }
 
     // MARK: Controls (T02, T03, T12, V1, V2, V7)
@@ -76,6 +84,14 @@ final class BayModeController {
         switch effect {
         case .startCapture:
             captureGeneration += 1
+            #if DEBUG
+            if LabBay.isActive {
+                // The fixture backend: no microphone; standby "listens" and may hear one scripted wake.
+                inputDescription = "iPhone microphone"
+                LabBay.scheduleWake { [weak self] in self?.heardWake() }
+                return
+            }
+            #endif
             // One local capture at a time: while job dictation holds the microphone, Bay Mode pauses with the reason.
             guard LocalMicrophone.claims.claim(.bayMode) else {
                 send(.captureFailed("Job dictation is using the microphone. Resume Bay Mode when it is done."))
@@ -103,11 +119,27 @@ final class BayModeController {
             listener.stop()
         case .releaseCapture:
             captureGeneration += 1
+            #if DEBUG
+            if LabBay.isActive {
+                Task {
+                    try? await Task.sleep(for: .milliseconds(420))
+                    send(.captureReleased)
+                }
+                return
+            }
+            #endif
             Task {
                 await listener.stopAndRelease()
                 send(.captureReleased)
             }
         case .handOffToCall:
+            #if DEBUG
+            if LabBay.isActive, let start = LabBay.startCall {
+                start()
+                send(.callStarted)
+                return
+            }
+            #endif
             assistant.startPhoneConversation()
             if assistant.isPhoneCallVisible {
                 send(.callStarted)
@@ -117,6 +149,12 @@ final class BayModeController {
             }
         case .endCall:
             wakeAt = nil
+            #if DEBUG
+            if LabBay.isActive, let end = LabBay.endCall {
+                end()
+                return
+            }
+            #endif
             assistant.endConversation()
         }
     }
@@ -165,6 +203,9 @@ final class BayModeController {
             wakeToListeningSamples.append(Self.seconds(wakeAt.duration(to: .now)))
             self.wakeAt = nil
         }
+        #if DEBUG
+        if LabBay.isActive { return }   // the lab's scripted call reports its own start and release
+        #endif
         if audioBusy, !machine.callActive {
             send(.callStarted)
         } else if !audioBusy, machine.callActive {
