@@ -9,11 +9,13 @@ import SwiftUI
 /// - `-CARVISDesignLabHold YES` freezes the script there (the dial keeps moving).
 /// - `-CARVISDesignLabShow waiting` shows one dial state: standby, waiting, muted, paused, unavailable.
 /// - `-CARVISDesignLabSound NO` silences the tones (haptics stay).
+/// - `-CARVISDesignLabTour YES` morphs through every dial state the script does not reach.
 enum DesignLab {
     static var isRequested: Bool { UserDefaults.standard.bool(forKey: "CARVISDesignLab") }
     fileprivate static var startAt: Double { UserDefaults.standard.double(forKey: "CARVISDesignLabAt") }
     fileprivate static var hold: Bool { UserDefaults.standard.bool(forKey: "CARVISDesignLabHold") }
     fileprivate static var show: String? { UserDefaults.standard.string(forKey: "CARVISDesignLabShow") }
+    fileprivate static var tour: Bool { UserDefaults.standard.bool(forKey: "CARVISDesignLabTour") }
     fileprivate static var sound: Bool { UserDefaults.standard.object(forKey: "CARVISDesignLabSound") as? Bool ?? true }
 
     /// The dial states the script does not reach on its own, shown on request.
@@ -100,11 +102,26 @@ struct DesignLabView: View {
             if key == "muted" { muted = true }
             override = item.override
         }
+        if DesignLab.tour { Task { await tour() } }
         // The call opens from silence: the activation cue goes with the dial's bloom.
-        if DesignLab.startAt == 0 && override == nil { player.play(.activation) }
+        if DesignLab.startAt == 0 && override == nil && !DesignLab.tour { player.play(.activation) }
         while !Task.isCancelled {
             tick()
             try? await Task.sleep(for: .milliseconds(12))
+        }
+    }
+
+    /// Listening, then each showcase state in turn and back, 2.6 s apart: every morph between them.
+    private func tour() async {
+        clock.jump(to: (timeline.marks.first { $0.label == "Listening" }?.time ?? 0) + 0.1)
+        clock.freeze()
+        let order = ["muted", nil, "waiting", "paused", "unavailable", "standby", nil]
+        for key in order {
+            try? await Task.sleep(for: .seconds(2.6))
+            let item = key.flatMap { key in DesignLab.showcase.first { $0.key == key } }
+            muted = key == "muted"
+            if let cue = item?.cue { player.play(cue) }
+            withAnimation(.carvisCard) { override = item?.override }
         }
     }
 
