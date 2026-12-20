@@ -170,9 +170,15 @@ struct JobDetailView: View {
     @State private var model: JobDetailModel
     var openGarage: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(DictationController.self) private var dictation
     @State private var observationDraft = JobDraft()
     @State private var summaryDraft = JobDraft()
     @State private var finishing = false
+    /// This screen, for the dictation controller (only the screen on top may capture).
+    @State private var screenID = UUID()
+    /// What each field held when dictation started; dictated words are added after it.
+    @State private var observationBase = ""
+    @State private var summaryBase = ""
 
     init(store: JobStore, job: V1.Job, openGarage: @escaping () -> Void) {
         _model = State(initialValue: store.detail(for: job))
@@ -216,6 +222,29 @@ struct JobDetailView: View {
         .onChange(of: machine.done) { _, done in
             if done == .observationSent { observationDraft = JobDraft() }
             if done == .completed { summaryDraft = JobDraft(); finishing = false }
+        }
+        .onAppear { dictation.screenAppeared(screenID) }
+        .onDisappear { dictation.screenLeft(screenID) }
+        // Only the read-back waiting for confirmation may be confirmed by voice; sending or editing closes the window.
+        .onChange(of: machine.readBack, initial: true) { _, readBack in
+            if let readBack { dictation.readBackShown(readBack) } else { dictation.readBackHidden() }
+        }
+        .onChange(of: dictation.fill) { _, fill in
+            guard let fill else { return }
+            switch fill.target {
+            case .observation:
+                observationDraft = JobDraft(text: DictationText.merge(base: observationBase, heard: fill.text), source: .dictated)
+            case .summary:
+                summaryDraft = JobDraft(text: DictationText.merge(base: summaryBase, heard: fill.text), source: .dictated)
+            }
+        }
+        .onChange(of: dictation.confirmation) { _, confirmation in
+            // The same confirmation as the button, and only for the read-back still on screen.
+            guard let confirmation, confirmation.readBack == machine.readBack else { return }
+            switch confirmation.readBack.kind {
+            case .observation: Task { await model.confirmObservation() }
+            case .completion: Task { await model.confirmCompletion() }
+            }
         }
     }
 
@@ -282,7 +311,7 @@ struct JobDetailView: View {
                 }
                 Button("Finish job") { finishing = true }
                     .buttonStyle(.carvisSecondary)
-                    .disabled(machine.isSending)
+                    .disabled(machine.isSending || dictating(.observation))
             }
         }
     }
@@ -291,11 +320,15 @@ struct JobDetailView: View {
         VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
             JobSectionTitle(text: "New observation")
             JobTextEditor(title: "What did you find? For example: rear pads show wear.", draft: $observationDraft)
-            DraftInputNote(input: model.input, count: observationDraft.text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count,
+                .disabled(dictating(.observation))
+            DraftInputNote(source: observationDraft.source,
+                           count: observationDraft.text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count,
                            limit: JobText.observationLimit)
+            DictationControls(target: .observation) { observationBase = observationDraft.text }
             Button("Review observation") { _ = model.reviewObservation(observationDraft) }
                 .buttonStyle(.carvisPrimary)
-                .disabled(JobText.stored(observationDraft.text, limit: JobText.observationLimit) == nil || machine.isSending)
+                .disabled(JobText.stored(observationDraft.text, limit: JobText.observationLimit) == nil || machine.isSending
+                          || dictating(.observation))
         }
     }
 
@@ -309,6 +342,7 @@ struct JobDetailView: View {
             Button(machine.isSending ? "Sending…" : "Send to manager") { Task { await model.confirmObservation() } }
                 .buttonStyle(.carvisPrimary)
                 .disabled(machine.isSending)
+            if machine.readBack != nil { VoiceConfirmControl(action: "sends this observation") }
             Button("Edit observation") { model.cancelReview() }
                 .buttonStyle(.carvisSecondary)
                 .disabled(machine.isSending)
@@ -319,13 +353,16 @@ struct JobDetailView: View {
         VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
             JobSectionTitle(text: "Finish the job")
             JobTextEditor(title: "Completion summary (optional): what was done.", draft: $summaryDraft)
-            DraftInputNote(input: model.input, count: summaryDraft.text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count,
+                .disabled(dictating(.summary))
+            DraftInputNote(source: summaryDraft.source,
+                           count: summaryDraft.text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count,
                            limit: JobText.summaryLimit)
+            DictationControls(target: .summary) { summaryBase = summaryDraft.text }
             Button("Review completion") { _ = model.reviewCompletion(summaryDraft) }
                 .buttonStyle(.carvisPrimary)
                 .disabled(summaryDraft.text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count > JobText.summaryLimit
-                          || machine.isSending)
-            Button("Keep job open") { finishing = false }
+                          || machine.isSending || dictating(.summary))
+            Button("Keep job open") { dictation.stop(); finishing = false }
                 .buttonStyle(.carvisSecondary)
         }
     }
@@ -344,6 +381,7 @@ struct JobDetailView: View {
             Button(machine.isSending ? "Completing…" : "Confirm completion") { Task { await model.confirmCompletion() } }
                 .buttonStyle(.carvisPrimary)
                 .disabled(machine.isSending)
+            if machine.readBack != nil { VoiceConfirmControl(action: "completes this job") }
             Button("Keep job open") { model.cancelReview(); finishing = false }
                 .buttonStyle(.carvisSecondary)
                 .disabled(machine.isSending)
@@ -351,6 +389,9 @@ struct JobDetailView: View {
     }
 
     private var observations: [V1.Observation] { model.observations }
+
+    /// Dictation is starting, listening or finishing for this field: the field and its review wait for it.
+    private func dictating(_ target: DictationTarget) -> Bool { dictation.machine.purpose == .draft(target) }
 
     // T11 · Job complete
 
@@ -391,21 +432,114 @@ struct JobDetailView: View {
 
 // MARK: Small pieces
 
-/// Says how drafts are entered in this build: typing only. Voice drafting is not a control here, so nothing looks
-/// available that is not (M4-9b adds it).
+/// How the draft was entered, and its length. An edited dictated draft is typed again.
 private struct DraftInputNote: View {
-    let input: DraftInput
+    let source: DraftSource
     let count: Int
     let limit: Int
 
     var body: some View {
         HStack {
-            Text(input.source == .typed ? "Typed · Voice drafting is not available yet" : "")
+            Text(count == 0 ? "" : (source == .dictated ? "Dictated on this iPhone · Check it before you review" : "Typed"))
             Spacer()
             Text("\(count) / \(limit)").foregroundStyle(count > limit ? CarvisColor.red : CarvisColor.muted)
         }
         .font(CarvisFont.caption)
         .foregroundStyle(CarvisColor.muted)
+    }
+}
+
+/// Dictate into one draft field (on-device only), or the reason it is typing only. The listening state is always
+/// visible while the microphone is on.
+private struct DictationControls: View {
+    @Environment(DictationController.self) private var dictation
+    let target: DictationTarget
+    /// Called just before a start, so the screen can keep what the field already holds.
+    var willStart: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch dictation.state {
+            case .unavailable(let reason):
+                CarvisCard(title: "Voice drafting unavailable", detail: reason.message, status: "Typing only", tone: .neutral)
+                if reason.mayChange {
+                    Button("Try dictation again") { start() }.buttonStyle(.carvisSecondary)
+                }
+            case .requestingPermission(.draft(target)):
+                status("Starting the microphone…", systemImage: "mic")
+                Button("Stop", action: dictation.stop).buttonStyle(.carvisSecondary)
+            case .listening(.draft(target)):
+                status("Listening on this iPhone · Stops after \(Int(DictationMachine.draftLimit)) s", systemImage: "mic.fill")
+                Button("Done", action: dictation.stop).buttonStyle(.carvisPrimary)
+            case .finishing(.draft(target)):
+                status("Microphone off · Finishing the last words", systemImage: "mic.slash")
+            case .idle:
+                Button { start() } label: { Label("Dictate", systemImage: "mic") }
+                    .buttonStyle(.carvisSecondary)
+                    .accessibilityHint("Speak your note. It is recognized on this iPhone only and fills this field.")
+                if let refusal = dictation.machine.refusal, refusal != .noReadBack {
+                    note(refusal.message)
+                }
+                note("Recognized on this iPhone only. No audio or transcript leaves the phone; you review the text first.")
+            default:
+                EmptyView()
+            }
+        }
+        // The field is going away: its dictation stops with it.
+        .onDisappear { if dictation.machine.purpose == .draft(target) { dictation.stop() } }
+    }
+
+    private func start() {
+        willStart()
+        dictation.startDraft(target)
+    }
+
+    private func status(_ text: String, systemImage: String) -> some View {
+        Label(text, systemImage: systemImage)
+            .font(CarvisFont.detail)
+            .foregroundStyle(CarvisColor.green)
+            .accessibilityAddTraits(.updatesFrequently)
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(text).font(CarvisFont.caption).foregroundStyle(CarvisColor.muted).fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The voice confirmation window on a read-back: opened only by the technician, short, on-device, listening only for
+/// "confirm". The tap button above always works.
+private struct VoiceConfirmControl: View {
+    @Environment(DictationController.self) private var dictation
+    /// "sends this observation", "completes this job".
+    let action: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            switch dictation.state {
+            case .unavailable(let reason):
+                Text("Voice confirmation unavailable: \(reason.message) Tap to confirm.")
+                    .font(CarvisFont.caption).foregroundStyle(CarvisColor.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            case .requestingPermission(.confirm):
+                Label("Starting the microphone…", systemImage: "mic").font(CarvisFont.detail)
+            case .listening(.confirm):
+                Label("Listening for “confirm” · \(Int(DictationMachine.confirmWindow)) s", systemImage: "mic.fill")
+                    .font(CarvisFont.detail).foregroundStyle(CarvisColor.green)
+                    .accessibilityAddTraits(.updatesFrequently)
+                Text("Saying “confirm” \(action). Anything else does nothing.")
+                    .font(CarvisFont.caption).foregroundStyle(CarvisColor.muted)
+                Button("Stop listening", action: dictation.stop).buttonStyle(.carvisSecondary)
+            case .idle:
+                Button { dictation.openConfirmWindow() } label: { Label("Confirm by voice", systemImage: "mic") }
+                    .buttonStyle(.carvisSecondary)
+                    .accessibilityHint("Listens for a few seconds, on this iPhone only, for the word confirm.")
+                if let refusal = dictation.machine.refusal {
+                    Text(refusal.message).font(CarvisFont.caption).foregroundStyle(CarvisColor.muted)
+                }
+            default:
+                EmptyView()
+            }
+        }
     }
 }
 

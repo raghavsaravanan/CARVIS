@@ -974,9 +974,18 @@ jobs:
             ios/Carvis/Carvis/Backend/V1/V1Vehicles.swift \
             ios/Carvis/Carvis/Backend/V1/V1Jobs.swift \
             ios/Carvis/Carvis/Jobs/JobJourney.swift \
+            ios/Carvis/Carvis/Jobs/Dictation.swift \
             ios/Tests/JobTests.swift \
             -o /tmp/carvis-job-tests
           /tmp/carvis-job-tests
+
+      - name: Job dictation and the shared microphone
+        run: |
+          swiftc ios/Carvis/Carvis/Speech/MicrophoneClaims.swift \
+            ios/Carvis/Carvis/Jobs/Dictation.swift \
+            ios/Tests/DictationTests.swift \
+            -o /tmp/carvis-dictation-tests
+          /tmp/carvis-dictation-tests
 
       - name: Manager journey and onboarding demonstration
         run: |
@@ -985,6 +994,7 @@ jobs:
             ios/Carvis/Carvis/Backend/V1/V1Vehicles.swift \
             ios/Carvis/Carvis/Backend/V1/V1Jobs.swift \
             ios/Carvis/Carvis/Jobs/JobJourney.swift \
+            ios/Carvis/Carvis/Jobs/Dictation.swift \
             ios/Carvis/Carvis/Backend/V1/V1Manager.swift \
             ios/Carvis/Carvis/Views/Shell/ShellTabs.swift \
             ios/Carvis/Carvis/Manager/ManagerJourney.swift \

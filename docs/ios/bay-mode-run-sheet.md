@@ -104,6 +104,9 @@ Turn the harness off. Workspace (or Call tab) › **Enable Bay Mode** › **Enab
    shows Activating, the capture is released (indicator blinks off), and the existing call starts. After the call
    ends, standby returns. The harness's "Wake to listening" reads these activations.
 
+Bay Mode with job dictation (one microphone user at a time) is in the
+[job dictation run sheet](job-dictation-run-sheet.md), D5.
+
 ## Investigation: background and locked screen
 
 Foreground Bay Mode is the first implementation; background and locked-screen wake is the target experience. The
