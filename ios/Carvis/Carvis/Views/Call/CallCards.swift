@@ -449,10 +449,13 @@ struct StageRefusalCard: View {
                         .font(CarvisFont.heading(19, relativeTo: .title3))
                         .fixedSize(horizontal: false, vertical: true)
                     if !turn.question.isEmpty {
-                        Text(verbatim: turn.question)
-                            .font(CarvisFont.ui(13, weight: .medium, relativeTo: .footnote))
+                        // The question as asked, in quotes: context, not a link (C8).
+                        Text(verbatim: "\u{201C}\(turn.question)\u{201D}")
+                            .font(CarvisFont.ui(13, relativeTo: .footnote))
+                            .italic()
                             .foregroundStyle(CarvisColor.muted)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .accessibilityLabel("You asked: \(turn.question)")
                     }
                 }
                 Spacer(minLength: 0)

@@ -270,7 +270,7 @@ struct CallView: View {
                         .opacity(0.8)
                     Text(vehicleTitle)
                         .font(CarvisFont.heading(19, relativeTo: .title3))
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                         .minimumScaleFactor(0.8)
                     if vehicleConfirmed {
                         Image(systemName: "checkmark.seal.fill")
@@ -316,7 +316,7 @@ struct CallView: View {
     }
 
     private var vehicleTitle: String {
-        if let confirmed = answers?.vehicle { return confirmed.title }
+        if let confirmed = answers?.vehicle { return typeSize.isAccessibilitySize ? confirmed.shortTitle : confirmed.title }
         if let vehicle = assistant.vehicle { return vehicle.displayName }
         if answers?.garage.loaded == false { return " " }
         return "Choose a vehicle"
@@ -525,6 +525,9 @@ struct CallView: View {
                 .frame(minHeight: 48)
                 .background(Color.white.opacity(0.1), in: Capsule())
                 .contentShape(Capsule())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility1)
         }
         .buttonStyle(CallPillStyle())
         .disabled(answers?.vehicle == nil)

@@ -172,6 +172,11 @@ struct CallFeedTests {
         check(WorkContext.needsConfirmation(scheduled, activeVehicleID: "v2"), "choosing a job on another vehicle confirms it")
         check(!WorkContext.needsConfirmation(scheduled, activeVehicleID: "v1"), "same vehicle, nothing to do")
 
+        check(CallFeed.finalized("What's the torque on the front wheel") == "What's the torque on the front wheel?", "a question gets its mark")
+        check(CallFeed.finalized("How tight.") == "How tight.", "punctuation kept as transcribed")
+        check(CallFeed.finalized("Front left caliper seized") == "Front left caliper seized", "a statement stays a statement")
+        check(CallFeed.finalized("") == "", "empty")
+
         print("Call feed, value, transcript and work context checks passed: \(checks)")
     }
 }

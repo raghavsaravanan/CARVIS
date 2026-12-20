@@ -153,6 +153,7 @@ struct WorkspaceSwitcher: View {
             .font(CarvisFont.ui(15, weight: .semibold, relativeTo: .subheadline))
             .foregroundStyle(CarvisColor.muted)
             .lineLimit(1)
+            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
     }
 
     private func icon(_ workspace: V1.Workspace) -> String {

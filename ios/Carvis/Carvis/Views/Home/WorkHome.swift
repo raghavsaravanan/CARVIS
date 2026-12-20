@@ -13,7 +13,9 @@ struct WorkHome: View {
     let store: SessionStore
     var garage: GarageStore?
     var jobs: JobStore?
+    var history: HistoryStore?
     var openGarage: () -> Void = {}
+    var openHistory: () -> Void = {}
     var openProfile: () -> Void = {}
     /// A manager's way back to Manage shop; nil for everyone else.
     var switchView: (() -> Void)?
@@ -55,6 +57,12 @@ struct WorkHome: View {
             BayModeSetupSheet(simulated: store.selectedWorkspace?.simulated == true).environment(bay)
         }
         .onAppear { picked = UserDefaults.standard.string(forKey: pickKey) }
+        .task {
+            // The personal Home lists recent answers; History reads them once if it has not yet.
+            if store.selectedWorkspace?.kind == .personal, let history, !history.list.loaded, !history.list.loading {
+                await history.reload()
+            }
+        }
         .animation(.carvisStatus, value: bay.state)
         .modifier(RestoredMoment(restoredAt: store.restoredAt))
         #if DEBUG
@@ -247,7 +255,16 @@ struct WorkHome: View {
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(vehicle == nil ? CarvisColor.petrol : CarvisColor.muted)
                 Group {
-                    if let vehicle {
+                    if let vehicle, typeSize.isAccessibilitySize {
+                        // Large text: the short name, the RO under it, never a four-line capsule (H6).
+                        VStack(spacing: 1) {
+                            Text(vehicle.shortTitle).foregroundStyle(CarvisColor.text).lineLimit(1)
+                            if let reference = currentJob.flatMap(WorkContext.reference) {
+                                Text(reference).foregroundStyle(CarvisColor.muted).lineLimit(1)
+                            }
+                        }
+                        .padding(.vertical, 6)
+                    } else if let vehicle {
                         let reference = currentJob.flatMap(WorkContext.reference)
                         // One line when it fits; otherwise the vehicle over its repair order, never a mid-word wrap.
                         ViewThatFits(in: .horizontal) {
@@ -299,7 +316,7 @@ struct WorkHome: View {
                 HStack(spacing: 8) {
                     Image(systemName: "car.side.fill")
                         .font(.system(size: 14, weight: .semibold))
-                    Text(vehicle?.title ?? "Vehicle")
+                    Text((typeSize.isAccessibilitySize ? vehicle?.shortTitle : vehicle?.title) ?? "Vehicle")
                         .font(CarvisFont.ui(14, weight: .semibold, relativeTo: .subheadline))
                         .lineLimit(2)
                     if vehicle != nil {
@@ -438,6 +455,25 @@ struct WorkHome: View {
             .buttonStyle(.carvisRow)
             .padding(.top, CarvisSpace.m)
             .carvisArrival(2)
+        }
+        // The last questions asked about the car: the personal Home is never half empty (H4).
+        if let history, vehicle != nil {
+            let recent = Array(history.list.items.filter { $0.preview != nil }.prefix(3))
+            if !recent.isEmpty {
+                CarvisSectionHeader(title: "Recent")
+                    .carvisArrival(3)
+                VStack(spacing: 0) {
+                    ForEach(Array(recent.enumerated()), id: \.element.id) { index, item in
+                        Button(action: openHistory) {
+                            CarvisRow(icon: "text.bubble", title: item.preview ?? "",
+                                      detail: item.vehicle.title, accessory: .chevron,
+                                      divider: index < recent.count - 1)
+                        }
+                        .buttonStyle(.carvisRow)
+                        .carvisArrival(4 + index)
+                    }
+                }
+            }
         }
     }
 }

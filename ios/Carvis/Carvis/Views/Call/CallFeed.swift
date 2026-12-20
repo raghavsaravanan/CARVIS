@@ -73,7 +73,7 @@ nonisolated enum CallFeed {
                 last.value = AnswerValue.find(in: last.reply ?? "")
                 turns[turns.count - 1] = last
             } else {
-                turns.append(StageTurn(id: "voice-\(index)", origin: .voice, question: text, status: .asked))
+                turns.append(StageTurn(id: "voice-\(index)", origin: .voice, question: finalized(text), status: .asked))
             }
         }
         let heard = partial.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -81,6 +81,16 @@ nonisolated enum CallFeed {
             turns.append(StageTurn(id: "voice-\(lines.count)", origin: .voice, question: heard, status: .hearing))
         }
         return turns
+    }
+
+    /// A final spoken question as it reads on screen (C12): a transcript that ends without punctuation and opens like a
+    /// question gets its question mark back; anything else is shown exactly as transcribed.
+    static func finalized(_ text: String) -> String {
+        guard let last = text.last, !last.isPunctuation else { return text }
+        let first = text.split(separator: " ").first.map { $0.lowercased().trimmingCharacters(in: .punctuationCharacters) } ?? ""
+        let openers: Set<String> = ["what", "what's", "whats", "how", "where", "when", "why", "which", "who", "is", "are",
+                                    "does", "do", "can", "should", "will", "could", "would", "did", "was", "were"]
+        return openers.contains(first) ? text + "?" : text
     }
 
     /// The typed questions of this screen: every reply, then the question in flight or the one that failed.

@@ -184,7 +184,8 @@ struct ContentView: View {
                         requestedView: shellView, jobs: jobsTab, team: teamTab, call: shellCall,
                         callScreen: callScreen) {
             AccountWorkspaceHome(store: store, garage: garage, jobs: jobs, manager: manager, shellView: $shellView,
-                                 openGarage: { tab = .garage }, openJobs: { tab = .jobs }, linkedJob: $linkedJob)
+                                 openGarage: { tab = .garage }, openJobs: { tab = .jobs }, history: history,
+                                 openHistory: { tab = .history }, linkedJob: $linkedJob)
         }
         .environment(assistant)
         .environment(bay)

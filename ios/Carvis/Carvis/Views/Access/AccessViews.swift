@@ -965,6 +965,9 @@ struct AccountWorkspaceHome: View {
     var shellView: Binding<ShellView> = .constant(.myWork)
     var openGarage: () -> Void = {}
     var openJobs: () -> Void = {}
+    /// The personal Home's recent answers (H4) and the way to History.
+    var history: HistoryStore?
+    var openHistory: () -> Void = {}
     /// A job opened from a `carvis://job/<id>` link, pushed in this tab once it has been read.
     var linkedJob: Binding<V1.Job?> = .constant(nil)
     @State private var showProfile = false
@@ -1017,7 +1020,7 @@ struct AccountWorkspaceHome: View {
 
     private var workHome: some View {
         NavigationStack(path: $path) {
-            WorkHome(store: store, garage: garage, jobs: jobs, openGarage: openGarage,
+            WorkHome(store: store, garage: garage, jobs: jobs, history: history, openGarage: openGarage, openHistory: openHistory,
                      openProfile: { showProfile = true },
                      switchView: store.role == .manager ? { showSwitch = true } : nil, zoom: zoom)
             .task(id: garage.map(ObjectIdentifier.init)) {

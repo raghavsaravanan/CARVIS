@@ -47,6 +47,8 @@ nonisolated extension V1 {
 
         var isArchived: Bool { archivedAt != nil }
         var title: String { "\(year) \(make) \(model)" }
+        /// The model alone ("Sim One"), where the full title would truncate (accessibility sizes, C9 and H6).
+        var shortTitle: String { model }
 
         /// "2.0 L · FWD": known engine and drivetrain only, never a guess.
         var summary: String? {

@@ -144,22 +144,24 @@ private struct ActiveVehicleCard: View {
     let vehicle: V1.Vehicle
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top) {
-                CarGlyph(size: 58, active: true)
-                Spacer()
-                CarvisStatusChip(text: "Confirmed", icon: CarvisIcon.confirmed, tone: .positive)
+        // Icon and title on one line, the state beneath (R3): no big disc, no chip floating in a corner.
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 14) {
+                CarGlyph(size: 44, active: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("In your bay")
+                        .font(CarvisFont.ui(13, weight: .semibold, relativeTo: .footnote))
+                        .foregroundStyle(CarvisColor.muted)
+                    Text(vehicle.title)
+                        .font(CarvisFont.heading(22, relativeTo: .title2))
+                        .foregroundStyle(CarvisColor.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text("In your bay")
-                    .font(CarvisFont.ui(13, weight: .semibold, relativeTo: .footnote))
-                    .foregroundStyle(CarvisColor.muted)
-                Text(vehicle.title)
-                    .font(CarvisFont.heading(24, relativeTo: .title2))
-                    .foregroundStyle(CarvisColor.text)
-                    .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8) {
+                CarvisStatusChip(text: "Confirmed", icon: CarvisIcon.confirmed, tone: .positive)
                 if let summary = vehicle.summary {
-                    Text(summary).font(CarvisType.detail).foregroundStyle(CarvisColor.muted)
+                    Text(summary).font(CarvisType.detail).foregroundStyle(CarvisColor.muted).lineLimit(1)
                 }
             }
             if let vin = vehicle.vin {
@@ -672,22 +674,29 @@ struct ConfirmVehicleView: View {
                 CarvisScreenHeader(title: shown.title, subtitle: context.map { "For \($0)" } ?? "Is this the vehicle in your bay?")
             }
             .carvisArrival(0)
+            if let notice = store.notice {
+                GarageNotice(text: notice) { store.clearNotice() }
+            }
+            // The facts, then Edit on the same row grid, then the hold where the thumb is (R2).
+            VStack(spacing: 0) {
+                VehicleFacts(vehicle: shown)
+                if onConfirmed == nil {
+                    Button {
+                        path.append(.edit(EditStart(draft: DraftBox(draft: VehicleDraft(vehicle: shown)), editing: shown, warnings: [])))
+                    } label: {
+                        CarvisRow(icon: "pencil", title: "Edit details", accessory: .chevron, divider: false)
+                    }
+                    .buttonStyle(.carvisRow)
+                    .disabled(shown.isArchived || confirming)
+                }
+            }
+            .carvisArrival(1)
             HoldToConfirm(title: "Hold to confirm", busyTitle: "Confirming", doneTitle: "Confirmed",
                           busy: confirming, done: confirmed, action: { Task { await confirm() } })
                 .disabled(shown.isArchived)
                 .accessibilityIdentifier("garageConfirm")
-                .carvisArrival(1)
-            if let notice = store.notice {
-                GarageNotice(text: notice) { store.clearNotice() }
-            }
-            VehicleFacts(vehicle: shown)
+                .padding(.top, CarvisSpace.l)
                 .carvisArrival(2)
-            Button("Edit details") {
-                path.append(.edit(EditStart(draft: DraftBox(draft: VehicleDraft(vehicle: shown)), editing: shown, warnings: [])))
-            }
-            .buttonStyle(.carvisQuiet)
-            .disabled(shown.isArchived || confirming)
-            .opacity(onConfirmed == nil ? 1 : 0)
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
