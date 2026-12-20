@@ -464,7 +464,7 @@ struct NewManagerJobView: View {
                                         .font(.system(size: 22, weight: .light)).foregroundStyle(CarvisColor.muted)
                                         .frame(width: 32, height: 32)
                                 } else {
-                                    CarvisAvatar(name: choice.title, size: 32)
+                                    CarvisAvatar(name: choice.userID == store.userID ? store.greetingName : choice.title, size: 32)
                                 }
                                 Text(choice.title).font(CarvisType.headline).foregroundStyle(CarvisColor.text)
                                 Spacer()
@@ -645,7 +645,8 @@ struct ManagerJobDetailView: View {
                 Image(systemName: "person.crop.circle.badge.questionmark")
                     .font(.system(size: 19)).foregroundStyle(CarvisColor.muted).frame(width: 26)
             } else {
-                CarvisAvatar(name: name == "A technician" ? nil : name, size: 28).frame(width: 26)
+                CarvisAvatar(name: name == "A technician" ? nil : (name == "You" ? model.store.greetingName : name), size: 28)
+                    .frame(width: 26)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(CarvisType.headline).foregroundStyle(CarvisColor.text)
@@ -884,15 +885,18 @@ struct IntegrationsList: View {
         if let items {
             VStack(spacing: 0) {
                 ForEach(Array(items.items.enumerated()), id: \.element.id) { index, item in
-                    HStack(spacing: CarvisSpace.m) {
+                    // The status reads in full on its own line under the name: a trailing chip truncated it.
+                    HStack(alignment: .top, spacing: CarvisSpace.m) {
                         Image(systemName: icon(IntegrationCopy.category(item)))
                             .font(.system(size: 19)).foregroundStyle(CarvisColor.muted).frame(width: 26)
-                        VStack(alignment: .leading, spacing: 2) {
+                            .padding(.top, 2)
+                        VStack(alignment: .leading, spacing: 3) {
                             Text(IntegrationCopy.category(item)).font(CarvisType.headline)
+                                .fixedSize(horizontal: false, vertical: true)
                             Text(IntegrationCopy.name(item)).font(CarvisType.detail).foregroundStyle(CarvisColor.muted)
+                            CarvisStatusLine(text: IntegrationCopy.status(item), tone: IntegrationCopy.tone(item).tone)
                         }
-                        Spacer(minLength: 6)
-                        CarvisStatusChip(text: IntegrationCopy.status(item), tone: IntegrationCopy.tone(item).tone)
+                        Spacer(minLength: 0)
                     }
                     .padding(.vertical, 13)
                     .overlay(alignment: .bottom) {

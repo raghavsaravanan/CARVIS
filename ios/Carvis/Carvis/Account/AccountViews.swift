@@ -292,15 +292,15 @@ struct ShopOwnersView: View {
                     }
                 }
                 let eligible = model.others.filter { model.promotion.eligible($0) }
-                CarvisRowGroup(title: "Other members") {
+                CarvisRowGroup(title: "Others in the shop") {
                     if eligible.isEmpty {
                         CarvisRow(icon: "person.2.slash", title: "No other active member", divider: false)
                     }
                     ForEach(Array(eligible.enumerated()), id: \.element.id) { index, member in
                         OwnerRow(member: member, divider: index < eligible.count - 1) {
                             Button("Make owner") { model.choose(member) }
-                                .buttonStyle(.carvisQuiet)
-                                .tint(CarvisColor.petrol)
+                                .buttonStyle(.carvisOnVoice)
+                                .fixedSize()
                                 .disabled(model.promotion.isSending)
                                 .accessibilityLabel("Make \(member.name) an owner")
                         }
@@ -356,10 +356,13 @@ private struct OwnerRow<Trailing: View>: View {
             CarvisAvatar(name: TeamRoster.name(member), size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(TeamRoster.name(member)).font(CarvisType.headline).foregroundStyle(CarvisColor.text)
-                Text([WorkspaceRoleText.title(member.role), member.email].compactMap { $0 }.joined(separator: " · "))
-                    .font(CarvisType.detail)
-                    .foregroundStyle(CarvisColor.muted)
-                    .lineLimit(2)
+                if let email = member.email {
+                    Text(email)
+                        .font(CarvisType.detail)
+                        .foregroundStyle(CarvisColor.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
             }
             Spacer(minLength: CarvisSpace.xs)
             trailing()
