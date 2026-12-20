@@ -28,7 +28,6 @@ struct WorkHome: View {
     @State private var showPicker = false
     @State private var showBaySetup = false
     @State private var picked: String?
-    @State private var blooming = false
 
     var body: some View {
         CarvisScreen(simulated: store.selectedWorkspace?.simulated == true) {
@@ -56,23 +55,27 @@ struct WorkHome: View {
             BayModeSetupSheet(simulated: store.selectedWorkspace?.simulated == true).environment(bay)
         }
         .onAppear { picked = UserDefaults.standard.string(forKey: pickKey) }
+        .animation(.carvisStatus, value: bay.state)
+        .modifier(RestoredMoment(restoredAt: store.restoredAt))
         #if DEBUG
         .onAppear { if LabScreens.wants("baysetup-home") { showBaySetup = true } }
-        .task { await LabTour.tapDial(talk: dialTapped) }
+        .task { await LabTour.tapDial(talk: { labDialTap() }) }
         #endif
     }
 
     // MARK: Top bar
 
     private var topBar: some View {
-        HStack(spacing: 10) {
-            if let workspace = store.selectedWorkspace {
-                Label(WorkspaceCard.name(workspace), systemImage: workspace.kind == .personal ? CarvisIcon.personal : CarvisIcon.shop)
-                    .font(CarvisFont.ui(15, weight: .semibold, relativeTo: .subheadline))
-                    .foregroundStyle(CarvisColor.muted)
-                    .lineLimit(1)
-            }
+        HStack(spacing: 8) {
+            WorkspaceSwitcher(store: store)
             Spacer(minLength: 8)
+            if bay.state == .off && !assistant.isPhoneCallVisible {
+                // Bay Mode is a mode, not the main action: a quiet button beside the avatar. Once on, the Dial shows it.
+                TopBarIconButton(icon: CarvisIcon.bayMode, label: "Bay Mode") { showBaySetup = true }
+                    .accessibilityHint("Hands-free for this shift: say Hey CARVIS to start a call.")
+                    .accessibilityIdentifier("bayModeOpenSetup")
+                    .transition(.scale(scale: 0.8).combined(with: .opacity))
+            }
             Button(action: openProfile) { CarvisAvatar(name: personName, size: 40) }
                 .buttonStyle(.carvisObject)
                 .frame(minWidth: 44, minHeight: 44)
@@ -87,7 +90,6 @@ struct WorkHome: View {
     // MARK: The dial
 
     private var dialState: DialState {
-        if blooming { return .activating }
         if assistant.isPhoneCallVisible { return assistant.callDialState }
         if bay.isOn { return bay.machine.dialState ?? .standby }
         return reach.dialState ?? .ready
@@ -106,24 +108,11 @@ struct WorkHome: View {
         }
     }
 
-    private var dialSize: CGFloat { typeSize.isAccessibilitySize ? 150 : CarvisMetrics.dial }
+    private var dialSize: CGFloat { typeSize.isAccessibilitySize ? DialSize.compact : DialSize.hero }
 
     private var hero: some View {
         VStack(spacing: 0) {
-            Button(action: dialTapped) {
-                CarvisDial(state: dialState, tint: CarvisColor.petrol, size: CarvisMetrics.dial,
-                           disc: CarvisColor.accentSoft.opacity(0.55))
-                    .scaleEffect(dialSize / CarvisMetrics.dial)
-                    .frame(width: dialSize, height: dialSize)
-                    .dialFlightSlot(.hero)
-                    .padding(.vertical, 8)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(HomeDialStyle())
-            .disabled(!canTalk)
-            .accessibilityLabel(canTalk ? "Talk to CARVIS" : "CARVIS, \(dialState.title)")
-            .accessibilityHint(canTalk ? "Opens the call" : "")
-            .accessibilityIdentifier("carvisHomeDial")
+            TalkDial(state: dialState, size: dialSize, canTalk: canTalk, bayOwnsMic: bay.isOn)
             VStack(spacing: 4) {
                 Text(title)
                     .font(CarvisFont.heading(30, relativeTo: .title))
@@ -171,28 +160,14 @@ struct WorkHome: View {
         return true
     }
 
-    private func dialTapped() {
+    #if DEBUG
+    /// The lab's scripted tap: the same path as a finger on the Dial (flight, then the call).
+    private func labDialTap() {
         guard canTalk else { return }
-        if assistant.isPhoneCallVisible || bay.state == .inCall { talk(); return }
-        // The dial blooms where it is, the activation cue plays, then the Call tab takes over.
         MomentCues.play(.activation)
-        withAnimation(.carvisStep) { blooming = true }
-        if let flight, !reduceMotion, !bay.isOn {
-            // One Dial: it flies from here into the call stage under a petrol iris (`DialFlight`).
-            flight.launch { talk() }
-            Task { @MainActor in
-                try? await Task.sleep(for: .seconds(1.4))
-                blooming = false
-            }
-            return
-        }
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(reduceMotion ? 0.05 : 0.32))
-            talk()
-            try? await Task.sleep(for: .seconds(0.6))
-            blooming = false
-        }
+        if let flight, !reduceMotion, !bay.isOn { flight.launch { talk() } } else { talk() }
     }
+    #endif
 
     private var title: String {
         if assistant.isPhoneCallVisible { return "In a call" }
@@ -220,9 +195,7 @@ struct WorkHome: View {
         HStack(spacing: 8) {
             switch bay.state {
             case .off:
-                HomeChip(title: "Bay Mode", icon: CarvisIcon.bayMode) { showBaySetup = true }
-                    .accessibilityHint("Hands-free for this shift: say Hey CARVIS to start a call.")
-                    .accessibilityIdentifier("bayModeOpenSetup")
+                EmptyView()
             case .standby:
                 // The Dial shows it is listening (halo and sonar); one control is enough (H5).
                 HomeChip(title: "Pause", icon: "pause.fill", action: bay.pause)
@@ -586,18 +559,6 @@ private struct HomeChip: View {
         }
         .buttonStyle(.carvisObject)
         .transition(.scale(scale: 0.85).combined(with: .opacity))
-    }
-}
-
-/// The home dial as a button: it sinks under the finger and springs back with a firm tick.
-private struct HomeDialStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.94 : 1)
-            .animation(configuration.isPressed ? .carvisPress : .carvisRelease, value: configuration.isPressed)
-            .sensoryFeedback(.impact(weight: .medium, intensity: 0.8), trigger: configuration.isPressed) { _, new in new }
     }
 }
 

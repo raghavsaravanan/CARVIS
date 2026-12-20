@@ -65,7 +65,7 @@ struct AppShell<Workspace: View>: View {
             if !keyboardShown {
                 VStack(spacing: 0) {
                     if let call, selection != .call {
-                        MiniCallBar(model: call.model, levelSource: call.level, open: { select(.call) },
+                        MiniCallBar(model: call.model, levelSource: call.level, open: { openCall(call) },
                                     toggleMute: call.toggleMute, end: call.end)
                             // Clear of the Call disc that rises out of the bar.
                             .padding(.bottom, CallTabDisc.rise)
@@ -74,6 +74,7 @@ struct AppShell<Workspace: View>: View {
                     CarvisTabBar(tabs: tabs, selection: selection, call: call?.model, tap: tap)
                 }
                 .animation(reduceMotion ? .carvisFade : .carvisMiniBar, value: call != nil && selection != .call)
+                .environment(\.carvisDialFlight, flight)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
             }
         }
@@ -98,7 +99,18 @@ struct AppShell<Workspace: View>: View {
     }
 
     private func select(_ tab: ShellTab) {
+        // Leaving a live call: the stage closes into the mini bar's orb (one Dial, never redrawn). Reduce Motion fades.
+        if selection == .call, tab != .call, let call, !reduceMotion {
+            flight.dock(pose: call.model.muted ? .muted : call.model.state) { selection = tab }
+            return
+        }
         selection = tab
+    }
+
+    /// The mini bar's orb opens back into the call stage.
+    private func openCall(_ call: ShellCall) {
+        guard !reduceMotion else { select(.call); return }
+        flight.returnToCall(pose: call.model.muted ? .muted : call.model.state) { selection = .call }
     }
 
     private var localGarage: some View {

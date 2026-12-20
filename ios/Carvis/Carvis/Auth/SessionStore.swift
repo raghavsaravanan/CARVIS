@@ -50,6 +50,8 @@ final class SessionStore {
     /// Set while the account is being deleted (M4-7): the deletion status replaces every other screen until the user
     /// restores the account or signs out. Tokens are kept, because the three account routes still admit the user.
     private(set) var deletionStatus: DeletionStatusMachine?
+    /// When this device restored the account (P4): Home says "Restored" once, on its first appearance after it.
+    private(set) var restoredAt: Date?
 
     let client: V1Client
     let appleSignInEnabled: Bool
@@ -194,6 +196,7 @@ final class SessionStore {
         if selectedWorkspaceID != workspace.id { onSessionEnded?() }
         selectedWorkspaceID = workspace.id
         defaults.set(workspace.id, forKey: Self.selectionKey)
+        if let user = me?.id { defaults.set(workspace.id, forKey: WorkspaceMemory.key(userID: user)) }
         coverageAcknowledged = defaults.bool(forKey: coverageKey(workspace.id))
     }
 
@@ -310,6 +313,7 @@ final class SessionStore {
     func enterDeletion(_ deletion: V1.Deletion, asked: SessionStamp) {
         guard DeletionGate.enters(deletion, asked: asked, now: stamp) else { return }
         onSessionEnded?()
+        if let user = me?.id { defaults.removeObject(forKey: WorkspaceMemory.key(userID: user)) }
         me = nil
         workspaces = []
         selectedWorkspaceID = nil
@@ -330,6 +334,7 @@ final class SessionStore {
             guard stamp.admits(replyTo: asked), deletionStatus != nil else { return }
             status.restored()
             deletionStatus = nil
+            restoredAt = Date()
             phase = .loadingAccount
             await loadAccount()
         } catch {
@@ -384,11 +389,12 @@ final class SessionStore {
             guard stamp.admits(replyTo: asked) else { return }
             self.me = me
             workspaces = page.items
-            let saved = defaults.string(forKey: Self.selectionKey)
-            if let saved, let match = page.items.first(where: { $0.id == saved }) {
+            // The last workspace this user opened here opens again, while the server still lists it (A2).
+            let opening = WorkspaceMemory.opening(current: defaults.string(forKey: Self.selectionKey),
+                                                  remembered: defaults.string(forKey: WorkspaceMemory.key(userID: me.id)),
+                                                  listed: page.items.map(\.id))
+            if let opening, let match = page.items.first(where: { $0.id == opening }) {
                 select(match)
-            } else if page.items.count == 1, let only = page.items.first {
-                select(only)
             } else {
                 selectedWorkspaceID = nil
             }

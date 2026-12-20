@@ -86,7 +86,7 @@ struct CallView: View {
         .animation(.carvisSurface, value: scene.dark)
         .animation(reduceMotion ? .carvisFade : .carvisCard, value: scene.formKey)
         .animation(reduceMotion ? .carvisFade : .carvisCard, value: keyboardUp)
-        .preferredColorScheme(scene.dark ? .dark : .light)
+        .carvisPetrolSurface(scene.dark)
         .navigationDestination(for: SourceRoute.self) { route in
             SourceDetailView(evidence: route.evidence, simulated: route.simulated)
         }
@@ -256,7 +256,7 @@ struct CallView: View {
         case .off, .inCall, nil: break
         }
         if case .unavailable(let reason) = assistant.callDialState { return ("Call failed", reason) }
-        return ("Tap to talk", canType && answers?.vehicle != nil ? "or type a question" : nil)
+        return ("Tap to talk", nil)
     }
 
     // MARK: Header
@@ -289,7 +289,24 @@ struct CallView: View {
             .disabled(answers == nil || callVisible)
             .accessibilityHint("Opens Garage to change the vehicle")
             Spacer(minLength: 6)
-            if scene.callVisible { routeChip }
+            if scene.callVisible {
+                routeChip
+            } else if scene.bay == nil || scene.bay == .off {
+                // Bay Mode is a mode, not a way to talk: a quiet round button, as on Home.
+                Button { showBaySetup = true } label: {
+                    Image(systemName: CarvisIcon.bayMode)
+                        .font(.system(size: 17, weight: .medium))
+                        .frame(width: 40, height: 40)
+                        .background(Color.white.opacity(0.12), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(CallPillStyle())
+                .accessibilityLabel("Bay Mode")
+                .accessibilityHint("Hands-free: say Hey CARVIS to start a call.")
+                .accessibilityIdentifier("bayModeOpenSetupFromCall")
+                .transition(.opacity)
+            }
         }
         .foregroundStyle(scene.ink)
         .padding(.top, 6)
@@ -484,22 +501,36 @@ struct CallView: View {
         return false
     }
 
+    /// At rest the Dial is the way to talk; the only other action is typing, quiet and secondary. After a failed call,
+    /// Retry is the one primary.
+    @ViewBuilder
     private func idleControls(_ scene: Scene) -> some View {
-        HStack(spacing: 7) {
-            if canType {
-                CallPill(title: "Type", asset: "", systemImage: CarvisIcon.keyboard, action: compose)
-                    .disabled(answers?.vehicle == nil)
-                    .accessibilityHint("Ask CARVIS in writing about the confirmed vehicle.")
-                    .accessibilityIdentifier("carvisTypeQuestion")
-            }
-            CallPill(title: retryCall ? "Retry" : "Talk", asset: "", systemImage: retryCall ? CarvisIcon.retry : nil,
-                     kind: .primaryOnVoice, dialMark: !retryCall, action: dialTapped)
+        if retryCall {
+            CallPill(title: "Retry", asset: "", systemImage: CarvisIcon.retry, kind: .primaryOnVoice, action: dialTapped)
                 .disabled(answersBusy)
                 .accessibilityIdentifier("carvisPhoneCallAction")
-            CallPill(title: "Bay Mode", asset: "", systemImage: CarvisIcon.bayMode) { showBaySetup = true }
-                .accessibilityHint("Hands-free: say Hey CARVIS to start a call.")
-                .accessibilityIdentifier("bayModeOpenSetupFromCall")
+        } else if canType {
+            typeButton
         }
+    }
+
+    /// "Type a question": a quiet capsule under the stage, not a pill row.
+    private var typeButton: some View {
+        Button(action: compose) {
+            Label("Type a question", systemImage: CarvisIcon.keyboard)
+                .font(CarvisFont.ui(15, weight: .semibold, relativeTo: .subheadline))
+                .labelStyle(.titleAndIcon)
+                .foregroundStyle(CarvisColor.onVoice.opacity(0.9))
+                .padding(.horizontal, 18)
+                .frame(minHeight: 48)
+                .background(Color.white.opacity(0.1), in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(CallPillStyle())
+        .disabled(answers?.vehicle == nil)
+        .opacity(answers?.vehicle == nil ? 0.5 : 1)
+        .accessibilityHint("Ask CARVIS in writing about the confirmed vehicle.")
+        .accessibilityIdentifier("carvisTypeQuestion")
     }
 
     /// One row per Bay Mode state (V1 standby, V2 activating, V7 paused).
@@ -508,12 +539,7 @@ struct CallView: View {
         HStack(spacing: 7) {
             switch state {
             case .standby:
-                if canType {
-                    CallPill(title: "Type", asset: "", systemImage: CarvisIcon.keyboard, action: compose)
-                        .disabled(answers?.vehicle == nil)
-                }
-                CallPill(title: "Talk", asset: "", kind: .primaryOnVoice, dialMark: true, action: dialTapped)
-                    .accessibilityIdentifier("bayModeStartCallFromCall")
+                // The Dial says "Hey CARVIS · or tap the dial"; the row only pauses.
                 CallPill(title: "Pause", asset: "", systemImage: "pause.fill", action: bay.pause)
                     .accessibilityIdentifier("bayModePauseFromCall")
             case .activating:

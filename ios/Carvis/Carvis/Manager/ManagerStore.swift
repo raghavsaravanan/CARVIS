@@ -18,7 +18,7 @@ final class ManagerStore {
     private(set) var create = KeyedCreate<ManagerJobCreateBody, V1.Job>()
 
     let garage: GarageStore
-    @ObservationIgnored private let session: SessionStore
+    @ObservationIgnored let session: SessionStore
 
     init(session: SessionStore, garage: GarageStore) {
         self.session = session

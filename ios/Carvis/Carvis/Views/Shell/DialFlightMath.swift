@@ -19,4 +19,10 @@ enum DialFlightMath {
         return CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
                       width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
     }
+
+    /// Where the mini bar's 40 pt orb is expected before it has reported: on the left, just above the tab bar
+    /// (about 84 pt of bar, the Call disc's rise and the home indicator) and the bar's own padding.
+    static func predictedOrb(in screen: CGRect, size: CGFloat = 40) -> CGRect {
+        CGRect(x: screen.minX + 30, y: screen.maxY - 150 - size / 2, width: size, height: size)
+    }
 }

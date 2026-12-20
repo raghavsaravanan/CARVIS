@@ -29,6 +29,7 @@ struct MiniCallBar: View {
                     CarvisDial(state: model.muted ? .muted : model.state, tint: CarvisColor.onVoice, size: 40,
                                levelSource: levelSource, glyph: true)
                         .frame(width: 40, height: 40)
+                        .dialFlightSlot(.mini)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(model.muted ? "Muted" : model.title)
                             .font(CarvisFont.heading(17, relativeTo: .headline))

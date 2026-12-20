@@ -46,7 +46,7 @@ final class LabLiveCall {
                       override: muted ? .init(dial: .muted, title: "Muted", detail: "Your microphone is off") : nil,
                       muted: muted, route: "Headset", levelSource: level,
                       onMute: { [weak self] in self?.toggleMute() }, onEnd: { [weak self] in self?.end() })
-            .preferredColorScheme(.dark)
+            .carvisPetrolSurface()
     }
 
     /// Starts the call from its first second (connecting), as a tap or a wake would.

@@ -170,7 +170,8 @@ struct ContentView: View {
         .onChange(of: shellView) { _, _ in tab = .workspace }
         // "Hey CARVIS" opens the call where it happens: the dial blooms, then the Call tab's stage takes over.
         .onChange(of: bay.state == .activating) { _, waking in if waking { tab = .call } }
-        .preferredColorScheme(.light)
+        // Light time and signal on petrol (Call, the access moments, the Dial flight's iris), dark on paper.
+        .carvisStatusBarFollowsSurface()
     }
 
     private func signedInShell(_ store: SessionStore) -> some View {
