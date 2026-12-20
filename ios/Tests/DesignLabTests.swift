@@ -214,7 +214,7 @@ struct DesignLabTests {
               && Utterance.syllables(in: "metres.") >= 1, "syllables")
         // Forms: one shape per turn at a time, following the stage.
         var snapshot = LiveCallSnapshot(stage: .listening, turn: 0, heardWords: 0)
-        check(snapshot.form(of: 0) == .hidden, "no words, nothing drawn")
+        check(snapshot.form(of: 0) == .words, "the question's space is reserved before the first word")
         snapshot.heardWords = 2
         check(snapshot.form(of: 0) == .words, "words while listening")
         snapshot.stage = .checking

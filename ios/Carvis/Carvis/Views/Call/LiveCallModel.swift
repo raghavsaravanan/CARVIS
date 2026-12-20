@@ -72,7 +72,8 @@ struct LiveCallSnapshot: Equatable {
     func form(of turn: Int) -> TurnForm {
         if turn == self.turn {
             switch stage {
-            case .listening: return heardWords > 0 ? .words : .hidden
+            // The whole question is laid out from the start, so words appear without reflow.
+            case .listening: return .words
             case .checking: return .query
             case .speaking: return .answer
             case .connecting: return .hidden
