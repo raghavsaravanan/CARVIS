@@ -1,5 +1,11 @@
 # 06 — Vapi webhook authentication and call binding
 
+> **Legacy for future voice work.** [ADR-0013](../decisions/0013-voice-conversation-architecture.md) (accepted
+> by the owner on 2026-12-20) replaces the Vapi transport, call binding and the version 2 webhook for all future voice.
+> This document now describes the legacy path only: it stays in force for any
+> Vapi use until the cutover (roadmap 15, VC-13), and is kept for history after it. The migration plan is
+> [16-voice-migration.md](16-voice-migration.md). Nothing below is relaxed while Vapi remains in the tree.
+
 ## Principle
 
 Client-supplied call metadata (`vapi_call_id`, `metadata`, `variableValues`, anything the app sends

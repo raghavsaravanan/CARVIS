@@ -163,3 +163,17 @@ calls (without `bind_nonce_hash`), turns, evidence references and feedback (with
 security in one read-only snapshot. Not exported yet: shop work orders and observations (M4-8a; a later package). Not exported: a shop's vehicles, `webhook_events` and `idempotency_keys` (technical
 copies of calls, turns and requests that expire), and `audit_events` (no runtime role may read them). Rows in a workspace
 the caller no longer belongs to are not shown, as in history.
+
+## Proposed for voice (accepted ADR-0013; not built)
+
+[ADR-0013](../decisions/0013-voice-conversation-architecture.md) (accepted 2026-12-20) adds, when built, in one class B
+migration (roadmap 15, VC-4):
+- `voice_sessions`: one row per voice session, keyed by its call generation, holding only enumerations and keys (last
+  resolved subject, pending clarification, pending action proposal, the last six turn summaries, follow-up window
+  state). Owner-only row-level security as for `turns`; deleted when the session ends and at most 24 hours after its
+  last activity; deleted with the account; never exported (it holds no record the user created);
+- `turns.resolved_question` (the standalone question the Brain answered; text under the 90-day rule of ADR-0009) and
+  `turns.delivery` (complete, or interrupted with the segment reached and whether a warning went unheard), both in the
+  export.
+
+The vehicle stays the conversation's confirmed snapshot; nothing here can name or change it.

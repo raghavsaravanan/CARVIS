@@ -34,6 +34,9 @@ prevails.
   validation, withdrawal incident procedures and the real-evidence conditions (documented rights, a qualified reviewer).
   Recorder's detail, not the owner's words: the validation includes a test that late replies are discarded, and the incident
   procedures are tried out.
+  - **Note (owner, 2026-12-20):** accepting [ADR-0013](0013-voice-conversation-architecture.md), the owner decided that its
+    V-gate (roadmap 15, VC-12) replaces "live Vapi validation" here (gate G16). Every other condition stands, including the
+    test that late replies are discarded (ADR-0013 A13).
 - The acceptance authorizes no real source, no activation and no external action.
 - The three corrections of 16.1 after the reviewed revision 16 (one update per number in the register; `load` checks before it stores; one
   wording) had no design review of their own. Their implementation is independently reviewed and tested.

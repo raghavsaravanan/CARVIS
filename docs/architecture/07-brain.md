@@ -294,11 +294,48 @@ only from that snapshot, and the answer is released only if the call is still cu
 
 A deterministic compiler builds each answer from approved facts, units, conditions and citations
 into one versioned answer from which both the spoken and the displayed output derive. An LLM may
-interpret the question or phrase the delivery; it cannot override the gate or supply a critical
-value, unit, condition, step or refusal. Each answer records the exact source and record versions;
+classify the question's intent and slots for the resolver below; it never phrases, paraphrases, summarizes or generates
+the delivery of technical guidance (owner, 2026-12-20; [ADR-0013](../decisions/0013-voice-conversation-architecture.md)),
+and it cannot override the gate or supply a critical value, unit, condition, step or refusal. The compiled text is
+spoken verbatim through a pure, versioned spoken form. Each answer records the exact source and record versions;
 withdrawn evidence remains in history marked withdrawn and is never reused as active guidance.
 Source deletion and retention rights are respected; revocation metadata is kept without retaining
 restricted content.
+
+## Follow-up query resolution (ADR-0013, accepted 2026-12-20)
+
+Contextual follow-ups ("and the rear?") are a V1 requirement (CAR-022). They are resolved **before** the answer
+transaction, where protocol 13 §5 already places question understanding ("outside any database transaction"). The
+evidence rules do not change.
+
+**Inputs to the resolver** (all server-side, tenant-scoped):
+- the transcript of the utterance, after the inbound normalizer;
+- the model's structured intent: slot keys from the reviewed vocabulary, each marked as heard or inherited, with a
+  confidence;
+- the voice session's last resolved subject (slot keys) and pending clarification.
+
+**Contract.**
+1. The Brain receives one standalone question. A standalone utterance is passed as its transcript. An utterance with
+   inherited slots is passed as a deterministic rendering of the merged slots from the reviewed vocabulary; no model
+   writes it.
+2. Only subject slots are carried: component, position (axle, side), operation, property. **The vehicle is always the
+   conversation's confirmed snapshot**; neither the model nor the resolver can name, change or add a vehicle, variant
+   or configuration attribute. A heard attribute that differs from the snapshot goes to the existing vehicle-conflict
+   handling.
+3. The resolver never carries or adds a value, unit, condition, step or citation. It carries keys, not answers, and a
+   previous answer is never reused: every follow-up runs the full transaction.
+4. Every slot the model marks as heard must appear in the transcript through the reviewed term list; an inherited slot
+   must exist in the session context. Low confidence, more than one plausible carry-over, or a failed check gives a
+   clarification instead of a question.
+5. The Brain's own mapping, gate and refusals then decide exactly as for a typed question; if the resolved question
+   does not map, the Brain clarifies or refuses with its fixed text.
+6. The turn records the transcript and the resolved question, and the card shows which question was answered.
+
+**Additive compiler output.** The compiled text carries segment metadata: sentence boundaries, and which segments are
+warnings, cautions or conditions. It changes no text; it lets voice resume at a segment start and never let a warning
+go unheard silently (ADR-0013 §4). Resuming or repeating follows 13 §5 "Repeats": the stored text only if the new
+evaluation cites the same records, versions and digests and compiles the same text; otherwise the new refusal, or
+`unverified` if it would be another answer.
 
 ## Spoken-output integrity (V1 release gate)
 
@@ -308,7 +345,9 @@ including after interruption, retry and vehicle switch. A prompt instruction is 
 gate is validated against real spoken output on staging (B5, D-9; a live staging call still needs
 its own owner approval) and on physical devices (M5). If the voice provider cannot deliver
 controlled critical content reliably, CARVIS adds a controlled speech-delivery path or blocks
-technical voice release; verification is never relaxed.
+technical voice release; verification is never relaxed. ADR-0013 (accepted 2026-12-20) is that controlled path: signed speech
+tickets carrying the Brain's turn ID, a pure versioned spoken form with vendor normalization off, and the V-gate
+(roadmap 15, VC-12) as the live validation.
 
 ## Tests
 

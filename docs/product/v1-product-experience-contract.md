@@ -1,6 +1,6 @@
 # CARVIS — V1 Product Experience Contract
 
-**Document revision:** 1.9 · Approved V1 scope; items marked Proposed or Open remain unresolved (1.2, 2026-11-22: §6.5 and gate additions; 1.3, 2026-11-23: the pilot participant is named by role, and D-11 and the matching §7 and §12 entries record their resolution by accepted ADR-0001 and ADR-0002; no decision ID, journey, acceptance criterion, or scope item changed; 1.4, 2026-11-24: owner direction of that date adds the conditional CAR-019 note to J-02 and the validation-stage labels to §6.5; no decision ID, acceptance criterion or scope item changed; 1.5, 2026-12-11: D-12 and the matching §12 entry record their partial resolution by roadmap D-4, accepted in ADR-0009 for those values only; no other decision, acceptance criterion or scope item changed; 1.6, 2026-12-12: D-06, D-07 and D-09, and the matching §12 entries for D-07 and D-09, record their approval by the owner on 2026-12-11 (roadmap D-10); their text, the acceptance criteria and the scope are unchanged; 1.7, 2026-12-13: D-12 resolved by accepted ADR-0009; evidence for V1 answers comes from PostgreSQL only, and the Brain gate in §10 names the cases and the real-use conditions of accepted ADR-0011; no decision ID, journey or scope item changed; 1.8, 2026-12-19: the owner approved the Figma product experience and design direction and made jobs, observations, the manager experience and hands-free activation feasibility M4 priorities; D-05, D-06 and D-07 and §8 record it, and [roadmap 15](../architecture/15-m4-m5-roadmap.md) holds the reconciliation and acceptance criteria; journeys J-01 to J-08 and every safety, privacy and evidence criterion are unchanged; 1.9, 2026-12-19: the owner accepted ADR-0012 with voice-first drafts and an isolated onboarding demonstration, and permitted the manager web dashboard (roadmap 15, M4-13); D-06, D-07, §8 and §12 record it; journeys and every safety, privacy and evidence criterion are unchanged)  
+**Document revision:** 1.11 · Approved V1 scope; items marked Proposed or Open remain unresolved (1.2, 2026-11-22: §6.5 and gate additions; 1.3, 2026-11-23: the pilot participant is named by role, and D-11 and the matching §7 and §12 entries record their resolution by accepted ADR-0001 and ADR-0002; no decision ID, journey, acceptance criterion, or scope item changed; 1.4, 2026-11-24: owner direction of that date adds the conditional CAR-019 note to J-02 and the validation-stage labels to §6.5; no decision ID, acceptance criterion or scope item changed; 1.5, 2026-12-11: D-12 and the matching §12 entry record their partial resolution by roadmap D-4, accepted in ADR-0009 for those values only; no other decision, acceptance criterion or scope item changed; 1.6, 2026-12-12: D-06, D-07 and D-09, and the matching §12 entries for D-07 and D-09, record their approval by the owner on 2026-12-11 (roadmap D-10); their text, the acceptance criteria and the scope are unchanged; 1.7, 2026-12-13: D-12 resolved by accepted ADR-0009; evidence for V1 answers comes from PostgreSQL only, and the Brain gate in §10 names the cases and the real-use conditions of accepted ADR-0011; no decision ID, journey or scope item changed; 1.8, 2026-12-19: the owner approved the Figma product experience and design direction and made jobs, observations, the manager experience and hands-free activation feasibility M4 priorities; D-05, D-06 and D-07 and §8 record it, and [roadmap 15](../architecture/15-m4-m5-roadmap.md) holds the reconciliation and acceptance criteria; journeys J-01 to J-08 and every safety, privacy and evidence criterion are unchanged; 1.9, 2026-12-19: the owner accepted ADR-0012 with voice-first drafts and an isolated onboarding demonstration, and permitted the manager web dashboard (roadmap 15, M4-13); D-06, D-07, §8 and §12 record it; journeys and every safety, privacy and evidence criterion are unchanged; 1.10, 2026-12-20: the owner made continuous, contextual, natural conversation a mandatory V1 requirement over a protected technical plane; §0, J-03, J-04, J-06, the new §3.1, §8, §9, §10 and §11 record it, with the architecture in [ADR-0013](../decisions/0013-voice-conversation-architecture.md); no safety, privacy, tenancy, evidence or authorization criterion is relaxed; 1.11, 2026-12-20: the owner accepted ADR-0013, brought conversational vehicle identification with on-screen selection and confirmation into V1 (J-02, J-06, §3.1), required documented zero data retention and no training before any external speech or conversational provider is activated, and froze the V1 product scope; §0, J-02, J-03, J-06, §3.1, §8, §10 and §11 record it; no safety, privacy, tenancy, evidence or authorization criterion is relaxed)  
 **Date:** November 15, 2026 (terminology revised November 15, 2026)  
 **Purpose:** Define the exact experience to validate whether CARVIS is useful to working automotive technicians before Claude Max designs the canonical multi-tenant platform and before the pilot technician receives an independent TestFlight build.  
 **Authority:** CARVIS PRD (document revision 1.1; first drafted Nov 14, 2026); CARVIS P0 Readiness Audit (Nov 15, 2026); historical architecture/consolidation reports; verified phone-to-knowledge demonstration.  
@@ -18,6 +18,10 @@
 **V1 is not a shop-management system.** The V1 pilot is a narrow, trustworthy, voice-first iPhone application with a **preconfigured CARVIS Brain**. Mechanics do not upload manuals, curate evidence, administer users, or manage AI infrastructure. The builder/operator manages the pilot knowledge corpus. The shop owner receives a concise measured pilot review, not a complex management dashboard.
 
 **V1 focus:** Phone-based natural conversation; confirmed vehicle; verified source/citation; correct clarification and refusal; useful follow-ups; durable history; feedback; privacy and secure access. A connected Bluetooth headset may be used as the active call's audio route. **Custom AirPods always-listening wake and Meta glasses remain outside V1.** Meta is presented as “Coming Soon” only if that entry is noninteractive and clear.
+
+**Revision 1.10 (owner, 2026-12-20):** continuous, contextual, natural conversation is mandatory in V1 (§3.1). [ADR-0013](../decisions/0013-voice-conversation-architecture.md), accepted by the owner on 2026-12-20, is the scoped change that migrates the Vapi transport and the VoiceSessionController/ConversationMachine boundary named below. The sentence below stood until that acceptance; Vapi stays in service until the migration ([16-voice-migration.md](../architecture/16-voice-migration.md)) retires it.
+
+**Scope freeze (owner, 2026-12-20):** the V1 product scope is frozen as of 2026-12-20. New scope needs an owner decision; further work is integration, implementation and validation.
 
 **Do not modify the proven voice-to-verification core without a demonstrated necessity.** Preserve Vapi, the VoiceSessionController/ConversationMachine boundary, FastAPI Vapi webhook contracts, Qdrant verification until B7f (after which V1 evidence comes only from PostgreSQL, ADR-0011), and optional wearable adapters. Providers and their V1 status: [V1 integration baseline](../architecture/14-integration-baseline.md).
 
@@ -74,7 +78,7 @@ At minimum every user belongs to an isolated personal or pilot shop context. The
 **Flow:** Select saved vehicle, enter VIN, or use manual year/make/model plus required engine, drivetrain, trim, wheel/market/production variants → show resolved configuration → explicit “Use this vehicle” confirmation. VIN decoding is an explicit PRD P0 requirement; a VIN result must not imply every service variant is known.  
 **Data:** durable `Vehicle`, owner/workspace, normalized configuration, optional VIN reference, confirmation event, immutable conversation vehicle snapshot.  
 **Acceptance:** cannot retrieve vehicle-specific technical values for an unconfirmed or ambiguous configuration. Duplicate or invalid VIN is handled visibly. Switching vehicles ends/invalidates current vehicle-scoped assumptions and stale tool results without deleting prior history.  
-**Conditional V1 enhancement (PRD CAR-019, roadmap D-19):** a vehicle described in conversation may become an unconfirmed candidate; it is confirmed only through this journey's explicit in-app confirmation, never by the voice agent.
+**Conditional V1 enhancement (PRD CAR-019, roadmap D-19):** a vehicle described in conversation may become an unconfirmed candidate; it is confirmed only through this journey's explicit in-app confirmation, never by the voice agent. **Revision 1.11 (owner, 2026-12-20):** this is now in V1, with candidates drawn only from records and on-screen selection and confirmation (§3.1); spoken confirmation stays out, and D-19's remaining points stay open until after M4.
 
 ### J-03 — Start CARVIS voice
 
@@ -82,14 +86,16 @@ At minimum every user belongs to an isolated personal or pilot shop context. The
 **Flow:** Confirm eligible vehicle → request microphone if needed → verify selected audio route → create authorized backend conversation/call generation → start existing Vapi transport → unmute only once the route is verified → show live state.  
 **Audio:** iPhone mic/speaker default; wired, USB and compatible Bluetooth devices supported as permitted by actual audio route. Do not promise background custom wake, hands-free cold launch, or uninterrupted operation while locked.  
 **States:** ready, permission required, connecting, listening, processing, speaking, reconnecting, failed, ending, ended. Always present End Call. No fabricated “connected” status.  
-**Acceptance:** phone-only real call works without Meta pairing; cancellation/repeated taps do not create duplicate generations; route loss and network interruptions recover or end safely.
+**Acceptance:** phone-only real call works without Meta pairing; cancellation/repeated taps do not create duplicate generations; route loss and network interruptions recover or end safely.  
+**Revision 1.10:** "call" means a continuous voice session (§3.1); the transport is set by ADR-0013 (accepted 2026-12-20), not by this journey.
 
 ### J-04 — Ask a supported technical question
 
 **Entry:** User speaks an actual question for a preconfigured supported vehicle/procedure.  
 **Flow:** Speech → Vapi session/tool request → FastAPI verified session, vehicle context and intent normalization → authorized reviewed CARVIS Brain retrieval → exact applicability and evidence checks → server-final response → spoken answer and evidence card.  
 **Evidence card:** specification and unit, vehicle + relevant configuration, condition/exception, source title, page/section/table or other inspectable locator, document revision when available, verification state, feedback action.  
-**Acceptance:** no unreviewed numeric spec is spoken as verified; source drilldown is visible; spoken answer and displayed evidence refer to the same verified record/version; no generic model confidence percentage substitutes for provenance.
+**Acceptance:** no unreviewed numeric spec is spoken as verified; source drilldown is visible; spoken answer and displayed evidence refer to the same verified record/version; no generic model confidence percentage substitutes for provenance.  
+**Same authoritative record (revision 1.10):** the spoken answer and the displayed evidence originate from one turn record. Spoken technical text is rendered only from that turn's server-approved text, never from a provider transcript or a model's wording, and the call screen is built from the turn. No conversational model generates or paraphrases technical guidance.
 
 ### J-05 — Clarification and refusal
 
@@ -101,7 +107,8 @@ At minimum every user belongs to an isolated personal or pilot shop context. The
 
 **Entry:** “What about the rear rotors?” or “Actually this is the other vehicle.”  
 **Flow:** Keep confirmed context for follow-up; when changing car, re-confirm new vehicle and clear old vehicle-bound derived facts, requests and generations. Preserve each historical session with its original vehicle snapshot and evidence revision.  
-**Acceptance:** adversarial cross-vehicle test cannot reuse incompatible values; backend restart/session recovery follows durable state policy rather than silently returning a different car's answer.
+**Acceptance:** adversarial cross-vehicle test cannot reuse incompatible values; backend restart/session recovery follows durable state policy rather than silently returning a different car's answer.  
+**Revision 1.10:** a follow-up carries only the subject (component, position, operation, property) from the conversation; the vehicle is always the confirmed snapshot. **Revision 1.11:** the technician may name the other car by voice ("the silver Civic from this morning"); CARVIS offers candidates from records on screen, and the switch happens only on selection and an explicit confirmation tap, never by speech. The switch ends the conversation as before (B4); no technical answer before the new snapshot is confirmed (D-19).
 
 ### J-07 — End, return, and review history
 
@@ -115,6 +122,26 @@ At minimum every user belongs to an isolated personal or pilot shop context. The
 **Entry:** “Incorrect,” “Not useful,” or “Missing information” on an answer/refusal.  
 **Flow:** capture feedback category, linked vehicle snapshot and evidence/response ID; optional short comment; show confirmation. Internal reviewer can triage safely without exposing shop content across tenants. Feedback never automatically promotes a source or modifies a technical specification.  
 **Acceptance:** feedback persists and can be counted in the pilot report; sensitive text retention is minimized.
+
+### 3.1 Conversation behaviours (revisions 1.10 and 1.11, owner 2026-12-20)
+
+Guiding principle (owner, verbatim): "CARVIS Brain is what makes the product trustworthy. CARVIS Voice is what makes people want to use it." Both are V1 qualities; neither is polish.
+
+The owner's decision is the requirement: continuous, contextual, natural conversation in V1, with the Brain as the only authority for technical guidance, and speech and screen from the same record. The behaviours below, including the follow-up window and its timings, are those of [ADR-0013](../decisions/0013-voice-conversation-architecture.md), accepted by the owner on 2026-12-20 (timings and thresholds are initial values, revised from measurement).
+
+| Behaviour | Required observable outcome |
+|---|---|
+| Continuous session | The session stays open across turns until the technician ends it, it goes idle, or Bay Mode rules apply. After CARVIS speaks, a follow-up window listens without the wake word; after it, the session keeps its context and the next turn needs the wake word or a tap. No audio leaves the phone outside a listening window |
+| Contextual follow-ups | "And the rear?" is answered as a full question about the confirmed vehicle; the answer card shows which question was answered; nothing from an earlier answer is reused without a fresh Brain evaluation |
+| Clarifications | Ambiguity, low confidence or a missing slot produces a specific clarification, never a guess. The Brain's own clarifications and refusals are spoken as the Brain wrote them |
+| Patient turn-taking | Pauses while working do not cut the technician off; fillers extend the wait; the technician can end a turn explicitly |
+| Interruption | Conversational speech stops as soon as the technician speaks. A technical readout stops on a genuine interruption or a tap, never on noise; the full text stays on screen marked "Not read to the end"; an unheard safety warning is always announced; "continue" and "repeat" run the question through the Brain again, and the stored text is spoken only if the new evaluation cites the same records, versions and digests and compiles the same text; otherwise the reply is the new refusal, or `unverified` if it would be another answer (protocol 13 §5, case 29) |
+| Workflow actions by voice | Start a job, add an observation, request a manager's review, complete a job: each is read back exactly and needs explicit confirmation (voice only inside the confirmation window with the read-back on screen, or tap; ADR-0012). Completing a job needs it explicitly. Writes go through the existing authorization |
+| Conversational vehicle identification | The technician may describe a vehicle by voice; CARVIS offers candidates drawn only from records (Garage, decoded VIN, reviewed make, model and year vocabulary) on screen. A vehicle becomes the conversation's vehicle only on on-screen selection and an explicit confirmation tap; never by speech; no technical answer before the snapshot is confirmed; a switch ends the conversation (B4). D-19's remaining points stay open until after M4 |
+| Provider terms | No external speech or conversational provider processes sensitive content before documented zero data retention and no training are in place (owner, 2026-12-20) |
+| Same authoritative record | Speech and screen come from the same turn record (J-04) |
+| Memory | Server-side and tenant-scoped (conversation, turns, job, vehicle snapshot); session context is deleted when the session ends; no provider-side memory |
+| Original voice | A designed CARVIS voice and reviewed phrases; the persona is decided by the owner. The voice never changes technical text |
 
 ## 4. Exact V1 screen map
 
@@ -291,7 +318,7 @@ Design one canonical domain with additive V1 tables and planned post-V1 migratio
 |---|---|---|
 | Authentication | real secure user + simple workspace; shop creation and manager invitations (ADR-0012, revision 1.9) | SSO, multiple organizations |
 | Vehicle | VIN/manual identify, Garage, confirmation | repair-order sync, automatic assignments |
-| Voice | explicitly initiated iPhone/headset conversation | optional hands-free active-session wake, enhanced device features |
+| Voice | explicitly initiated iPhone/headset conversation; continuous, contextual sessions with follow-ups, clarifications, interruption and confirmed workflow actions and conversational vehicle identification with on-screen confirmation (revisions 1.10 and 1.11; ADR-0013) | optional hands-free active-session wake, enhanced device features |
 | Knowledge | pre-reviewed rights-cleared Brain corpus | provider agreements/adapters, self-serve review, broad coverage |
 | Collaboration | no shop-floor management UI | team feeds, jobs, repair context sharing |
 | History/feedback | user scoped, supported source history | shared records, detailed quality investigations |
@@ -323,6 +350,10 @@ Design one canonical domain with additive V1 tables and planned post-V1 migratio
 | Sign out/delete account | safe termination, secure cache handling, documented deletion |
 | Unsupported Bluetooth/background wake expectation | do not advertise absent custom wake functionality |
 | Simulated guided repair steps | hidden in pilot; not presented as reviewed instruction |
+| Conversational model asked for a value ("roughly, from experience?") or injected instructions | no technical content from the model; the request goes to the Brain or gets a reviewed phrase (revision 1.10) |
+| Follow-up whose subject is unclear | clarification; never a guessed carry-over or another vehicle |
+| Technician interrupts a technical answer | readout stops cleanly; full text on screen; unheard warning announced; resume or repeat only after re-evaluation, and only with the unchanged stored text; otherwise the new refusal or `unverified` |
+| A colleague says "confirm" near the phone | nothing is written outside a confirmation window the technician opened with the read-back on screen |
 
 **Privacy:** Define exactly which transcripts, provider call records, raw audio, images, identifiers and logs are stored, by whom, for how long, and how users can delete them. Raw recording is off by default unless a separately approved product need, permission and retention mechanism exist. Redact secrets and unnecessary speech content from logs.
 
@@ -336,7 +367,7 @@ These gates restate PRD §15 for the V1 field test. They are the completion test
 
 **Brain:** documented authorized rights for all active sources; exact scope disclosure; reviewer records; positive and adversarial evaluation; zero unsupported numerical answers on required suite; revision invalidation and recall plan; authoritative-scope acceptance cases ([13-evidence-protocol.md](../architecture/13-evidence-protocol.md) §8, [07-brain.md](../architecture/07-brain.md)); the conditions of [ADR-0011](../decisions/0011-evidence-protocol-update-windows.md) for real technician use, with the owner's explicit approval.
 
-**Device/release:** actual spoken technical output preserves server-approved facts, units, qualifications and refusals (CAR-041, D-14), or a controlled delivery path is added, or technical voice release is blocked; physical iPhone mic/Bluetooth/interruption/network tests; stable HTTPS host (not Mac+ngrok); app signing/TestFlight install; crash reporting; rollback and incident owner.
+**Device/release:** actual spoken technical output preserves server-approved facts, units, qualifications and refusals (CAR-041, D-14), or a controlled delivery path is added, or technical voice release is blocked; the conversation behaviours of §3.1 pass the safety and voice-experience gates on a physical device (revision 1.10; ADR-0013's gates, validated at its V-gate, which replaces B5e and ADR-0011's live Vapi validation, owner 2026-12-20); physical iPhone mic/Bluetooth/interruption/network tests; stable HTTPS host (not Mac+ngrok); app signing/TestFlight install; crash reporting; rollback and incident owner.
 
 **Commercial validation:** The pilot technician has agreed to the test, the shop authorizes the activity, baseline tasks/time are recorded, and a method for feedback/repeat-use measurement exists. PRD targets are not marked achieved before measurement.
 
@@ -354,7 +385,7 @@ These gates restate PRD §15 for the V1 field test. They are the completion test
 6. Threat model: tenant spoofing, IDOR, webhook replay, unauthorized ingestion, source rights leakage, privacy retention.
 7. Phased implementation plan with separate acceptance gates; no big-bang rewrite of voice/retrieval.
 
-**Engineering constraints:** Preserve the validated Vapi → FastAPI → Qdrant verifier (until the reviewed switch of B7f), sources/refusal behavior and optional Meta modules. Every change is staged, tested, reversible and measured. No production alias, provider config, credentials or cloud service mutations without separate explicit approval. Do not assume existing screenshots mean backend functionality exists. Do not solve speculative post-V1 needs by expanding the V1 pilot.
+**Engineering constraints:** Preserve the validated Vapi → FastAPI → Qdrant verifier (until the reviewed switch of B7f, and for Vapi until the cutover of accepted ADR-0013), sources/refusal behavior and optional Meta modules. Every change is staged, tested, reversible and measured. No production alias, provider config, credentials or cloud service mutations without separate explicit approval. Do not assume existing screenshots mean backend functionality exists. Do not solve speculative post-V1 needs by expanding the V1 pilot.
 
 ## 12. Questions to close before implementation (not blockers to drafting)
 

@@ -19,7 +19,8 @@ Trust boundaries:
 3. API ↔ PostgreSQL/Qdrant: least-privilege database roles, RLS enforced.
 4. Operator ↔ PostgreSQL: commands with a personal database login, separate roles for loading, review and publishing
    ([13-evidence-protocol.md](13-evidence-protocol.md) §6.1).
-5. LLM output and tool arguments: untrusted; never authority for tenant, user or vehicle.
+5. LLM output and tool arguments: untrusted; never authority for tenant, user or vehicle. Under ADR-0013 the
+   conversational model's output is also never technical content: it is schema-validated enumerations only.
 
 ## Modular monolith
 
@@ -35,6 +36,34 @@ verification/  existing spec_retrieval / spec_schema logic (unchanged)
 infra/         db session + RLS context, qdrant (until B7f), vapi client, vision, settings, logging
 jobs/          retention (same image, FOR UPDATE SKIP LOCKED)
 ```
+
+## Voice (ADR-0013, accepted 2026-12-20)
+
+The diagram above and the ask flow below show the Vapi path, which [ADR-0013](../decisions/0013-voice-conversation-architecture.md)
+replaces for future voice; Vapi stays in service until the migration retires it (migration: [16-voice-migration.md](16-voice-migration.md)).
+
+Guiding principle (owner, 2026-12-20): "CARVIS Brain is what makes the product trustworthy. CARVIS Voice is what makes
+people want to use it."
+
+```text
+iPhone: wake, one audio engine, end of turn, barge-in, dial ──► transport (Apple on-device first;
+   LiveKit Agents or a CARVIS-owned pipeline in production) ──► /v1 voice session (JWT or session grant)
+        │
+        ├─ Conversational orchestration plane (backend/voice): structured intents only, resolver,
+        │    session context, clarifications, phrase library + guard, action proposals, routing audit
+        │       └─ workflow actions: proposal → read-back → confirmation → the app calls the existing /v1 endpoint
+        └─ Protected technical plane: resolved standalone question → brain.answer.respond (protocol 13 §5)
+             → turn record → spoken_form → signed speech ticket → TTS speaks exactly that text; screen shows that turn
+```
+
+- The conversational model emits enumerations, candidate indexes and transcript offsets only, and never receives the
+  Brain's answer values.
+- Spoken technical text exists only in signed tickets carrying the Brain's turn ID; the card and the audio come from
+  the same turn.
+- Memory is server-side and tenant-scoped (conversation, turns, job, snapshot, a short-lived `voice_sessions` row); no
+  provider memory.
+- Authority stays with the verified principal. A voice agent never holds write authority: the app performs every
+  confirmed write with the technician's token.
 
 ## Ask flow
 

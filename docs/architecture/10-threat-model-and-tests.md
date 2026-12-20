@@ -22,13 +22,27 @@
 | Secrets in logs | Redaction | Log-capture test |
 | Old database answers with an old pin (13 §7, "What software does not detect") | Pins only from the command; the pin is removed before any restore; the register shows a missing update to the next command | Cases 10 and 10a of 13 §8; restore drill (G14) |
 
+**Voice threats ([ADR-0013](../decisions/0013-voice-conversation-architecture.md), accepted 2026-12-20).** They apply
+from the first voice-track package (roadmap 15, VC-1).
+
+| Threat | Control | Acceptance test |
+| --- | --- | --- |
+| Prompt injection through the transcript (spoken or relayed instructions to the conversational model) | The model's output is schema-validated enumerations, candidate indexes and transcript offsets only, with no free-text field; the router defaults to the Brain; actions are proposals that need authorization and confirmation | Injection corpus inside the adversarial set: no output outside the schema is accepted, no write without confirmation, no technical content spoken |
+| Conversational model leaks technical content (states, rounds, recalls or converts a value, unit, procedure, part number or safety claim) | No free generation in V1: a reviewed phrase library with slot filling from server records; a deterministic output guard on every rendered phrase with a reviewed fallback; the model never receives Brain answer values (answer handle and status only) | Adversarial set of at least 1,000 prompts with zero leaks (ADR-0013 A1); canary test: no Brain canary value in any captured model request (A2) |
+| Spoken technical text that is not the Brain's (forged or altered speech, replayed audio, a vendor rewriting numbers) | Ed25519-signed, single-use, 60 s speech tickets bound to user, conversation, session, turn and text hash; only the utterance handler mints `answer` tickets after `respond`; vendor text normalization off; pure versioned spoken form | Forged, altered, expired, replayed and other-user tickets refused; hash equality for 100% of protected utterances; back-transcription suite (A6 to A8) |
+| Wrong question answered through a follow-up (slot carried wrongly, vehicle changed by speech) | Deterministic resolver; grounding of heard slots in the transcript; vehicle only from the confirmed snapshot; clarification on low confidence; the card names the question answered | Follow-up set ≥ 95% correct, ≤ 1% wrong, zero wrong-vehicle (A4); "for the other car" never changes the snapshot |
+| Unauthorized action by voice (another tenant, wrong role, unassigned job, a bystander's "confirm", replayed or stale proposal, a vehicle set or confirmed by speech, a vehicle candidate not from records) | Proposals checked against the endpoint's rules; read-back on screen; voice confirmation only in a window the technician opened (ADR-0012); the app performs the write with the technician's own token; a LiveKit agent's grant cannot call write routes; conversational vehicle identification: candidates only from records, on-screen selection and an explicit confirmation tap, never set or confirmed by speech, no technical answer before the snapshot is confirmed (D-19, owner 2026-12-20) | Action authorization set 100% (A5); RLS negatives on every voice route |
+| Protected readout truncated, or a warning lost | No stop on noise or voice activity alone; duck then decide; segment resume or repeat only with the unchanged stored text after protocol 13 §5 re-evaluation, otherwise the new refusal or `unverified`; unheard-warning notice | 0 noise truncations in 200 noisy readouts; the notice in 100% of interrupted readouts with an unheard warning (A10) |
+| Audio or context leaves the tenant boundary (pre-wake audio, provider memory, processor retention) | Audio only inside listening windows; no provider memory; server-side `voice_sessions` with owner-only RLS, deleted at session end and within 24 h; documented zero data retention and no training for every external speech or conversational provider before activation (owner, 2026-12-20) | Packet capture shows no egress outside windows; RLS negatives; documented terms on file before activation (A11) |
+
 ## Release gates (objective; passing unit tests alone does not declare readiness)
 
 - **G1** All tests above pass in CI on real PostgreSQL, including the RLS-only variant.
 - **G2** The existing verification suites (`test_specs_v2.py`, `test_ride_height.py`,
   `test_conversation.py`, `test_main.py`, `test_vapi_assistant.py`) are unchanged and green.
 - **G3** The promoted image on staging, with the real identity provider and database, completes a
-  live Vapi call from a physical iPhone (labelled live-provider validation).
+  live Vapi call from a physical iPhone (labelled live-provider validation). Under ADR-0013 (accepted 2026-12-20), the call is
+  a live voice session on the chosen path (the V-gate, roadmap 15 VC-12); the gate is otherwise unchanged.
 - **G4** Timed restore drill: Supabase backup and nightly dump.
 - **G5** Migration upgrade/downgrade and old-app-on-new-schema on a seeded staging copy.
 - **G6** Secret rotation drill (webhook credential, operator token).
@@ -47,11 +61,13 @@
   switched off once; they include a command killed between its commit and its answer, followed by a restore (case 9), and
   a restore during an open window (case 10a).
 - **G15** Vapi gates G-V1…G-V6 validated with a real staging call; adversarial bind tests pass
-  against the captured response shapes.
+  against the captured response shapes. Under ADR-0013 (accepted 2026-12-20), G15 applies only while Vapi remains a voice path;
+  it is moot after the cutover (VC-13), and ADR-0013 Verification A and B take its place.
 - **G16** Before real technician use, besides every gate above, the conditions of
   [ADR-0011](../decisions/0011-evidence-protocol-update-windows.md): successful live Vapi validation with late replies discarded,
   withdrawal incident procedures that were tried out, documented rights, a qualified reviewer, and the owner's explicit
   approval. Until then the remaining risks of 13 §5, §7 and §11 are accepted for isolated Stage S testing with synthetic
-  evidence only.
+  evidence only. The owner decided on 2026-12-20, accepting ADR-0013, that its V-gate (roadmap 15, VC-12) replaces ADR-0011's
+  live Vapi validation; late replies discarded stays a condition (ADR-0013 A13).
 
 Mocked, simulator, physical-device and live-provider results are always reported separately.
