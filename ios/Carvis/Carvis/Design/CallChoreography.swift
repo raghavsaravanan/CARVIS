@@ -1,0 +1,89 @@
+import Foundation
+
+/// Every duration, curve and stagger of the live call in one place. SwiftUI animations are built
+/// from these numbers (`Animation.carvis…` in CallMotion.swift) so the motion is specified once.
+/// Pure Foundation so it is tested with `swiftc` (ios/Tests/DesignLabTests.swift).
+enum Choreography {
+    /// A spring as SwiftUI's `spring(duration:bounce:)` takes it: perceptual duration and bounce.
+    struct Spring: Equatable {
+        let duration: Double
+        let bounce: Double
+    }
+
+    /// Call stage changes: the dial resizing, the status line moving, cards reflowing.
+    static let stage = Spring(duration: 0.62, bounce: 0)
+    /// A card rising into place or morphing into its next form (query → answer → history chip).
+    static let card = Spring(duration: 0.58, bounce: 0.1)
+    /// An evidence step appearing or resolving.
+    static let step = Spring(duration: 0.42, bounce: 0.18)
+    /// One streamed word or character fading, rising and sharpening into place.
+    static let word = Spring(duration: 0.36, bounce: 0)
+    /// Press-down on a control: immediate and firm.
+    static let press = Spring(duration: 0.16, bounce: 0)
+    /// Release of a control: a small, satisfying return.
+    static let release = Spring(duration: 0.34, bounce: 0.32)
+    /// The voice surface turning from petrol to paper when a call ends (ease in-out, seconds).
+    static let surface: Double = 0.55
+
+    /// Delay between items entering together (evidence steps, summary rows), seconds.
+    static let stagger: Double = 0.07
+    /// Delay between characters of a revealed value ("100 N·m"), seconds.
+    static let characterStagger: Double = 0.045
+    /// How far streamed text rises and how blurred it starts, points.
+    static let wordRise: Double = 7
+    static let wordBlur: Double = 5
+    /// Pressed control scale.
+    static let pressedScale: Double = 0.94
+}
+
+/// Where the live call is. The lab drives this from a script; a future pass drives it from the
+/// conversation coordinator through `dialState`.
+enum CallStage: String, CaseIterable, Equatable {
+    case connecting, listening, checking, speaking, ending, ended
+
+    var dialState: DialState {
+        switch self {
+        case .connecting: .activating
+        case .listening: .listening
+        case .checking: .checking
+        case .speaking: .speaking
+        case .ending: .ending
+        case .ended: .ready
+        }
+    }
+
+    /// The petrol voice surface until the call has ended.
+    var usesVoiceSurface: Bool { self != .ended }
+
+    /// The dial's on-screen size: it gives way to the cards as the answer takes over (Figma 228 → 185 → 132).
+    func dialSize(hasHistory: Bool) -> Double {
+        switch self {
+        case .connecting: 228
+        case .listening: hasHistory ? 185 : 228
+        case .checking: 185
+        case .speaking: 132
+        case .ending: 185
+        case .ended: 150
+        }
+    }
+
+    /// Scale of the 42-point status title (Figma: 42 listening, 31 checking, 17 speaking).
+    var titleScale: Double {
+        switch self {
+        case .connecting, .listening, .ending, .ended: 1
+        case .checking: 0.74
+        case .speaking: 0.5
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .connecting: "Connecting"
+        case .listening: "Listening"
+        case .checking: "Checking"
+        case .speaking: "Speaking"
+        case .ending: "Ending call"
+        case .ended: "Call ended"
+        }
+    }
+}
