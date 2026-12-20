@@ -400,7 +400,8 @@ struct AccountWorkspaceHome: View {
         }
         .sheet(isPresented: $showProfile) { ProfileSheet(store: store) }
         .sheet(isPresented: $showSwitch) {
-            RoleSwitchSheet(shopName: store.selectedWorkspace?.name ?? "Shop", person: store.me?.displayName, view: shellView)
+            RoleSwitchSheet(shopName: store.selectedWorkspace?.name ?? "Shop", person: store.me?.displayName,
+                            simulated: store.selectedWorkspace?.simulated == true, view: shellView)
         }
     }
 

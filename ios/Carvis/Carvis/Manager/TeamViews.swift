@@ -15,7 +15,12 @@ struct TeamView: View {
             CarvisScreen(simulated: store.simulated) {
                 CarvisScreenHeader(title: "Team", subtitle: "\(store.shopName) · \(MemberRole.title(store.workspace?.role))")
                 if let label = store.kind.label { SimulatedDataLabel(text: label) }
-                membersSection
+                if !store.access.isManager {
+                    CarvisCard(title: "Team needs a shop", detail: ManagerUnavailable.team(store.kind),
+                               status: ManagerUnavailable.status(store.kind), tone: .neutral)
+                } else {
+                    membersSection
+                }
                 inviteSection
                 invitationsSection
                 CarvisCard(title: "Manage permissions",

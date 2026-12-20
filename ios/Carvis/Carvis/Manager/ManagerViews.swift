@@ -69,9 +69,11 @@ struct ManagerHomeView: View {
                                tone: .neutral) { chevron }
                 }
                 .buttonStyle(.plain)
-                Button(RoleSwitchCopy.title, action: switchView)
-                    .buttonStyle(.carvisSecondary)
-                    .accessibilityHint("Choose Manage shop or My work")
+                if store.access.canSwitchView {
+                    Button(RoleSwitchCopy.title, action: switchView)
+                        .buttonStyle(.carvisSecondary)
+                        .accessibilityHint("Choose Manage shop or My work")
+                }
             }
             .toolbar(.hidden, for: .navigationBar)
             .task { await store.reload() }
@@ -158,6 +160,10 @@ struct ManagerJobsTab: View {
         NavigationStack(path: $path) {
             CarvisScreen(simulated: store.simulated) {
                 CarvisScreenHeader(title: "Jobs", subtitle: "Every job in \(store.shopName)")
+                if !store.access.canManageJobs {
+                    CarvisCard(title: "Jobs need a shop", detail: ManagerUnavailable.jobs(store.kind),
+                               status: ManagerUnavailable.status(store.kind), tone: .neutral)
+                }
                 if let problem = store.problem {
                     ManagerProblemBanner(problem: problem,
                                          retry: problem.isRetryable ? { Task { await store.reload() } } : nil)
@@ -582,12 +588,13 @@ struct IntegrationsList: View {
 struct RoleSwitchSheet: View {
     let shopName: String
     let person: String?
+    var simulated = false
     @Binding var view: ShellView
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            CarvisScreen {
+            CarvisScreen(simulated: simulated) {
                 CarvisScreenHeader(title: RoleSwitchCopy.title, subtitle: [shopName, person].compactMap { $0 }.joined(separator: " · "))
                 option(.manageShop, RoleSwitchCopy.manageTitle, RoleSwitchCopy.manageDetail)
                 option(.myWork, RoleSwitchCopy.myWorkTitle, RoleSwitchCopy.myWorkDetail)
@@ -623,6 +630,11 @@ struct MyWorkJobsSection: View {
         let mine = MyWork.jobs(jobs.jobs, me: jobs.userID)
         VStack(alignment: .leading, spacing: CarvisMetrics.tightGap) {
             ManagerSectionTitle(text: "Your assigned jobs")
+            if !jobs.isShop {
+                CarvisCard(title: "Jobs need a shop",
+                           detail: "Jobs are kept in a shop workspace. Switch to your shop from Profile to see your work.",
+                           status: "Not available in a personal workspace", tone: .neutral)
+            }
             if let problem = jobs.problem {
                 Text(problem.message).font(CarvisFont.detail).foregroundStyle(CarvisColor.warning)
             }
@@ -637,8 +649,10 @@ struct MyWorkJobsSection: View {
                 }
                 .buttonStyle(.plain)
             }
-            Button(RoleSwitchCopy.title, action: switchView)
-                .buttonStyle(.carvisSecondary)
+            if jobs.isShop {
+                Button(RoleSwitchCopy.title, action: switchView)
+                    .buttonStyle(.carvisSecondary)
+            }
         }
         .task { await jobs.reload() }
     }

@@ -191,8 +191,27 @@ struct ManagerTests {
               "a member never gets the manager tabs, whatever view was asked for")
         check(ShellTab.tabs(role: .manager, view: .myWork) == [.workspace, .garage, .call, .history], "My work: technician tabs")
         check(ShellTab.effectiveView(role: .technician, requested: .manageShop) == .myWork, "a technician is always in My work")
-        check(RoleSwitchCopy.choices(for: .manager) == [.manageShop, .myWork], "a manager can switch")
-        check(RoleSwitchCopy.choices(for: .technician).isEmpty, "a technician has no switch")
+        let shopOwner = ManagerAccess(userID: "u", role: "owner", kind: .real)
+        let personalOwner = ManagerAccess(userID: "u", role: "owner", kind: .personal)
+        check(RoleSwitchCopy.choices(for: .manager, access: shopOwner) == [.manageShop, .myWork], "a manager can switch")
+        check(RoleSwitchCopy.choices(for: .technician, access: ManagerAccess(userID: "u", role: "member", kind: .real)).isEmpty,
+              "a technician has no switch")
+        check(RoleSwitchCopy.choices(for: .manager, access: personalOwner).isEmpty, "no switch where canSwitchView is false")
+
+        // A personal workspace: its membership role is always `owner`, but there is no shop to manage.
+        check(ShellRole(membershipRole: "owner", isShop: false) == .technician, "personal owner gets the technician shell")
+        check(ShellRole(membershipRole: "admin", isShop: false) == .technician, "never a manager outside a shop")
+        check(ShellRole(membershipRole: "owner", isShop: true) == .manager && ShellRole(membershipRole: "member", isShop: true) == .technician,
+              "shop roles unchanged")
+        for view in [ShellView.manageShop, .myWork] {
+            check(ShellTab.tabs(role: ShellRole(membershipRole: "owner", isShop: false), view: view) == [.workspace, .garage, .call, .history],
+                  "personal workspace: no Jobs or Team tab")
+        }
+        check(!personalOwner.canManageJobs && !personalOwner.canSwitchView && !personalOwner.canSeeIntegrations, "personal manages nothing")
+        check(ManagerUnavailable.status(.personal) == "Not available in a personal workspace", "personal copy restored")
+        check(ManagerUnavailable.jobs(.personal).contains("shop workspace") && ManagerUnavailable.team(.personal).contains("shop"),
+              "personal copy says why")
+        check(ManagerUnavailable.status(.real) == "Not available to your role", "a member is told it is the role")
         check(!RoleSwitchCopy.footer.lowercased().contains("permission"), "the switch claims no authority")
 
         let owner = ManagerAccess(userID: "u-owner", role: "owner", kind: .real)

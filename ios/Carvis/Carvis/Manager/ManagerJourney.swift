@@ -154,9 +154,9 @@ enum RoleSwitchCopy {
     static let myWorkDetail = "Voice, Garage and the jobs assigned to you."
     static let footer = "Your workspace, role and sign-in stay the same. Switching changes only what this iPhone shows."
 
-    /// The views a member can choose from; a technician has none to choose.
-    static func choices(for role: ShellRole) -> [ShellView] {
-        role == .manager ? [.manageShop, .myWork] : []
+    /// The views a member can choose from: only a manager of a shop has two; anyone else has none to choose.
+    static func choices(for role: ShellRole, access: ManagerAccess) -> [ShellView] {
+        role == .manager && access.canSwitchView ? [.manageShop, .myWork] : []
     }
 }
 
@@ -640,5 +640,22 @@ nonisolated enum MemberRole {
         case "admin": "Manager"
         default: "Technician"
         }
+    }
+}
+
+/// Copy for the manager tabs when there is nothing to manage (a personal workspace, or no manager role).
+nonisolated enum ManagerUnavailable {
+    static func jobs(_ kind: ShopKind) -> String {
+        kind == .personal ? "Jobs are kept in a shop workspace. Switch to your shop from Profile to see its jobs."
+                          : "Only an owner or manager of this shop sees all of its jobs."
+    }
+
+    static func team(_ kind: ShopKind) -> String {
+        kind == .personal ? "A team belongs to a shop. Your personal workspace has only you."
+                          : "Only an owner or manager of this shop sees its team and invitations."
+    }
+
+    static func status(_ kind: ShopKind) -> String {
+        kind == .personal ? "Not available in a personal workspace" : "Not available to your role"
     }
 }

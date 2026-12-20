@@ -75,7 +75,9 @@ final class SessionStore {
     }
 
     var selectedWorkspace: V1.Workspace? { workspaces.first { $0.id == selectedWorkspaceID } }
-    var role: ShellRole { ShellRole(membershipRole: selectedWorkspace?.role) }
+    var role: ShellRole {
+        ShellRole(membershipRole: selectedWorkspace?.role, isShop: selectedWorkspace?.kind == .shop)
+    }
     var needsWorkspaceChoice: Bool { phase == .signedIn && selectedWorkspace == nil }
     var needsCoverage: Bool { phase == .signedIn && selectedWorkspace != nil && !coverageAcknowledged }
     var isReady: Bool { phase == .signedIn && selectedWorkspace != nil && coverageAcknowledged }
