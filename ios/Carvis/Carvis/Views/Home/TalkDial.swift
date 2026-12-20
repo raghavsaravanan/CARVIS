@@ -66,6 +66,8 @@ enum DialSize {
     static let hero: CGFloat = CarvisMetrics.dial
     /// Beside content: dictation, the manager's Home, the call stage while a card is up, accessibility sizes.
     static let compact: CGFloat = 168
+    /// Under an answer on the call stage.
+    static let small: CGFloat = 120
     /// The Call tab disc and the mini call bar.
     static let glyph: CGFloat = 40
 }

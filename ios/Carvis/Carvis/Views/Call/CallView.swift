@@ -193,15 +193,15 @@ struct CallView: View {
         let dark = true
         var size: CGFloat
         switch form {
-        case .none: size = CarvisMetrics.dial
-        case .words: size = turns.count > 1 ? 185 : 228
-        case .thinking: size = 185
-        case .query: size = 160
-        case .answer, .refusal, .failure: size = 120
+        // The Dial's sizes (C11): hero at rest, compact beside a card, small under an answer.
+        case .none: size = DialSize.hero
+        case .words: size = turns.count > 1 ? DialSize.compact : DialSize.hero
+        case .thinking, .query: size = DialSize.compact
+        case .answer, .refusal, .failure: size = DialSize.small
         }
-        if visible, dial == .activating || dial == .ending { size = 228 }
+        if visible, dial == .activating || dial == .ending { size = DialSize.hero }
         if keyboardUp { size = min(size, 96) }
-        if typeSize.isAccessibilitySize { size = min(size, 150) }
+        if typeSize.isAccessibilitySize { size = min(size, DialSize.compact) }
         let words = words(dial: dial, form: form, bay: bayState, visible: visible)
         let scale: CGFloat = switch form {
         case .none, .words: 1
