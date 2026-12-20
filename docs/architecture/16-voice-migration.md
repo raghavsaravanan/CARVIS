@@ -1,0 +1,87 @@
+# 16 — Voice migration plan (ADR-0013)
+
+**Status:** proposed with [ADR-0013](../decisions/0013-voice-conversation-architecture.md) (amended 2026-12-20,
+awaiting the owner's final approval). Nothing here runs before the owner accepts the record. Under `AGENTS.md`
+"Protected boundaries", `/vapi-tool`, the Vapi transport and `VoiceSessionController`/`ConversationMachine` change only
+through this scoped migration.
+
+Based on the voice investigation of 2026-12-20 (its document 04, private workspace), amended for the owner's decision:
+a constrained conversational orchestration plane is part of V1, LiveKit is the leading production candidate, the
+CARVIS-owned pipeline is the comparator, the vendor-free Apple loop comes first, and the Vapi baseline arm is dropped.
+Line counts are from the audit at `5526652`; new sizes are estimates.
+
+## 1. Backend: kept, replaced, deleted
+
+| Component | Fate | When |
+| --- | --- | --- |
+| `brain/*` | **Kept.** Evidence rules unchanged. Additive: segment metadata on compiled text (sentence boundaries; warning, caution and condition kinds), class A | VC-3 |
+| `api_v1/questions.py` (typed path) | **Kept.** Its transaction is the core of every technical voice turn; the utterance handler wraps it, with no new transaction code | — |
+| `api_v1/conversations.py`, history, retention, `log_config.py` | **Kept** | — |
+| `conversation_store/store.py` | **Kept.** `vapi_call_id` and the lease SQL go dormant, then are dropped in the cleanup migration | VC-13 |
+| `vapi/question.py` (closed vocabulary, vehicle conflict) | **Kept**, moved to a provider-neutral module used by the resolver | VC-2 |
+| `db/context.py` `resolve_call` | Module kept; the Vapi lookup goes dormant | VC-13 |
+| **New** `backend/voice/`: intent schema and validator, fixture intent model, resolver, router, phrase library and guard, tickets, spoken form, normalizers, action proposals, routing audit | Add (≈ +1,200 to 1,600 lines) | VC-2 to VC-5 |
+| **New** routes: voice sessions, utterances, context, actions ([05](05-api-v1.md), proposed) | Add | VC-2, VC-4, VC-5 |
+| **New** `POST /v1/speech`, session grant | Add, production arm only | VC-11 |
+| **New** migration: `voice_sessions`, `turns.resolved_question`, `turns.delivery` | Add (class B) | VC-4 |
+| `vapi_assistant.py` + prompts | **Deleted** after cutover; persona lines seed the phrase library | VC-13 |
+| `vapi/client.py` (provider record check, purge delete) | **Deleted**; the account purge's Vapi delete is removed | VC-13 |
+| `vapi/ingress.py`, `vapi/recorder.py`, `webhook_auth.py`, `ops/staging/call_page*` | **Deleted** | VC-13 |
+| `api_v1/calls.py` bind | **Deleted** (the call row stays as the session's generation) | VC-13 |
+| `main.py` `/vapi-tool` | **Deleted** with the cutover | VC-13 |
+| **LiveKit agent** (arm B) | Prototype only until the owner chooses it: one Python worker, the `llm_node` calling the same `backend/voice/` policy through `/v1` with a session grant | VC-10 |
+
+## 2. iOS: kept, replaced, deleted
+
+| Component | Fate | When |
+| --- | --- | --- |
+| `ConversationMachine.swift` | **Phases kept.** Call events become session and turn events (listening, heard, thinking, speaking, ducked, stopped, follow-up window, idle). Dial mapping unchanged | VC-1 |
+| `VoiceSessionController.swift` | **Reworked**: no provider call, no bind; drives a `VoiceTurnEngine` | VC-1 |
+| `CarvisConversationCoordinator.swift` | Adapted (Vapi config load and the voice switch) | VC-1 |
+| `Speech/PhoneAudioRoute.swift` | **Replaced** by `VoiceAudioEngine`: one `.playAndRecord` + `.voiceChat` + HFP session, one engine with voice processing | VC-1 |
+| `BayMode/BayWakeListener.swift` | Moves onto the shared engine's tap; on-device and no-transcript rules kept | VC-1 |
+| `Speech/VoiceListener.swift`, dictation | Moved onto the shared engine through audio claims; ADR-0012 drafting rules kept | VC-5 |
+| `Speech/SpeechOutput.swift` (system TTS) | Development voice of the baseline; later the offline fallback | VC-1 |
+| `Views/Call/CallFeed.swift` | **Rebuilt from the turn record**; the provider-transcript value extraction is removed | VC-3, VC-6 |
+| `Speech/VapiAgent.swift`, Vapi and Daily packages | **Deleted** after cutover | VC-13 |
+| **New** `VoiceAudioEngine`, `STTStream` (Apple first), `SpeechPlayer` (cancel, duck), `CommandSpotter`, `ApprovedSpeech` (only from a verified ticket or bundled phrase) | Add (≈ +1,000 to 1,300 lines) | VC-1, VC-3 |
+
+## 3. Tests
+
+| Suite | Fate |
+| --- | --- |
+| Brain, store, typed path, B5a, B5b, retention, logging privacy, safety oracle, protocol 13 cases | **Untouched; the safety net** |
+| `test_b5c_call_bind.py`, `test_b5d_tool_webhook.py`, `test_vapi_assistant.py`, `test_webhook_auth.py`, `test_b10_*` | Retired at VC-13, **after porting any case not already covered** by the typed-path and B7e suites (repeats, read-back, freshness) |
+| New backend | Schema fuzzing; grounding negatives; resolver and follow-up set; router default-to-Brain; guard and phrase lint; canary leakage; adversarial leakage set (≥ 1,000); tickets (forged, altered, expired, replayed, other user, single producer); spoken form golden and round-trip; normalizer tables; action authorization set; row-level security negatives on every new route; routing audit completeness; logging allowlist |
+| iOS `VoiceSessionControllerTests`, `V1CallTests`, `ConversationMachineTests`, `BayModeTests`, `CallFeedTests` | Rewritten or adapted for session and turn events; the card is built from the turn |
+| New iOS | `ApprovedSpeech` construction; duck-then-decide and segment resume; unheard-warning notice; follow-up window and idle; audio-claim ordering; confirmation window; playback stops on End, sign-out and vehicle switch |
+
+## 4. B5, gates and B7f
+
+| Item | Disposition |
+| --- | --- |
+| B5a, B5b | **Kept** (provider-neutral, merged) |
+| B5c (bind, two provider checks) | **Superseded.** Dormant until cutover, then deleted. ADR-0005 is superseded for future voice on acceptance |
+| B5d (ingress v2) | **Superseded**; its semantics live in the typed path that the utterance handler wraps |
+| B5e | **Becomes the V-gate (VC-12)**: live validation of the new path on a device. Still the release gate; covers ADR-0013 Verification A and B, D-14 spoken-output integrity, audio stop on end, processor retention in writing |
+| G-V1 to G-V6, G15 | Moot on cutover; until then they apply to any Vapi use |
+| D-9 limits | Apply only to Vapi, which has no further evaluation arm |
+| D-14 | Unchanged in force; testable offline first (back-transcription), then on a device |
+| B7f | **Unaffected and off.** Every voice path calls the same `respond(..., pin=...)` |
+
+## 5. Phases
+
+| Phase | Packages ([15](15-m4-m5-roadmap.md) "Voice track") | Vendors | Exit |
+| --- | --- | --- | --- |
+| 0. Decide | VC-0: ADR-0013 and these documents | None | The owner accepts ADR-0013 |
+| 1. Integrated synthetic shop, vendor-free | VC-1 to VC-7 | **None** | The synthetic-shop scenario passes in the simulator; device run-sheet items on the owner's device with approval |
+| 2. Evaluation | VC-8 (Apple model, device), VC-9 (harness, corpus), VC-10 (LiveKit vs CARVIS pipeline, model and voice bake-off) | Free tiers only, **each sign-up approved by the owner**, $0 cap | The owner chooses the production arm, model and voice |
+| 3. Production voice | VC-11 | The chosen vendors, **activation approved by the owner** | ADR-0013 Verification A and B pass on a device |
+| 4. V-gate | VC-12 (was B5e) | Same | The owner's explicit yes (release gate) |
+| 5. Cleanup | VC-13 | — | Vapi removed; voice preservation and typed suites green |
+
+## 6. Rollback
+
+Until VC-13, the Vapi code stays dormant and the new routes sit behind a setting that is off by default outside local
+and authorized test environments. Reverting is switching it off and shipping the previous app voice switch. After
+VC-13, rollback restores the deleted modules from history.

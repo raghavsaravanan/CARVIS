@@ -56,6 +56,13 @@ Parallel: M3 corpus work after the B7 contract; iOS M4 consumes the contracts fr
 | B5d | `/vapi-tool` version 2 ([06](06-vapi-ingress.md) "Version 2 of the tool webhook"; no migration); repeats as in [13](13-evidence-protocol.md) §5 (its case 29) | Off everywhere until B5e; only automated tests run it |
 | B5e | Live validation (G-V1…G-V6, spoken output, audio cut-off), real fixtures, assistant configuration, activation | Only after the live validation |
 
+**ADR-0013 (proposed 2026-12-20, awaiting the owner's final approval).** On acceptance, B5a and B5b stay as they are.
+B5c and B5d are superseded: their code stays dormant and off until the voice cutover (roadmap 15, VC-13), then is
+deleted after any case their tests cover that the typed-path suites do not is ported. B5e becomes the **V-gate**
+(roadmap 15, VC-12): live device validation of the new voice path, still the release gate, with D-14 and the
+activation criteria below carried over (spoken values equal the approved text; audio stops when a session ends). G-V1
+to G-V6 and D-9's Vapi limits apply only to Vapi, which gets no further evaluation arm. B7f is unaffected.
+
 Owner, 2026-12-12: B5a to B5d may merge independently once each has met its mandatory reviews, tests, CI and security
 requirements. Provider-dependent functionality that has not been validated stays disabled and inaccessible outside the
 explicitly authorized test environment. B5e keeps the mandatory live validation before activation; no live call is

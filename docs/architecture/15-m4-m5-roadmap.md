@@ -5,6 +5,11 @@ Product scope lives in the [V1 contract](../product/v1-product-experience-contra
 records the owner's direction of 2026-12-19. This file holds the engineering sequence and the acceptance
 criteria for each package. The M2/M3 sequence and the owner decisions are in [12](12-m2-roadmap.md).
 
+**Amended 2026-12-20** for the owner's voice decision: continuous, contextual, natural conversation is a mandatory V1
+requirement. [ADR-0013](../decisions/0013-voice-conversation-architecture.md) (proposed, awaiting the owner's final
+approval) defines the architecture, and the **Voice track** below replaces the planned Vapi activation. M4-6, M4-11 and
+M4-12 are re-scoped as noted in their rows.
+
 ## Owner direction (2026-12-19, verbatim extract)
 
 > The CARVIS product experience and design direction are approved. […] Prioritize the following:
@@ -46,7 +51,8 @@ What follows from this:
 
 **Keeps, unchanged:**
 - every evidence, safety, privacy and tenant guarantee in `AGENTS.md`, ADR-0011 and protocol 13;
-- the protected boundaries (`/vapi-tool`, the Vapi transport, `VoiceSessionController`/`ConversationMachine`);
+- the protected boundaries (`/vapi-tool`, the Vapi transport, `VoiceSessionController`/`ConversationMachine`), until
+  ADR-0013, once accepted, migrates them through the Voice track;
 - the release gates (B7f activation, real evidence, live voice);
 - the no-paid-services rule until development is done.
 
@@ -148,7 +154,7 @@ thresholds, to be revised from measurements, not as permanent limits:
 - battery consumption;
 - audio interruptions: phone calls, Siri, other apps, alarms.
 
-Live Vapi testing keeps its separate authorization (B5e).
+Live voice testing keeps its separate authorization: the V-gate (VC-12, formerly B5e).
 
 ## M4 packages (serialized pull requests)
 
@@ -167,14 +173,57 @@ Classes as in [development-workflow](../development-workflow.md#risk-classes). *
 | M4-3 | iOS `/v1` client, Supabase email sign-in, Keychain, workspace picker, coverage disclosure | B | Restart keeps the session; sign-out clears protected caches and ends a call; 401 leads to sign-in or deletion status; no secret in the app |
 | M4-4 | iOS Garage: list, VIN decode, manual entry, confirm, archive and restore | C | Decode is a proposal only; confirm sends the version seen; every 409 is handled visibly |
 | M4-5 | Backend: typed question into the answer transaction (Stage S and fallback) | A | Same gate, oracle and refusals as the voice path; snapshot-bound; rate-limited; no legacy fallback |
-| M4-6 | iOS Call and answer: dial, `/v1` conversation, typed question, call start, bind and end behind the B5e switch, evidence card, source details, refusal reasons | A (client display of evidence) | The spoken and displayed answer are the same turn; simulated is always labelled; End Call always reachable; no automatic retry of call start |
+| M4-6 | iOS Call and answer: dial, `/v1` conversation, typed question, call start, bind and end behind the B5e switch, evidence card, source details, refusal reasons | A (client display of evidence) | The spoken and displayed answer are the same turn; simulated is always labelled; End Call always reachable; no automatic retry of call start. **Re-scoped by ADR-0013 (proposed):** the typed part (M4-6a) is merged; Vapi call start and bind drop out, and the voice call screen becomes VC-6 |
 | M4-7 | iOS History, feedback, account (export, deletion, restore, owner transfer) | C | Matches the frozen API; `text_available: false` shows neutral copy |
 | M4-8 | Backend: work orders (jobs), events, observations, invitations, shop creation (real and demonstration), completion summaries, integrations status (ADR-0012, accepted) | B | RLS and authorization negatives for every role; a technician sees only assigned jobs; a manager sees observations, never transcripts; invitation single-use, expiring, revocable, authenticated; synthetic shops isolated; migration up and down |
 | M4-9 | iOS mechanic job journey T00–T13, voice-first: a job draft the technician starts, voice-confirmed observations and completion summary (on-device drafting, exact read-back) | B (audio ownership, privacy) | Start requires a confirmed snapshot; nothing is stored without the technician's confirmation and no audio or transcript leaves the device; pure-state tests for drafting capture (foreground only, never while a call or `VoiceSessionController` holds audio, released before a call, typing fallback where on-device recognition is unsupported, voice confirmation only in its window); physical-device run-sheet items; completion needs explicit confirmation; sync shown as simulated or none, never claimed |
 | M4-10 | iOS manager mobile M01–M11 with the role switch, and the isolated onboarding demonstration (create a simulated shop, invite, accept) | C | Navigation follows the server role; no control a role cannot use; a demonstration shop is labelled simulated throughout and its invitations admit only to it |
-| M4-11 | Bay Mode and foreground wake word, with the feasibility harness | B (audio ownership, privacy) | Pure-state tests for the off, standby, activating, in-call, waiting and paused states and the hand-off to Vapi; no capture outside standby; device run sheet ready |
-| M4-12 | Legacy cutover (D-3, B9): the app uses `/v1` only; legacy routes closed | B | No legacy route reachable outside local; voice preservation tests green |
+| M4-11 | Bay Mode and foreground wake word, with the feasibility harness | B (audio ownership, privacy) | Pure-state tests for the off, standby, activating, in-call, waiting and paused states and the hand-off to Vapi; no capture outside standby; device run sheet ready. **Re-scoped by ADR-0013 (proposed):** the hand-off target becomes the voice session (VC-1, VC-4) on the shared audio engine; the run sheet is unchanged |
+| M4-12 | Legacy cutover (D-3, B9): the app uses `/v1` only; legacy routes closed | B | No legacy route reachable outside local; voice preservation tests green. **Re-scoped by ADR-0013 (proposed):** removing `/vapi-tool`, the Vapi assistant and the Vapi transport moves to VC-13, after the V-gate |
 | M4-13 | Manager web W01–W06 (permitted by the owner on 2026-12-19) | B | Same API and roles as iPhone; no secrets in links; job link opens the app after sign-in |
+
+## Voice track (ADR-0013, proposed; added 2026-12-20)
+
+Guiding principle (owner, 2026-12-20): "CARVIS Brain is what makes the product trustworthy. CARVIS Voice is what makes
+people want to use it." The track builds an **integrated, end-to-end synthetic shop voice experience first**, with no
+vendor, then puts the production evaluation and provider work behind the owner's approval. Architecture:
+[ADR-0013](../decisions/0013-voice-conversation-architecture.md); migration:
+[16-voice-migration.md](16-voice-migration.md). No package starts before the owner accepts ADR-0013 (VC-0 excepted).
+
+**Every package:**
+- keeps every evidence, tenancy, privacy and authorization rule;
+- makes no external call, sign-up, purchase, provider activation or paid commitment without the owner's explicit
+  approval;
+- reports mocked, simulator, device and live results separately.
+
+Every iOS package also follows the Figma requirement and the M4 iOS rules above. Sizes are engineer-weeks (ew),
+estimated. Gate IDs (A1 to A12, B1 to B6) are ADR-0013's Verification gates; thresholds are initial.
+
+### Phase 1: integrated synthetic shop, vendor-free
+
+| # | Package | Class | Size | Depends on | Acceptance criteria | Approval gates |
+| --- | --- | --- | --- | --- | --- | --- |
+| VC-0 | ADR-0013 (amended), PRD revision 1.6, contract revision 1.10, architecture and roadmap reconciliation, this track | C (ADR: one design review) | — | — | Docs checks green; the owner's final approval of ADR-0013 | The owner accepts ADR-0013 |
+| VC-1 | **Vendor-free Apple speech loop:** one shared audio session and engine with voice processing; Apple on-device recognition; patient end of turn (incomplete-utterance timeout, fillers, fragment merge, explicit end); Apple TTS development voice; earcons; device timestamps per turn; transcript into the existing typed transaction; Bay Mode hand-off to the session | B (audio ownership, privacy; protected boundary) | 3-4 | VC-0 accepted | Pure-state tests for the session and turn events; wake, dictation and session share one engine through claims; capture released on End, sign-out and interruption; no audio egress (none exists in this arm); end-of-turn timings configurable and logged per turn (B2 is measured in VC-7 and VC-9) | Device runs on the owner's iPhone |
+| VC-2 | **Orchestration plane with fixture intents:** strict intent schema and validator (M1); deterministic fixture intent model; router defaulting to the Brain; reviewed phrase library with slot filling and the output guard (M5); routing audit events (M8); voice-session and utterance routes (proposed in [05](05-api-v1.md)) behind a setting that is off by default | A (routes into the answer path) | 2-2.5 | VC-0 | Schema fuzzing; 100% of invalid outputs fall back; guard table tests; phrase lint; router defaults to the Brain; one audit event per utterance, without text; row-level security negatives on the new routes; safety oracle green | None |
+| VC-3 | **Protected technical path:** `spoken_form` and normalizers; Ed25519 speech tickets (M6); compiler segment metadata; iOS `ApprovedSpeech`; call feed built from the turn record (M7); protected-readout interruption (duck then decide, segment resume, unheard-warning notice) | A | 2-2.5 | VC-1, VC-2 | A6, A8 and A9 in automated tests; A10's notice rule in pure-state tests; forged, altered, expired, replayed and other-user tickets refused; no other producer of `answer` tickets; "continue" and "repeat" follow protocol 13 §5 | None |
+| VC-4 | **Continuous sessions and contextual memory:** `voice_sessions` migration and `turns.resolved_question` and `delivery`; follow-up resolver (M2) with grounding and clarification; the card names the question answered (M3); follow-up window, idle and Bay Mode rules; canary isolation (M4) | A (resolver), B (migration) | 2-2.5 | VC-2, VC-3 | Follow-up set ≥ 95% correct, ≤ 1% wrong, zero wrong-vehicle (A4) on fixtures; A2 canary test green; migration up and down; owner-only row-level security; session context deleted at session end and within 24 h; the export carries the new turn fields | None |
+| VC-5 | **Workflow actions by voice:** action proposals; read-back tickets; confirmation window as in ADR-0012; the app performs writes through the existing job and observation endpoints with its own token; draft bodies are on-device transcript spans; vehicle switch confirmed by tap (D-19) | B | 1.5-2 | VC-4, M4-8, M4-9 | Action authorization set 100% (A5); no write without confirmation; drafts never stored on the server; a manager never sees a draft; completion requires `confirmed: true` | None |
+| VC-6 | **Redesigned call screen bound to the turn record** (Figma P07, V1–V8, T13): dial states for listening, thinking, speaking, ducked, stopped and the follow-up window; evidence card with "Answered: …"; "Not read to the end" and the warning banner; action read-back sheet; session context strip (vehicle, job, subject) | A (client display of evidence) | 2 | VC-3, VC-4, VC-5 | Screenshot review against Figma; card and audio from one `turn_id`; simulated always labelled; End always reachable; reduced motion and VoiceOver | None |
+| VC-7 | **The whole loop in the synthetic shop:** scripted multi-turn scenarios over the Stage S shop (question, follow-up, clarification, interruption, observation, review request, completion); the intent set (≥ 500), follow-up set, adversarial leakage set (≥ 1,000) and action authorization set committed as synthetic fixtures; a simulator run and a device run sheet that measures B1 to B3 and B6 on the baseline | A | 1-1.5 | VC-1 to VC-6 | A1 to A5 and A9 green against the fixture model; B4 scripted sessions ≥ 90% in the simulator; device run sheet written | Device runs on the owner's iPhone |
+
+### Phase 2 onward: evaluation and production, behind the owner's approval
+
+| # | Package | Class | Size | Depends on | Acceptance criteria | Approval gates |
+| --- | --- | --- | --- | --- | --- | --- |
+| VC-8 | **Apple Foundation Models as the vendor-free intent and slot model** (needs verification): device support, guided-generation conformance, accuracy against the fixture grammar, latency, guardrail false refusals | A | 1 | VC-7 | ADR-0013's kill criterion applied; its output only ever a device proposal that the server validates | Device runs |
+| VC-9 | **Evaluation harness and corpus:** replay harness, acoustic rig plan, pause corpus, noise corpus, automotive terms; consented synthetic recordings kept outside the repository | C | 1-1.5 | VC-7 | The harness reproduces the B1 to B3 measurements on the baseline arm | Recording sessions and consent |
+| VC-10 | **LiveKit Agents against the CARVIS-owned pipeline**, both on the same orchestration plane, plus the production conversational-model and voice bake-offs (A1, A7, B1 to B5, including the voice preference test) | A (agent routing), B (session grant) | 3-4 | VC-9 | ADR-0013's decision rule applied; results reported per arm; the owner chooses | **Each sign-up** (LiveKit Build, STT, TTS, model vendors), free tiers only, $0 cap; any spend; any live session |
+| VC-11 | **Production voice:** the chosen transport and STT; the designed original CARVIS voice; the chosen model; `POST /v1/speech` and the session grant; processor terms and the D-4 reconciliation | A, B | 3-4 | VC-10 | ADR-0013 Verification A and B on a device | **Provider activation, the voice licence and any paid plan** |
+| VC-12 | **V-gate (formerly B5e):** live device validation of the new path; D-14 evidence; audio stops on end; processor retention verified in writing | A | 1-1.5 | VC-11 | All of ADR-0013 Verification A and B | **The owner's explicit yes (release gate)**; live sessions |
+| VC-13 | **Cutover cleanup:** delete the Vapi assistant, ingress, bind, client, webhook authentication, `/vapi-tool`, and the Vapi and Daily packages; drop dormant columns; port uncovered test cases first | B | 1 | VC-12 | Voice preservation and typed suites green; no Vapi reference outside history | **The owner approves the cutover** |
+
+Phase 1 is about 13.5-16.5 ew; the gated phases add about 10-13 ew.
 
 ## M5: deployment and TestFlight validation
 
@@ -191,7 +240,7 @@ Classes as in [development-workflow](../development-workflow.md#risk-classes). *
 - the real corpus and its qualified reviewer (decision 11).
 
 **Release gates** (two reviewers, one adversarial, live validation, owner's explicit yes):
-- B5e live Vapi;
+- the V-gate (VC-12, formerly B5e live Vapi), under ADR-0013 once accepted;
 - B7f activation;
 - real evidence;
 - the background-wake experiment, if it is to ship.

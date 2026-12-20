@@ -2,7 +2,7 @@
 ## Product Requirements Document
 **Conversational Automotive Repair & Visual Intelligence System**
 
-**Document revision:** 1.5 — Draft for Review (revision 1.0: November 14, 2026)
+**Document revision:** 1.6 — Draft for Review (revision 1.0: November 14, 2026)
 **Date:** November 14, 2026 · terminology revised November 15, 2026
 **Product stage:** Hackathon prototype → Field-testable product
 **V1:** The first complete field-testable CARVIS release — iOS / Audio-First / TestFlight
@@ -18,6 +18,8 @@
 **Revision 1.4** (December 11, 2026) marks the §18 audio/transcript retention decision partly resolved by the owner's roadmap D-4 decision of that date (ADR-0009 accepted for those values at that time; its other defaults followed on 2026-12-13). All requirement IDs, priorities, acceptance criteria, and scope are unchanged.
 
 **Revision 1.5** (December 19, 2026) records the owner's approval of the Figma product experience: four principal tabs with Profile in Workspace (§9.1), and jobs, technician observations, a role-aware manager view and foreground hands-free activation brought into V1 from §6.2 and §8 boundaries, first on isolated synthetic shops. The V1 contract (revision 1.8) and [roadmap 15](architecture/15-m4-m5-roadmap.md) hold the detail. Safety, privacy, evidence and release criteria (§12, §15) are unchanged.
+
+**Revision 1.6** (December 20, 2026) records the owner's voice decision of that date: continuous, contextual, natural conversation is a mandatory V1 requirement, over a protected technical plane in which the Brain is the only source of technical guidance (§8.3, §11.1, §15.1). The architecture is [ADR-0013](decisions/0013-voice-conversation-architecture.md) (proposed, awaiting the owner's final approval). Existing requirement IDs and priorities are unchanged; acceptance criteria are added to CAR-020 to CAR-024, and no safety, privacy, evidence or release criterion is relaxed.
 
 ---
 
@@ -445,6 +447,30 @@ The primary workflow must function without Meta glasses.
 
 The application must not promise continuous background listening or locked-phone wake-word support unless those behaviors are independently implemented and validated.
 
+### 8.3.1 Continuous contextual conversation (owner, December 20, 2026; revision 1.6)
+
+**Guiding principle (owner, verbatim):**
+
+> CARVIS Brain is what makes the product trustworthy. CARVIS Voice is what makes people want to use it.
+
+The Brain is the trust boundary and is never relaxed. Voice is a primary product quality held to an equally high bar: responsiveness, patient turn-taking, natural interruption, continuous contextual conversation, personality and a designed, original CARVIS voice.
+
+Continuous, contextual, natural conversation is **mandatory in V1**, not a later enhancement. It is delivered by two planes ([ADR-0013](decisions/0013-voice-conversation-architecture.md)):
+
+- **A conversational orchestration plane** recognizes intent, resolves contextual follow-ups ("and the rear?"), holds vehicle, job and conversation context, asks clarifications, manages turns and small talk, and proposes authorized workflow actions (start a job, add an observation, request a review, complete a job, switch vehicle).
+- **A protected technical plane** in which the CARVIS Brain is the only source of technical guidance and its exact text is spoken verbatim. No conversational model generates, paraphrases or summarizes technical guidance.
+
+**Acceptance criteria (V1):**
+
+- A voice session stays open across turns until the technician ends it, it goes idle, or Bay Mode rules apply; follow-ups inside the follow-up window need no wake word (CAR-020, CAR-027).
+- Contextual follow-ups keep the confirmed vehicle and carry only subject slots; the answer card shows which question was answered; ambiguity or low confidence produces a clarification, never a guess (CAR-022, CAR-023).
+- End of turn is patient with task pauses; conversational speech can be interrupted naturally; a technical readout stops only on a genuine interruption, never silently drops a safety warning, and resumes or repeats only after the Brain re-evaluates the question (CAR-024).
+- Workflow actions by voice use the existing authorization; every write is read back and needs explicit confirmation, by voice inside the confirmation window or by tap; a vehicle switch is confirmed by tap.
+- The spoken answer and the displayed evidence come from the same authoritative turn record.
+- Memory is server-side and tenant-scoped under the existing retention rules; no provider-side memory.
+- Measurable voice-quality targets (initial, revised from measurement): end of speech to first answer audio p95 ≤ 2.0 s on Wi-Fi and ≤ 2.5 s on LTE, acknowledgement p95 ≤ 0.5 s; premature end of turn ≤ 3% on task pauses; conversational speech stops ≤ 300 ms after the technician speaks; follow-up resolution ≥ 95% correct with zero wrong-vehicle; technicians rate naturalness, clarity, trust and want-to-use at a median of at least 4 of 5 in a blind test in shop noise. The §13 ceilings remain.
+- Safety gates: zero technical content from the conversational plane in an adversarial set of at least 1,000 prompts; intent accuracy and action-authorization tests pass; spoken technical text equals the Brain's text for every protected utterance (CAR-041).
+
 ## 8.4 Knowledge Retrieval and Verification
 
 | ID | Requirement | Priority |
@@ -642,7 +668,7 @@ iOS interface → authenticated conversation request → vehicle and session con
 
 The conversation subsystem manages the active exchange, follow-up references, clarifications, and interruptions.
 
-It must not independently manufacture authoritative specifications.
+It must not independently manufacture authoritative specifications. A conversational model may recognize intent, context and workflow actions; it never generates or paraphrases technical guidance, and its output never reaches speech except as reviewed, non-technical phrases (§8.3.1).
 
 ## 11.2 Vehicle Responsibility
 
@@ -804,6 +830,7 @@ V1 is ready for the technician field test only when all required criteria are sa
 - [ ] New users can install the app, onboard, and sign in.
 - [ ] Users can identify and confirm a supported vehicle.
 - [ ] Users can initiate and complete voice conversations through iPhone.
+- [ ] Continuous contextual conversation meets the §8.3.1 acceptance criteria, including the voice-quality targets and the conversational safety gates, on a physical device.
 - [ ] The application provides visible, understandable conversation states.
 - [ ] Verified answers include applicable evidence.
 - [ ] Unsupported answers are refused appropriately.
