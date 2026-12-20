@@ -298,6 +298,46 @@ nonisolated enum InviteToken {
     }
 }
 
+/// A job link opened on this device (`carvis://job/<id>`, made by the manager web dashboard, M4-13). It carries only
+/// the server's opaque job ID, never a token or any personal data. It is shown only after sign-in, and only for a job the
+/// signed-in user may read (`GET /v1/jobs/{id}`; anything else is the same 404).
+nonisolated enum JobLink {
+    static let scheme = "carvis"
+    static let host = "job"
+
+    /// The job ID of an opened `carvis://job/<id>` link; nil for any other URL (an invitation, the sign-in callback).
+    static func fromURL(_ url: URL) -> String? {
+        guard url.scheme?.lowercased() == scheme, url.host?.lowercased() == host, url.query == nil, url.fragment == nil,
+              url.user == nil, url.password == nil, url.port == nil else { return nil }
+        let parts = url.path.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts[0].isEmpty, JobPath.isSafeID(String(parts[1])) else { return nil }
+        return String(parts[1])
+    }
+
+    /// Where the job opens, once it was read: in the selected workspace, after switching to its shop, or nowhere. The
+    /// server's membership list decides; a link joins or grants nothing.
+    enum Destination: Equatable, Sendable {
+        case here
+        case switchTo(workspaceID: String, name: String)
+        case notAvailable
+    }
+
+    static func destination(jobWorkspaceID: String, selected: String?, workspaces: [V1.Workspace]) -> Destination {
+        if jobWorkspaceID == selected { return .here }
+        guard let shop = workspaces.first(where: { $0.id == jobWorkspaceID }) else { return .notAvailable }
+        return .switchTo(workspaceID: shop.id, name: shop.name)
+    }
+
+    static func problem(_ failure: V1.Failure) -> String {
+        switch failure {
+        case .notFound, .forbidden: "This job is not available to your account. Ask the shop's manager."
+        case .unauthorized: "Your session has ended. Sign in again."
+        case .transport: "You appear to be offline. Close this and open the link again."
+        default: "CARVIS could not open this job right now. Close this and open the link again."
+        }
+    }
+}
+
 // MARK: Integrations (M02, M10)
 
 /// The fixed integrations list in words. Nothing claims a connection or a sync that does not exist.

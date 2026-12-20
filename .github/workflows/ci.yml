@@ -111,6 +111,12 @@ jobs:
       - name: Review packet tests
         run: bash scripts/tests/review-scope-test.sh
 
+      - name: Manager web dashboard tests
+        # web/ has no dependencies: Node's built-in test runner on the runner's own Node (ubuntu-24.04 ships one).
+        run: |
+          node --version
+          node --test web/tests/*.test.mjs
+
       - name: Workflow script tests
         run: |
           bash scripts/tests/check-disk-space-test.sh

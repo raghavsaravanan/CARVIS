@@ -174,3 +174,78 @@ struct PendingInvite: Identifiable, Equatable {
     let token: String
     var id: String { token }
 }
+
+// MARK: Job link (M4-13)
+
+/// A `carvis://job/<id>` link opened on this device, waiting for sign-in.
+struct PendingJobLink: Identifiable, Equatable {
+    let jobID: String
+    var id: String { jobID }
+}
+
+/// Shows the job a link names, after sign-in, if the signed-in user may read it (`GET /v1/jobs/{id}`). A job of another
+/// of the user's shops is opened by switching to that shop on the user's tap; the link grants nothing by itself.
+struct JobLinkView: View {
+    let session: SessionStore
+    let jobID: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var job: V1.Job?
+    @State private var problem: String?
+
+    var body: some View {
+        NavigationStack {
+            CarvisScreen(simulated: job?.simulated == true) {
+                if let job {
+                    CarvisScreenHeader(title: job.reference.map { "RO \($0) · \(job.title)" } ?? job.title,
+                                       subtitle: job.status.title)
+                    if job.simulated {
+                        SimulatedDataLabel(text: "Simulated job · not synchronized anywhere")
+                    }
+                    if let summary = job.completionSummary {
+                        CarvisCard(title: "Completion summary", detail: summary, tone: .neutral)
+                    }
+                    destination(for: job)
+                } else if let problem {
+                    CarvisScreenHeader(title: "Job link", subtitle: nil)
+                    CarvisCard(title: "Cannot open this job", detail: problem, tone: .warning)
+                } else {
+                    CarvisScreenHeader(title: "Opening the job…", subtitle: nil)
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
+            .task { await load() }
+        }
+    }
+
+    @ViewBuilder
+    private func destination(for job: V1.Job) -> some View {
+        switch JobLink.destination(jobWorkspaceID: job.workspaceID, selected: session.selectedWorkspaceID,
+                                   workspaces: session.workspaces) {
+        case .here:
+            Text("This job is in the open workspace. Find it on the Jobs tab.")
+                .font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
+        case .switchTo(let workspaceID, let name):
+            Button("Open \(name)") {
+                if let shop = session.workspaces.first(where: { $0.id == workspaceID }) { session.select(shop) }
+                dismiss()
+            }
+            .buttonStyle(.carvisPrimary)
+        case .notAvailable:
+            Text("This job belongs to a shop you are not in.")
+                .font(CarvisFont.detail).foregroundStyle(CarvisColor.muted)
+        }
+    }
+
+    private func load() async {
+        guard job == nil, problem == nil else { return }
+        do {
+            job = try await session.client.job(id: jobID)
+        } catch let failure as V1.Failure {
+            problem = JobLink.problem(failure)
+            await session.handle(failure)
+        } catch {
+            problem = JobLink.problem(.transport)
+        }
+    }
+}

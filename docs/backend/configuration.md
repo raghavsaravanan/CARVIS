@@ -392,3 +392,25 @@ checks decode its shared fixtures. Implemented: `GET /v1/me`, `GET /v1/workspace
 - **Contract snapshot.** `backend/tests/fixtures/openapi-v1.json` is the `/v1` OpenAPI contract; the test
   fails on any difference. After an intended, additive change, regenerate it with
   `CARVIS_UPDATE_OPENAPI_SNAPSHOT=1 .venv/bin/python -m pytest backend/tests/test_b2c_v1_api.py -k snapshot`.
+
+## Cross-origin access for the manager web dashboard (M4-13)
+
+`CARVIS_WEB_ORIGINS` lets the manager web dashboard ([`web/`](../../web/README.md)) call `/v1` from a browser. It is
+a comma-separated list of exact origins and is **empty by default**: then no cross-origin header is ever added and a
+browser preflight reaches the application as before (405), so the API is unchanged until it is set.
+
+- **Form.** Each origin is `https://host[:port]`, exactly as a browser sends it (no path, query, fragment,
+  credentials or trailing slash). `http://` is accepted only for a loopback host (`localhost`, `127.0.0.1`, `[::1]`)
+  with `CARVIS_ENV=local`. A wildcard, `null` or anything else refuses boot in every environment; the message names
+  the setting, never the value. Example for local work: `CARVIS_WEB_ORIGINS=http://localhost:8787`.
+- **Effect** (`backend/web_origins.py`, the outermost middleware):
+  - only `/v1` paths; the legacy routes, `/healthz` and `/readyz` never answer cross-origin;
+  - a request whose single `Origin` is listed gets `Access-Control-Allow-Origin: <that origin>`,
+    `Access-Control-Expose-Headers: X-Request-ID, Idempotency-Replayed` and `Vary: Origin`; any other origin, a
+    repeated `Origin` or none gets nothing added;
+  - a listed origin's preflight is answered 204 with methods `GET, POST, PATCH, DELETE`, headers `Authorization,
+    Content-Type, Idempotency-Key, X-Workspace-Id, X-Request-ID` and a 600 s max age;
+  - never `Access-Control-Allow-Credentials` and never `*`: the dashboard sends a bearer token, never a cookie.
+- **Authorization is unchanged.** CORS only lets a listed page read responses; every request still needs a valid
+  bearer token, and the role checks and row-level security decide as for the iPhone app.
+- **Tests:** `backend/tests/test_m4_13_web_origins.py`.

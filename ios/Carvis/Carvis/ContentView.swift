@@ -33,6 +33,8 @@ struct ContentView: View {
     @State private var shellView: ShellView = .manageShop
     /// A `carvis://invite/<token>` link opened on this device; offered to the user once signed in, never accepted alone.
     @State private var pendingInvite: PendingInvite?
+    /// A `carvis://job/<id>` link opened on this device (M4-13); the job is shown once signed in, if the user may read it.
+    @State private var pendingJob: PendingJobLink?
     @Namespace private var zoom
 
     init() {
@@ -114,6 +116,8 @@ struct ContentView: View {
         .onOpenURL { url in
             if let token = InviteToken.fromURL(url) {
                 pendingInvite = PendingInvite(token: token)
+            } else if let jobID = JobLink.fromURL(url) {
+                pendingJob = PendingJobLink(jobID: jobID)
             } else {
                 Task { await store.openURL(url) }
             }
@@ -121,6 +125,10 @@ struct ContentView: View {
         // An opened invitation waits for sign-in, then asks; joining is the user's tap.
         .sheet(item: Binding(get: { store.phase == .signedIn ? pendingInvite : nil }, set: { pendingInvite = $0 })) { invite in
             JoinShopView(session: store, code: invite.token)
+        }
+        // An opened job link waits until the user is signed in with a workspace open, then shows the job.
+        .sheet(item: Binding(get: { store.isReady && pendingInvite == nil ? pendingJob : nil }, set: { pendingJob = $0 })) { link in
+            JobLinkView(session: store, jobID: link.jobID)
         }
         .onChange(of: store.isReady ? store.selectedWorkspaceID : nil, initial: true) { _, workspace in
             garage = workspace == nil ? nil : GarageStore(session: store)

@@ -175,6 +175,9 @@ test ! -d carvis-module
 test -f backend/spacetimedb/module/src/index.ts
 bash scripts/check-docs.sh
 
+echo "== Manager web dashboard (node --test) =="
+node --test web/tests/*.test.mjs
+
 echo "== Review packet tests =="
 bash scripts/tests/review-scope-test.sh
 

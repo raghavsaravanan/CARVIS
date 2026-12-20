@@ -282,6 +282,27 @@ struct ManagerTests {
         check(InviteToken.fromURL(URL(string: "carvis://auth-callback?code=abc")!) == nil, "the sign-in callback is not an invitation")
         check(InviteToken.fromURL(URL(string: "carvis://invite/\(token)")!) == token, "an opened link")
 
+        // MARK: Job links (M4-13): carvis://job/<id>, an opaque ID only, opened after sign-in
+
+        let jobID = "0f8fad5b-d9cb-469f-a165-70867728950e"
+        check(JobLink.fromURL(URL(string: "carvis://job/\(jobID)")!) == jobID, "a job link")
+        check(JobLink.fromURL(URL(string: "CARVIS://JOB/\(jobID)")!) == jobID, "scheme and host are case-insensitive")
+        for bad in ["carvis://job/", "carvis://job", "carvis://job/\(jobID)/x", "carvis://job/\(jobID)?token=abc",
+                    "carvis://job/\(jobID)#x", "carvis://user:pw@job/\(jobID)", "carvis://job:80/\(jobID)",
+                    "carvis://job//\(jobID)", "carvis://job/a.b", "carvis://invite/\(token)", "carvis://auth-callback?code=abc",
+                    "https://carvis.app/job/\(jobID)", "carvis://job/\(String(repeating: "a", count: 129))"] {
+            check(JobLink.fromURL(URL(string: bad)!) == nil, "not a job link: \(bad)")
+        }
+        check(InviteToken.fromURL(URL(string: "carvis://job/\(jobID)")!) == nil, "a job link is not an invitation")
+        let shops = [workspace(), workspace(kind: "personal")]
+        check(JobLink.destination(jobWorkspaceID: "ws-1", selected: "ws-1", workspaces: shops) == .here, "the selected shop")
+        check(JobLink.destination(jobWorkspaceID: "ws-1", selected: "other", workspaces: shops)
+              == .switchTo(workspaceID: "ws-1", name: "Northline Auto"), "another of the user's shops")
+        check(JobLink.destination(jobWorkspaceID: "ws-9", selected: "ws-1", workspaces: shops) == .notAvailable,
+              "a shop the user is not in is never opened")
+        check(JobLink.problem(.notFound) == JobLink.problem(.forbidden), "404 and 403 read the same")
+        check(JobLink.problem(.unauthorized).contains("Sign in"), "401 says sign in")
+
         // MARK: Integrations never claim a sync
 
         for item in integrations.items + [V1.Integration(id: "shop_system", status: "not_connected", simulated: false),
