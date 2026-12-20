@@ -49,3 +49,35 @@ export function resolveConfig(defaults, overrides) {
   if (problems.length) return { ok: false, problems };
   return { ok: true, config: Object.freeze({ apiBaseURL, supabaseURL, supabasePublishableKey: key }) };
 }
+
+// --- the page's Content-Security-Policy (connect-src) ----------------------------------------------------------------
+
+/** The exact `connect-src` a hosted page needs: the page itself, the CARVIS API and the Supabase project. */
+export function pinnedConnectSources(config) {
+  const origins = new Set(["'self'", new URL(config.apiBaseURL).origin, new URL(config.supabaseURL).origin]);
+  return `connect-src ${[...origins].join(" ")}`;
+}
+
+function connectSources(policy) {
+  for (const directive of String(policy).split(";")) {
+    const [name, ...sources] = directive.trim().toLowerCase().split(/\s+/);
+    if (name === "connect-src") return new Set(sources);
+  }
+  return null;
+}
+
+/**
+ * Why this page must not start, or null. A page served from a loopback host keeps the checked-in local-development
+ * policy (index.html). Any other (hosted) page needs a policy whose `connect-src` is exactly `pinnedConnectSources`:
+ * policies intersect, so one exact policy is enough. `policies` are the contents of the page's CSP meta elements.
+ */
+export function connectSourcesProblem(policies, config, pageHostname) {
+  if (LOOPBACK.has(pageHostname)) return null;
+  const expected = connectSources(pinnedConnectSources(config));
+  const exact = (policies || []).some((policy) => {
+    const sources = connectSources(policy);
+    return sources !== null && sources.size === expected.size && [...expected].every((s) => sources.has(s));
+  });
+  return exact ? null : `This page's Content-Security-Policy must allow exactly "${pinnedConnectSources(config)}" `
+    + "for this configuration (web/README.md, Hosting).";
+}

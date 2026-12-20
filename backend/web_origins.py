@@ -13,8 +13,9 @@ configured. When it is set:
   ``Authorization``, never a cookie.
 
 An origin is ``https://host[:port]``; ``http://`` is accepted only for a loopback host (``localhost``, ``127.0.0.1``,
-``[::1]``) with ``CARVIS_ENV=local``. Anything else (a wildcard, ``null``, a path, a query, credentials, another scheme)
-refuses boot in every environment (``main`` reads it at import, :func:`boot_web_origins`), so a mistyped origin never
+``[::1]``) with ``CARVIS_ENV=local``. A scheme's default port (``https://host:443``, ``http://host:80``) is refused,
+because a browser never sends it in ``Origin``, so it could never match. Anything else (a wildcard, ``null``, a path, a
+query, credentials, another scheme) refuses boot in every environment (``main`` reads it at import, :func:`boot_web_origins`), so a mistyped origin never
 silently widens or narrows the list. The value is never
 logged or echoed.
 """
@@ -30,6 +31,7 @@ from webhook_auth import LOCAL
 
 WEB_ORIGINS_ENV = "CARVIS_WEB_ORIGINS"
 LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+DEFAULT_PORTS = {"https": 443, "http": 80}  # never in a browser's Origin header
 ALLOWED_METHODS = "GET, POST, PATCH, DELETE"
 ALLOWED_HEADERS = "Authorization, Content-Type, Idempotency-Key, X-Workspace-Id, X-Request-ID"
 EXPOSED_HEADERS = "X-Request-ID, Idempotency-Replayed"
@@ -45,7 +47,8 @@ class WebOriginsError(RuntimeError):
 
 
 def _origin(value: str, environment: str) -> str | None:
-    """The canonical form of one configured origin, or ``None`` when it is not acceptable."""
+    """The canonical form of one configured origin, or ``None`` when it is not acceptable. Raises
+    :class:`WebOriginsError` for a scheme's default port, with its own message."""
     if not value.isascii() or not value.isprintable() or "*" in value:
         return None
     try:
@@ -64,6 +67,9 @@ def _origin(value: str, environment: str) -> str | None:
             return None
     elif scheme != "https":
         return None
+    if port == DEFAULT_PORTS[scheme]:
+        raise WebOriginsError(f"{WEB_ORIGINS_ENV}: leave out the default port (:443 for https://, :80 for http://); "
+                              "a browser never sends it in Origin, so the origin could never match.")
     shown = f"[{host}]" if ":" in host else host
     canonical = f"{scheme}://{shown}" + (f":{port}" if port is not None else "")
     return canonical if value.lower() == canonical else None

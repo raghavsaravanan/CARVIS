@@ -155,6 +155,23 @@ def test_unacceptable_values_refuse_boot_everywhere(value):
         assert message.startswith(WEB_ORIGINS_ENV) and DASHBOARD not in message and "example.com" not in message
 
 
+@pytest.mark.parametrize("value", ["https://manager.example.com:443", "HTTPS://manager.example.com:443",
+                                   "https://manager.example.com:0443"])
+def test_a_default_port_refuses_boot(value):
+    """A browser never sends a scheme's default port in ``Origin``, so ``https://x:443`` (or ``http://x:80``) could
+    never match: it refuses boot, with a message that says to leave the default port out."""
+    for environment in ("local", "staging", "production"):
+        with pytest.raises(WebOriginsError) as raised:
+            load_web_origins(environment, {WEB_ORIGINS_ENV: value})
+        message = str(raised.value)
+        assert message.startswith(WEB_ORIGINS_ENV) and "default port" in message and "example.com" not in message
+    with pytest.raises(WebOriginsError, match="default port"):
+        load_web_origins("local", {WEB_ORIGINS_ENV: "http://localhost:80"})
+    # Any other port is the browser's own form and stays accepted.
+    assert load_web_origins("local", {WEB_ORIGINS_ENV: "https://manager.example.com:444,http://localhost:8080"}) == (
+        "https://manager.example.com:444", "http://localhost:8080")
+
+
 def test_boot_reads_the_environment():
     assert boot_web_origins({WEB_ORIGINS_ENV: DASHBOARD}) == (DASHBOARD,)
     assert boot_web_origins({}) == ()

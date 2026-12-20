@@ -31,8 +31,9 @@ shop, "Choose another shop" and "Sign out".
   a refresh token the issuer rejects, signs out.
 - **Writes.** One at a time on the whole page (`WriteGate`); nothing is retried by itself. After a retryable failure a
   "Try again" button sends the same request once on the manager's press; never for invitation creation, which takes no
-  `Idempotency-Key`, so an unanswered create says an invitation may exist and reloads the list. None of the dashboard's
-  writes is a create that takes an `Idempotency-Key`.
+  `Idempotency-Key`, so an unanswered create says an invitation may exist and reloads the list; a rate-limited one
+  (429, refused before anything is written) says none was made. None of the dashboard's writes is a create that takes
+  an `Idempotency-Key`.
 
 ## Sign-in and the token
 
@@ -45,8 +46,8 @@ shop, "Choose another shop" and "Sign out".
   cookie or a URL; never logged or shown). The token is refreshed a minute before expiry. Sign-out and any 401 clear
   the tab's storage, then tell the issuer. Closing the tab ends the session.
 - Requests carry `Authorization: Bearer …` and never cookies (`credentials: "omit"`), with `no-store` and
-  `no-referrer`. The page has a strict Content-Security-Policy (`script-src 'self'`, no inline script); all text is set
-  with `textContent`.
+  `no-referrer`. The page has a strict Content-Security-Policy (`script-src 'self'`, no inline script; a hosted copy
+  pins `connect-src`, see Hosting below); all text is set with `textContent`.
 
 ## Links
 
@@ -76,6 +77,15 @@ Start the backend with `CARVIS_ENV=local` and `CARVIS_WEB_ORIGINS=http://localho
 browser's address bar; `http://127.0.0.1:8787` is a different origin). The setting is described in
 [the backend configuration](../docs/backend/configuration.md#cross-origin-access-for-the-manager-web-dashboard-m4-13).
 Hosting is out of scope (roadmap 15: free tier only, an owner decision); a hosted origin must be `https://`.
+
+**Hosting: pin the Content-Security-Policy.** The checked-in `index.html` has the local-development policy, whose
+`connect-src` allows any `https:` origin and any loopback port. A hosted copy must replace that `connect-src` directive
+with exactly `connect-src 'self' <API origin> <Supabase origin>`, the origins of `apiBaseURL` and `supabaseURL` in its
+`config.local.js` (for example `connect-src 'self' https://api.example.com https://<project-ref>.supabase.co`), and
+leave the other directives as they are. On any host but `localhost`, `127.0.0.1` or `[::1]` the dashboard refuses to
+start, and shows the exact directive it needs, until a policy on the page has precisely that `connect-src`
+(`src/config.js`, `connectSourcesProblem`; tests in `tests/csp.test.mjs`). A policy sent as an HTTP header cannot be
+read by the page, so it is checked only through the meta element.
 
 **Owner configuration** (dashboard settings, not in the repository): the Supabase email template includes
 `{{ .Token }}`; `carvis://auth-callback` stays in the allowed redirect URLs (no web redirect URL is needed, because the

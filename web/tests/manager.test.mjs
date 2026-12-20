@@ -143,13 +143,23 @@ test("every 401, 403, 404, 409 and 422 has visible copy and a next step", () => 
 });
 
 test("an invitation create is never offered a retry: it may have been made", () => {
-  for (const failure of [{ kind: "transport", retryable: true }, { kind: "rateLimited", retryable: true },
+  for (const failure of [{ kind: "transport", retryable: true },
     { kind: "unavailable", retryable: true }, { kind: "unavailable", retryable: false }]) {
     const p = M.problemFrom(failure, "invite");
     assert.equal(p, M.INVITATION_UNCERTAIN);
     assert.notEqual(p.next, "retry");
   }
   assert.equal(M.problemFrom({ kind: "transport", retryable: true }, "assign").next, "retry");
+});
+
+test("a rate-limited invitation create says none was made, and offers no retry", () => {
+  // The server refuses before it inserts anything (backend/api_v1/shops.py, create_invitation: _admit, then the insert).
+  const p = M.problemFrom({ kind: "rateLimited", status: 429, retryable: true }, "invite");
+  assert.notEqual(p, M.INVITATION_UNCERTAIN);
+  assert.match(p.message, /No invitation was made/);
+  assert.doesNotMatch(p.message, /may have been/);
+  assert.equal(p.next, "none");
+  assert.equal(M.problemFrom({ kind: "rateLimited", retryable: true }, "assign").next, "retry");
 });
 
 test("write gate: one write at a time; late replies ignored; retry only the same write after a retryable failure", () => {
