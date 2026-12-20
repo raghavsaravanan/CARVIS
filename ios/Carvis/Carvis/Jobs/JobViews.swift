@@ -253,12 +253,7 @@ struct JobDetailView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    if let ro = job.roLabel {
-                        Text(ro)
-                            .font(CarvisType.numeral(13, relativeTo: .footnote))
-                            .foregroundStyle(CarvisColor.muted)
-                    }
+                JobTagLine(ro: job.roLabel) {
                     CarvisStatusChip(text: job.status.title, icon: statusIcon,
                                      tone: job.status == .completed ? .positive : .neutral)
                 }
@@ -1000,6 +995,29 @@ private struct VoiceConfirmChip: View {
 // MARK: Small pieces
 
 /// A flow screen's title with the job it belongs to above it.
+/// The RO in figures beside the job's status; stacked when both no longer fit (accessibility sizes).
+struct JobTagLine<Chip: View>: View {
+    let ro: String?
+    @ViewBuilder var chip: () -> Chip
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { roText; chip() }
+            VStack(alignment: .leading, spacing: 6) { roText; chip() }
+        }
+    }
+
+    @ViewBuilder
+    private var roText: some View {
+        if let ro {
+            Text(ro)
+                .font(CarvisType.numeral(13, relativeTo: .footnote))
+                .foregroundStyle(CarvisColor.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct FlowHeading: View {
     let title: String
     var context: String?

@@ -437,7 +437,9 @@ private struct CodeStage: View {
         GeometryReader { geometry in
             Group {
                 if typeSize.isAccessibilitySize {
+                    // Anchored to the bottom, so Paste and Resend sit just above the keyboard; the heading scrolls up.
                     ScrollView { column(dial: nil) }
+                        .defaultScrollAnchor(.bottom)
                 } else {
                     column(dial: geometry.size.height < 560 ? 84 : 132)
                 }

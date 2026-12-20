@@ -181,36 +181,45 @@ private struct ActiveVehicleCard: View {
 private struct VehicleRow: View {
     let vehicle: V1.Vehicle
     var divider = true
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: CarvisSpace.m) {
-            CarGlyph(size: 40, active: false)
-                .opacity(vehicle.isArchived ? 0.5 : 1)
+        // At accessibility sizes the title takes the full width and "Use" sits under it, large; no glyph.
+        let large = typeSize.isAccessibilitySize
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: CarvisSpace.s))
+            : AnyLayout(HStackLayout(spacing: CarvisSpace.m))
+        layout {
+            if !large {
+                CarGlyph(size: 40, active: false)
+                    .opacity(vehicle.isArchived ? 0.5 : 1)
+            }
             VStack(alignment: .leading, spacing: 3) {
                 Text(vehicle.title)
                     .font(CarvisType.headline)
                     .foregroundStyle(vehicle.isArchived ? CarvisColor.muted : CarvisColor.text)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let line = [vehicle.summary, vehicle.isArchived ? "Archived" : nil].compactMap({ $0 }).first {
                     Text(line).font(CarvisType.detail).foregroundStyle(CarvisColor.muted)
                 }
             }
-            Spacer(minLength: CarvisSpace.xs)
+            if !large { Spacer(minLength: CarvisSpace.xs) }
             if vehicle.isArchived {
                 Image(systemName: "archivebox").foregroundStyle(CarvisColor.muted)
             } else {
                 Text("Use")
                     .font(CarvisFont.ui(14, weight: .semibold, relativeTo: .subheadline))
                     .foregroundStyle(CarvisColor.petrol)
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 34)
+                    .padding(.horizontal, large ? 24 : 16)
+                    .frame(minHeight: large ? CarvisMetrics.control : 44)
                     .background(CarvisColor.accentSoft, in: Capsule())
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 12)
         .frame(minHeight: 64)
         .contentShape(Rectangle())
         .overlay(alignment: .bottom) {
-            if divider { Rectangle().fill(CarvisColor.line.opacity(0.7)).frame(height: 0.5).padding(.leading, 56) }
+            if divider { Rectangle().fill(CarvisColor.line.opacity(0.7)).frame(height: 0.5).padding(.leading, large ? 0 : 56) }
         }
         .accessibilityElement(children: .combine)
     }

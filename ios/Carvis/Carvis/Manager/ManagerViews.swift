@@ -189,19 +189,22 @@ private struct ReviewRow: View {
     let job: V1.Job
     let author: String
     var divider = true
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(alignment: .top, spacing: CarvisSpace.m) {
-            CarvisAvatar(name: author == "A technician" ? nil : author, size: 36)
-                .overlay(alignment: .bottomTrailing) {
-                    Circle().fill(CarvisColor.petrol).frame(width: 10, height: 10)
-                        .overlay(Circle().stroke(CarvisColor.background, lineWidth: 2))
-                }
+            if !typeSize.isAccessibilitySize {
+                CarvisAvatar(name: author == "A technician" ? nil : author, size: 36)
+                    .overlay(alignment: .bottomTrailing) {
+                        Circle().fill(CarvisColor.petrol).frame(width: 10, height: 10)
+                            .overlay(Circle().stroke(CarvisColor.background, lineWidth: 2))
+                    }
+            }
             VStack(alignment: .leading, spacing: 4) {
                 Text(verbatim: "“\(ObservationCopy.text(observation))”")
                     .font(CarvisFont.ui(16, weight: .medium, relativeTo: .body))
                     .foregroundStyle(CarvisColor.text)
-                    .lineLimit(3)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
                     .fixedSize(horizontal: false, vertical: true)
                 Text([author, job.roLabel ?? job.title, ManagerTime.short(observation.createdAt)].joined(separator: " · "))
                     .font(CarvisType.detail)
@@ -352,11 +355,19 @@ struct ManagerJobRow: View {
     var showStatus = false
     var divider = true
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         let pending = (store.observations[job.id] ?? []).filter { !$0.isAcknowledged }.count
         let assignee = store.assignee(job)
-        HStack(spacing: CarvisSpace.m) {
-            if job.assigneeUserID == nil || assignee == "A technician" {
+        // At accessibility sizes: no avatar, the title full width, the chip under it.
+        let large = typeSize.isAccessibilitySize
+        let layout = large ? AnyLayout(VStackLayout(alignment: .leading, spacing: CarvisSpace.xs))
+            : AnyLayout(HStackLayout(spacing: CarvisSpace.m))
+        layout {
+            if large {
+                EmptyView()
+            } else if job.assigneeUserID == nil || assignee == "A technician" {
                 Image(systemName: job.assigneeUserID == nil ? "person.crop.circle.badge.questionmark" : "person.crop.circle")
                     .font(.system(size: 22, weight: .light))
                     .foregroundStyle(CarvisColor.muted)
@@ -368,26 +379,27 @@ struct ManagerJobRow: View {
                 Text(job.title)
                     .font(CarvisType.headline)
                     .foregroundStyle(CarvisColor.text)
-                    .lineLimit(2)
+                    .lineLimit(large ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
                 Text([job.roLabel, assignee].compactMap { $0 }.joined(separator: " · "))
                     .font(CarvisType.detail)
                     .foregroundStyle(CarvisColor.muted)
-                    .lineLimit(2)
+                    .lineLimit(large ? nil : 2)
                 if let vehicle = store.vehicle(job)?.title {
                     Label(vehicle, systemImage: CarvisIcon.vehicle)
                         .font(CarvisType.detail)
                         .foregroundStyle(CarvisColor.muted)
-                        .lineLimit(1)
+                        .lineLimit(large ? nil : 1)
                 }
             }
-            Spacer(minLength: CarvisSpace.xs)
+            if !large { Spacer(minLength: CarvisSpace.xs) }
             if pending > 0 {
                 CarvisStatusChip(text: pending == 1 ? "1 note" : "\(pending) notes", icon: "text.bubble.fill", tone: .neutral)
             } else if showStatus {
                 CarvisStatusChip(text: job.status.title, tone: job.status == .completed ? .positive : .neutral)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 12)
         .frame(minHeight: 60)
         .contentShape(Rectangle())
@@ -569,10 +581,7 @@ struct ManagerJobDetailView: View {
     @ViewBuilder
     private var content: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                if let ro = job.roLabel {
-                    Text(ro).font(CarvisType.numeral(13, relativeTo: .footnote)).foregroundStyle(CarvisColor.muted)
-                }
+            JobTagLine(ro: job.roLabel) {
                 CarvisStatusChip(text: job.status.title, tone: job.status == .completed ? .positive : .neutral)
             }
             Text(job.title)

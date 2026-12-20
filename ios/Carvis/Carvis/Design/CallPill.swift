@@ -42,6 +42,7 @@ struct CallPillLabel: View {
     var slashed = false
     @Environment(\.callPillPressed) private var pressed
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(spacing: 3) {
@@ -53,7 +54,9 @@ struct CallPillLabel: View {
                 .accessibilityHidden(true)
             Text(title)
                 .font(CarvisFont.ui(13, weight: .semibold, relativeTo: .footnote))
-                .lineLimit(1)
+                // At accessibility sizes a two-word title ("Bay Mode") takes two lines rather than truncating.
+                .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+                .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.8)
                 .contentTransition(.opacity)
         }

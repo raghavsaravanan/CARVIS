@@ -332,7 +332,10 @@ struct CarvisAvatar: View {
             if initials == "·" {
                 Image(systemName: "person.fill").font(.system(size: size * 0.4, weight: .medium))
             } else {
-                Text(initials).font(CarvisFont.ui(size * 0.36, weight: .semibold, relativeTo: .headline))
+                // Fixed to the circle: initials never grow past it (the name beside them carries Dynamic Type).
+                Text(initials).font(.system(size: size * 0.36, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
             }
         }
             .foregroundStyle(CarvisColor.text)
