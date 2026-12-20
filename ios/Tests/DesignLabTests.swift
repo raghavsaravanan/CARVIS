@@ -54,6 +54,9 @@ struct DesignLabTests {
         let contract = DialTransition.between(.speaking, .ending)
         check(contract.curve == .radial && (0.18...0.24).contains(contract.duration), "ending contracts in 180–240 ms")
         check(DialTransition.between(.listening, .checking) == .morph, "in-call changes morph")
+        check(expand.scale(atProgress: 0) < 0.95 && expand.scale(atProgress: 1) == 1, "activation expands radially")
+        check(contract.scale(atProgress: 0) == 1 && DialTransition.morph.scale(atProgress: 0.3) == 1,
+              "only activation adds an expansion")
         for transition in [expand, contract, DialTransition.morph, DialTransition.between(.ending, .ready)] {
             check(transition.progress(0) == 0 && close(transition.progress(transition.duration), 1)
                   && transition.progress(99) == 1, "progress lands exactly")

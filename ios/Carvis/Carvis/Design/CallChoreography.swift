@@ -18,6 +18,11 @@ enum Choreography {
     static let step = Spring(duration: 0.42, bounce: 0.18)
     /// One streamed word or character fading, rising and sharpening into place.
     static let word = Spring(duration: 0.36, bounce: 0)
+    /// The opening glide from the launch screen into the call layout.
+    static let arrival = Spring(duration: 0.7, bounce: 0)
+    /// The launch mark's rays span 213 points; the dial's span 205.7 at its 228-point size.
+    static let launchMarkScale: Double = 213 / 205.72
+
     /// Press-down on a control: immediate and firm.
     static let press = Spring(duration: 0.16, bounce: 0)
     /// Release of a control: a small, satisfying return.

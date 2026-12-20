@@ -110,6 +110,9 @@ struct DialTransition: Equatable {
 
     let duration: Double
     let curve: Curve
+    /// Whole-dial scale the transition starts from, growing to 1 as it lands (activation's
+    /// radial expansion). 1 means no extra movement.
+    var expansion: Double = 1
 
     static let morph = DialTransition(duration: 0.48, curve: .settle)
 
@@ -117,7 +120,7 @@ struct DialTransition: Equatable {
         if reduceMotion { return DialTransition(duration: 0.2, curve: .settle) }
         switch new {
         case .activating where old != .activating:
-            return DialTransition(duration: DialMotion.radialDuration, curve: .radial)
+            return DialTransition(duration: DialMotion.radialDuration, curve: .radial, expansion: 0.88)
         case .ending:
             return DialTransition(duration: DialMotion.radialDuration, curve: .radial)
         case .ready where old == .ending:
@@ -126,6 +129,11 @@ struct DialTransition: Equatable {
         default:
             return .morph
         }
+    }
+
+    /// The extra scale at a given eased progress: `expansion` at 0, exactly 1 once landed.
+    func scale(atProgress progress: Double) -> Double {
+        expansion + (1 - expansion) * min(max(progress, 0), 1)
     }
 
     /// Eased progress 0...1 after `elapsed` seconds. Always reaches exactly 1 at the duration.

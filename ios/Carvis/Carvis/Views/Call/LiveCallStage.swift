@@ -26,13 +26,24 @@ struct LiveCallStage: View {
     var onAgain: () -> Void = {}
     /// The hidden debug control: a long press on the status line.
     var onStatusLongPress: () -> Void = {}
+    /// Opens from the launch screen: the dial starts exactly where the launch mark was drawn
+    /// (screen centre, rays 213 points across) and glides into place as everything else arrives.
+    var continuesFromLaunch = false
 
     @Namespace private var shapes
+    @State private var arrived = false
+    @State private var screenCenter: CGPoint?
+    @State private var dialCenter: CGPoint?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var stage: CallStage { snapshot.stage }
     private var dialState: DialState { override?.dial ?? stage.dialState }
-    private var dark: Bool { override.map { $0.dial.usesVoiceSurface } ?? stage.usesVoiceSurface }
+    private var dark: Bool { Self.usesVoiceSurface(stage: stage, override: override) }
+
+    /// Petrol while a call is live (or the shown state is a voice state); paper otherwise.
+    static func usesVoiceSurface(stage: CallStage, override: Override?) -> Bool {
+        override.map { $0.dial.usesVoiceSurface } ?? stage.usesVoiceSurface
+    }
     private var ink: Color { dark ? CarvisColor.onVoice : CarvisColor.text }
     private var title: String { override?.title ?? stage.title }
     private var detail: String? { override.map { $0.detail } ?? (stage == .ended ? "Microphone off" : nil) }
@@ -44,24 +55,53 @@ struct LiveCallStage: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+                .arrival(arrived, order: 0)
             Spacer(minLength: 10)
             dial
             status
                 .padding(.top, stage == .speaking ? 6 : 14)
+                .arrival(arrived, order: 1)
             focus
                 .padding(.top, 18)
             Spacer(minLength: 10)
             if stage != .ended {
                 history
             }
-            footnote
-            controls
+            Group {
+                footnote
+                controls
+            }
+            .arrival(arrived, order: 2)
         }
         .padding(.horizontal, CarvisMetrics.inset)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background((dark ? CarvisColor.petrol : CarvisColor.background).ignoresSafeArea())
+        .background {
+            GeometryReader { geometry in
+                Color.clear.onAppear {
+                    let frame = geometry.frame(in: .global)
+                    screenCenter = CGPoint(x: frame.midX, y: frame.midY)
+                }
+            }
+            .ignoresSafeArea()
+        }
+        .opacity(continuesFromLaunch && !reduceMotion && dialCenter == nil ? 0 : 1)
         .animation(.carvisSurface, value: dark)
+        .onAppear {
+            guard continuesFromLaunch && !reduceMotion else { arrived = true; return }
+            Task { @MainActor in
+                // One frame to measure where the dial lands, then the glide.
+                try? await Task.sleep(for: .milliseconds(60))
+                withAnimation(.carvis(Choreography.arrival)) { arrived = true }
+            }
+        }
+    }
+
+    /// Where the dial starts before it has arrived: the launch mark's centre and size.
+    private var launchOffset: CGSize {
+        guard !arrived, let screenCenter, let dialCenter else { return .zero }
+        return CGSize(width: screenCenter.x - dialCenter.x, height: screenCenter.y - dialCenter.y)
     }
 
     // MARK: Header
@@ -119,9 +159,18 @@ struct LiveCallStage: View {
 
     private var dial: some View {
         CarvisDial(state: dialState, tint: ink, size: CarvisMetrics.dial, thinking: snapshot.thinking,
-                   levelSource: levelSource, bloomsOnAppear: true)
-            .scaleEffect(dialSize / CarvisMetrics.dial)
+                   levelSource: levelSource, opensFrom: continuesFromLaunch ? .ready : .ending)
+            .scaleEffect(dialSize / CarvisMetrics.dial * (arrived ? 1 : Choreography.launchMarkScale))
             .frame(width: dialSize, height: dialSize)
+            .background {
+                GeometryReader { geometry in
+                    Color.clear.onAppear {
+                        let frame = geometry.frame(in: .global)
+                        dialCenter = CGPoint(x: frame.midX, y: frame.midY)
+                    }
+                }
+            }
+            .offset(launchOffset)
             .animation(.carvisCard, value: dialSize)
     }
 
@@ -454,6 +503,15 @@ private struct AnswerRow: View {
         .background(onVoice ? Color.white.opacity(0.1) : CarvisColor.surface2,
                     in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .accessibilityElement(children: .combine)
+    }
+}
+
+private extension View {
+    /// Fades and lifts into place after the dial, in order (header, status, controls).
+    func arrival(_ arrived: Bool, order: Int) -> some View {
+        opacity(arrived ? 1 : 0)
+            .offset(y: arrived ? 0 : 14)
+            .animation(.carvis(Choreography.arrival).delay(Double(order) * Choreography.stagger * 2 + 0.12), value: arrived)
     }
 }
 

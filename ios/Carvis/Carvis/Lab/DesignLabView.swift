@@ -74,8 +74,8 @@ struct DesignLabView: View {
     var body: some View {
         LiveCallStage(content: content, snapshot: snapshot, override: override, muted: muted, route: routes[route],
                       levelSource: level, onMute: toggleMute, onAudio: nextRoute, onEnd: endCall, onAgain: replay,
-                      onStatusLongPress: { panel = true })
-            .preferredColorScheme(snapshot.stage == .ended && override == nil ? .light : .dark)
+                      onStatusLongPress: { panel = true }, continuesFromLaunch: true)
+            .preferredColorScheme(LiveCallStage.usesVoiceSurface(stage: snapshot.stage, override: override) ? .dark : .light)
             .task { await run() }
             .sheet(isPresented: $panel) { labPanel }
     }
@@ -94,6 +94,8 @@ struct DesignLabView: View {
         clock.jump(to: DesignLab.startAt)
         if DesignLab.hold { clock.freeze() }
         if let key = DesignLab.show, let item = DesignLab.showcase.first(where: { $0.key == key }) {
+            // Inside the call, so the controls behave as they would in that state.
+            clock.jump(to: (timeline.marks.first { $0.label == "Listening" }?.time ?? 0) + 0.1)
             clock.freeze()
             if key == "muted" { muted = true }
             override = item.override

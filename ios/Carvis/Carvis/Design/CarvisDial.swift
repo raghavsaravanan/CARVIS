@@ -20,8 +20,9 @@ struct CarvisDial: View {
     /// A per-frame level, read at draw time without invalidating the view (the Design Lab's
     /// simulated voices). Takes precedence over `audioLevel`.
     var levelSource: ((Date) -> Double)?
-    /// Starts contracted and blooms into the first state (the Design Lab's call start).
-    var bloomsOnAppear = false
+    /// Begins as if it had been showing this state and morphs into `state` on appear
+    /// (the Design Lab opens from the resting launch mark into the call).
+    var opensFrom: DialState?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Per-frame state; a plain reference so drawing a frame never invalidates the view.
@@ -48,8 +49,10 @@ struct CarvisDial: View {
                 .animation(.easeOut(duration: DialMotion.radialDuration), value: state == .ending)
         }
         .onAppear {
-            animator.begin(pose: target, tint: tint, thinking: thinking, blooming: bloomsOnAppear && !reduceMotion)
-            settle(after: bloomsOnAppear ? 0.8 : 0)
+            let opening = opensFrom.map { DialTransition.between($0, state, reduceMotion: reduceMotion) }
+            animator.begin(pose: target, tint: tint, thinking: thinking,
+                           from: opensFrom.map { DialPose.pose(for: $0, reduceMotion: reduceMotion) }, transition: opening)
+            settle(after: opening?.duration ?? 0)
         }
         .onChange(of: state) { old, new in
             let transition = DialTransition.between(old, new, reduceMotion: reduceMotion)
@@ -107,12 +110,12 @@ final class DialAnimator {
     private var lastFrame: Date?
     private let epoch = Date()
 
-    func begin(pose: DialPose, tint: Color, thinking: DialThinking?, blooming: Bool) {
+    func begin(pose: DialPose, tint: Color, thinking: DialThinking?, from start: DialPose?, transition opening: DialTransition?) {
         let now = Date()
         to = pose
-        from = blooming ? .dormant : pose
-        transition = blooming ? DialTransition(duration: 0.75, curve: .settle) : .morph
-        changedAt = blooming ? now : .distantPast
+        from = start ?? pose
+        transition = opening ?? .morph
+        changedAt = start == nil ? .distantPast : now
         tintFrom = RGBA(tint)
         tintTo = tintFrom
         think(thinking)
@@ -153,7 +156,10 @@ final class DialAnimator {
     }
 
     private func currentPose(at now: Date) -> DialPose {
-        DialPose.mix(from, to, transition.progress(now.timeIntervalSince(changedAt)))
+        let progress = transition.progress(now.timeIntervalSince(changedAt))
+        var pose = DialPose.mix(from, to, progress)
+        pose.scale *= transition.scale(atProgress: progress)
+        return pose
     }
 
     private func currentTint(at now: Date) -> RGBA {
