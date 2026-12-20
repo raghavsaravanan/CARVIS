@@ -57,8 +57,8 @@ test("a page served from a loopback host keeps the local-development policy", ()
 });
 
 test("the checked-in policy keeps its other directives strict", () => {
-  for (const directive of ["default-src 'none'", "script-src 'self'", "style-src 'self'", "base-uri 'none'",
-    "form-action 'none'", "object-src 'none'"]) {
+  for (const directive of ["default-src 'none'", "script-src 'self'", "style-src 'self'", "font-src 'self'",
+    "base-uri 'none'", "form-action 'none'", "object-src 'none'"]) {
     assert.ok(checkedIn.split(";").map((d) => d.trim()).includes(directive), directive);
   }
   assert.doesNotMatch(checkedIn, /unsafe-inline|unsafe-eval/);

@@ -1,5 +1,5 @@
 // The dashboard's page: state, rendering and the requests it sends. The rules live in the tested modules (auth,
-// session, api, manager, links); this file wires them to the DOM. Text is always set with textContent, never parsed
+// session, api, manager, links, time); this file wires them to the DOM. Text is always set with textContent, never parsed
 // as HTML. Nothing here logs a request, a response or a token.
 
 import defaults from "../config.js";
@@ -10,6 +10,7 @@ import { appJobLink, parseRoute, routeHash, webJobLink } from "./links.js";
 import * as M from "./manager.js";
 import { MAX_PAGES, PAGE_LIMIT, createLoader } from "./loader.js";
 import { Session, SessionEnded } from "./session.js";
+import { dateTimeText, weekdayText, whenText } from "./time.js";
 
 const WORKSPACE_KEY = "carvis.web.workspace";
 
@@ -73,13 +74,21 @@ function card(title, ...lines) {
   return h("section", { class: "card" }, h("h3", {}, title), ...lines);
 }
 
-function table(headers, rows) {
-  return h("table", {}, h("thead", {}, h("tr", {}, headers.map((t) => h("th", { scope: "col" }, t)))),
-    h("tbody", {}, rows));
+/** A Figma-style table: a header strip and one strip per row; `kind` picks the column widths (styles.css). */
+function table(headers, rows, kind = "ro-table") {
+  return h("table", { class: kind }, h("colgroup", {}, headers.map(() => h("col", {}))),
+    h("thead", {}, h("tr", {}, headers.map((t) => h("th", { scope: "col" }, t)))), h("tbody", {}, rows));
+}
+
+/** The CARVIS wordmark: Figma's own vector (assets/), white on the sidebar, petrol on the light panels. */
+function wordmark(tone = "white") {
+  return h("span", { class: "wordmark" },
+    h("img", { src: `assets/wordmark-${tone}.svg`, alt: "CARVIS", width: "124.621", height: "15.6317" }));
 }
 
 function problemBanner() {
   if (!state.problem) return null;
+  if (state.problem.tone === "notice") return h("p", { class: "notice", role: "status" }, state.problem.message);
   const retry = state.retry && state.problem.next === "retry" ? button("Try again", state.retry) : null;
   return h("div", { class: "problem", role: "alert" }, h("p", {}, state.problem.message), retry);
 }
@@ -319,11 +328,11 @@ function signInScreen() {
   h("button", { type: "submit", class: "button primary", disabled: busy }, busy ? "Please wait…" : awaiting ? "Sign in" : "Email me a code"));
   return h("main", { class: "centered" },
     h("div", { class: "panel" },
-      h("p", { class: "wordmark dark" }, "CARVIS"),
+      wordmark("petrol"),
       h("h1", {}, "Manager dashboard"),
       h("p", { class: "muted" }, awaiting
-        ? `Enter the code CARVIS emailed to ${state.email}. The link in that email opens the CARVIS iPhone app, not this page.`
-        : "Sign in with the email address of your CARVIS account. Accounts are set up for you; this page creates none."),
+        ? `Type the code from the email CARVIS sent to ${state.email}. The link in that email is for the CARVIS iPhone app, not this page.`
+        : "Sign in with the email address of your CARVIS account. CARVIS emails you a code to type here. Accounts are set up for you; this page creates none."),
       state.signInMessage ? h("p", { class: "problem", role: "alert" }, state.signInMessage) : null,
       form,
       awaiting ? button("Use another address", () => { state.phase = "signedOut"; state.signInMessage = null; render(); }) : null));
@@ -342,7 +351,7 @@ function chooseScreen() {
   const none = !state.workspaces.some((w) => M.dashboardAvailability(w).available);
   return h("main", { class: "centered" },
     h("div", { class: "panel wide" },
-      h("p", { class: "wordmark dark" }, "CARVIS"),
+      wordmark("petrol"),
       h("h1", {}, "Choose a shop"),
       none ? h("p", { class: "problem", role: "status" }, "Not available. The manager dashboard is for a shop's owners and managers, and none of your workspaces is one you manage.") : null,
       h("ul", { class: "choices" }, rows),
@@ -352,10 +361,10 @@ function chooseScreen() {
 function unavailableScreen() {
   return h("main", { class: "centered" },
     h("div", { class: "panel" },
-      h("p", { class: "wordmark dark" }, "CARVIS"),
+      wordmark("petrol"),
       h("h1", {}, "Not available"),
       h("p", {}, M.dashboardAvailability(state.workspace).message),
-      button("Choose another shop", chooseShop), " ", button("Sign out", () => signOut())));
+      h("div", { class: "row" }, button("Choose another shop", chooseShop), button("Sign out", () => signOut()))));
 }
 
 function sidebar(route) {
@@ -365,7 +374,7 @@ function sidebar(route) {
   const current = route.screen === "job" || route.screen === "handoff" ? "jobs" : route.screen;
   const who = state.me?.display_name || state.me?.email || "Signed in";
   return h("aside", { class: "sidebar" },
-    h("p", { class: "wordmark" }, "CARVIS"),
+    wordmark("white"),
     h("p", { class: "shop" }, ws.name),
     h("p", { class: "shop-kind" }, label ?? "Shop"),
     h("nav", { "aria-label": "Dashboard" }, nav.map(([screen, title]) =>
@@ -375,7 +384,7 @@ function sidebar(route) {
 }
 
 function header(title, subtitle) {
-  return [h("h1", {}, title), subtitle ? h("p", { class: "muted subtitle" }, subtitle) : null];
+  return [h("h1", {}, title), subtitle ? h("p", { class: "subtitle" }, subtitle) : null];
 }
 
 function simulatedNote() {
@@ -384,50 +393,62 @@ function simulatedNote() {
 }
 
 function jobRow(job) {
-  return h("tr", {},
-    h("td", {}, h("a", { href: routeHash({ screen: "job", jobID: job.id }) }, M.jobTitle(job))),
+  return h("tr", { class: "linked" },
+    h("td", {}, h("a", { class: "row-link", href: routeHash({ screen: "job", jobID: job.id }) }, M.jobTitle(job))),
     h("td", {}, M.vehicleText(state.vehicles.get(job.vehicle_id))),
     h("td", {}, M.assigneeText(job.assignee_user_id, state.acc.userID, state.members)),
     h("td", {}, M.statusTitle(job.status), job.simulated ? h("span", { class: "badge" }, "Simulated") : null));
 }
 
-function jobTable(jobs, empty) {
+function jobTable(jobs, empty, assigneeHeader) {
   if (!jobs.length) return h("p", { class: "muted" }, empty);
-  return table(["Job", "Vehicle", "Assigned to", "Status"], jobs.map(jobRow));
+  return table(["Repair order", "Vehicle", assigneeHeader, "Status"], jobs.map(jobRow));
 }
 
 function overviewScreen() {
   const o = M.overview(state.jobs, state.observations);
   const groups = M.jobGroups(state.jobs);
+  const sim = M.isSimulated(state.acc.kind);
   return [
-    ...header("Shop overview", `${state.workspace.name}${M.isSimulated(state.acc.kind) ? " · Simulated workspace" : ""}`),
+    ...header("Shop overview", `${weekdayText()} · ${state.workspace.name}${sim ? " · Simulated workspace" : ""}`),
     h("div", { class: "stats" },
       h("div", { class: "stat" }, h("strong", {}, String(o.inProgress)), h("span", {}, "Jobs in progress")),
       h("div", { class: "stat" }, h("strong", {}, String(o.attention.length)), h("span", {}, "Needs review")),
       h("div", { class: "stat" }, h("strong", {}, String(o.completed)), h("span", {}, "Completed"))),
     h("h2", {}, "Needs attention"),
     o.attention.length
-      ? o.attention.map(({ job, observation }) => h("a", { class: "card link", href: routeHash({ screen: "job", jobID: job.id }) },
-        h("h3", {}, M.jobTitle(job)),
-        h("p", {}, M.observationText(observation)),
-        h("p", { class: "accent" }, `${M.observationStatus(observation)} · ${M.assigneeText(observation.author_user_id, state.acc.userID, state.members)} · ${observation.created_at}`)))
+      ? o.attention.map(({ job, observation }) => h("a", { class: "card", href: routeHash({ screen: "job", jobID: job.id }) },
+        h("h3", { class: "title-clamp" }, `${M.observationText(observation)} · ${job.reference ? `RO ${job.reference}` : job.title}`),
+        h("p", {}, `${M.assigneeText(observation.author_user_id, state.acc.userID, state.members)} reported an observation at ${whenText(observation.created_at)}. Review it before authorizing additional work.`),
+        h("p", { class: "accent" }, "Awaiting review")))
       : h("p", { class: "muted" }, "No observation is waiting for review in the open jobs."),
     h("h2", {}, "Active jobs"),
-    jobTable([...groups.inProgress, ...groups.upcoming], "No job is in progress or upcoming."),
+    jobTable([...groups.inProgress, ...groups.upcoming], "No job is in progress or upcoming.", "Technician"),
+    simulatedNote(),
   ];
 }
 
 function jobsScreen() {
   const g = M.jobGroups(state.jobs);
+  const sim = M.isSimulated(state.acc.kind);
   return [
-    ...header("Jobs", `All jobs of ${state.workspace.name}${M.isSimulated(state.acc.kind) ? " · Simulated data" : ""}`),
+    ...header("Repair orders", `All jobs · ${state.workspace.name}${sim ? " · Simulated data" : ""}`),
     state.jobsTruncated ? h("p", { class: "muted" }, `Only the first ${PAGE_LIMIT * MAX_PAGES} jobs are shown.`) : null,
-    h("h2", {}, "In progress"), jobTable(g.inProgress, "None."),
-    h("h2", {}, "Upcoming"), jobTable(g.upcoming, "None."),
-    h("h2", {}, "Completed"), jobTable(g.completed, "None."),
-    h("h2", {}, "Cancelled"), jobTable(g.cancelled, "None."),
+    jobTable([...g.inProgress, ...g.upcoming, ...g.completed, ...g.cancelled], "This shop has no jobs yet.", "Assigned to"),
     h("p", { class: "muted" }, "New jobs are started from the CARVIS iPhone app. Assign or cancel a job from its page."),
+    simulatedNote(),
   ];
+}
+
+function timelineItem(item, acc) {
+  const o = item.observation;
+  return h("li", { class: "event" },
+    h("h3", {}, `${whenText(item.at)} · ${item.title}`),
+    item.detail ? h("p", { class: item.kind === "completed" ? "quote" : null }, item.detail) : null,
+    item.accent ? h("p", { class: "accent" }, item.accent) : null,
+    o && !o.acknowledged_by && acc.canAcknowledge
+      ? button(state.gate.inFlight === `observation:${o.id}` ? "Acknowledging…" : "Acknowledge", () => acknowledge(o))
+      : null);
 }
 
 function jobScreen() {
@@ -435,8 +456,8 @@ function jobScreen() {
   if (!job) return header("Job", null);
   const vehicle = state.vehicles.get(job.vehicle_id);
   const acc = state.acc;
-  const times = [job.started_at ? `Started ${job.started_at}` : null, job.completed_at ? `Completed ${job.completed_at}` : null]
-    .filter(Boolean).join(" · ");
+  const times = [job.started_at ? `Started ${whenText(job.started_at)}` : null,
+    job.completed_at ? `Completed ${whenText(job.completed_at)}` : null].filter(Boolean).join(" · ");
   const choices = M.assigneeChoices(acc, state.members);
   const select = h("select", { id: "assignee", "aria-label": "Assign to" },
     choices.map((c) => h("option", { value: c.id ?? "", selected: (c.id ?? null) === (job.assignee_user_id ?? null) }, c.title)));
@@ -444,14 +465,20 @@ function jobScreen() {
   return [
     ...header(M.jobTitle(job), `${M.vehicleText(vehicle)} · ${M.assigneeText(job.assignee_user_id, acc.userID, state.members)}`),
     h("div", { class: "cards" },
-      card("Vehicle", h("p", {}, M.vehicleText(vehicle)), vehicle?.vin ? h("p", { class: "muted" }, `VIN ${vehicle.vin}`) : null,
+      // A job is started only on a confirmed snapshot of its vehicle, so a snapshot on the job means confirmed.
+      card(job.vehicle_snapshot_id ? "Vehicle confirmed" : "Vehicle", h("p", {}, M.vehicleText(vehicle)),
+        vehicle?.vin ? h("p", {}, "VIN ", h("span", { class: "mono" }, vehicle.vin)) : null,
         job.simulated ? h("p", { class: "accent" }, "Simulated vehicle") : null),
       card("Job status", h("p", {}, [M.statusTitle(job.status), times].filter(Boolean).join(" · ")),
         h("p", { class: "accent" }, job.simulated ? "Simulated job · not synchronized anywhere" : "Kept in CARVIS only · no shop system connected"))),
-    summary ? card("Completion summary", h("p", { class: "quote" }, summary)) : null,
+    summary ? card("Completion summary", h("p", { class: "quote strong" }, summary)) : null,
+    h("h2", {}, "Job activity"),
+    h("ol", { class: "timeline" }, M.jobTimeline(job, state.jobObservations ?? [], acc.userID, state.members)
+      .map((item) => timelineItem(item, acc))),
+    h("p", { class: "muted" }, M.REVIEW_NOTE),
     M.canChangeJob(acc, job) ? h("section", { class: "card" },
       h("h3", {}, "Assignment"),
-      M.assigneeLimitNote(acc) ? h("p", { class: "muted" }, M.assigneeLimitNote(acc)) : null,
+      M.assigneeLimitNote(acc) ? h("p", {}, M.assigneeLimitNote(acc)) : null,
       h("div", { class: "row" }, select,
         button(state.gate.inFlight === `job:${job.id}` ? "Saving…" : "Save assignment", () => {
           const value = select.value || null;
@@ -459,19 +486,8 @@ function jobScreen() {
           assign(job, value);
         }, { kind: "primary" }),
         button("Cancel job", () => cancelJob(job), { kind: "danger" }))) : null,
-    h("h2", {}, "Observations"),
-    h("p", { class: "muted" }, M.REVIEW_NOTE),
-    (state.jobObservations ?? []).length
-      ? state.jobObservations.map((o) => h("section", { class: "card" },
-        h("h3", {}, `${o.created_at} · ${M.assigneeText(o.author_user_id, acc.userID, state.members)}`),
-        h("p", { class: "quote" }, M.observationText(o)),
-        h("p", { class: "accent" }, M.observationStatus(o), o.acknowledged_by
-          ? ` by ${M.assigneeText(o.acknowledged_by, acc.userID, state.members)}. Additional work not authorized.` : ""),
-        !o.acknowledged_by && acc.canAcknowledge
-          ? button(state.gate.inFlight === `observation:${o.id}` ? "Acknowledging…" : "Acknowledge", () => acknowledge(o))
-          : null))
-      : h("p", { class: "muted" }, "No observation was sent for this job."),
-    h("p", {}, h("a", { class: "button secondary", href: routeHash({ screen: "handoff", jobID: job.id }) }, "Continue on iPhone")),
+    h("a", { class: "button secondary", href: routeHash({ screen: "handoff", jobID: job.id }) }, "Continue on iPhone"),
+    simulatedNote(),
   ];
 }
 
@@ -481,17 +497,18 @@ function handoffScreen() {
   const app = appJobLink(job.id);
   const web = webJobLink(location.origin, job.id);
   const copy = (text, what) => navigator.clipboard?.writeText(text).then(
-    () => { state.problem = { message: `${what} copied.`, next: "none" }; render(); },
+    () => { state.problem = { message: `${what} copied.`, next: "none", tone: "notice" }; render(); },
     () => { state.problem = { message: "Copying is not available here. Select the link and copy it.", next: "none" }; render(); });
   return [
     ...header("Continue on your iPhone", `${M.jobTitle(job)} · ${M.vehicleText(state.vehicles.get(job.vehicle_id))}`),
-    card("Open CARVIS on the iPhone",
-      h("p", {}, "Voice, the VIN camera and Bay Mode are in the CARVIS iPhone app."),
-      h("p", {}, "The app link opens CARVIS on an iPhone where it is installed. It holds only this job's ID: after you sign in there, CARVIS shows the job if your account may see it.")),
-    card("Job links",
-      h("p", {}, h("code", {}, app)), button("Copy app link", () => copy(app, "App link")),
-      web ? h("p", {}, h("code", {}, web)) : null, web ? button("Copy dashboard link", () => copy(web, "Dashboard link")) : null,
-      h("p", { class: "muted" }, "No sign-in, email or other personal data is in either link. CARVIS does not send links: share them yourself.")),
+    card("Open CARVIS mobile", h("p", {}, "Voice, the VIN camera and Bay Mode are in the CARVIS iPhone app.")),
+    card("Continue to this job",
+      h("p", {}, "The app link opens CARVIS on an iPhone where it is installed. It holds only this job's ID: after you sign in there, CARVIS shows the job if your account may see it."),
+      h("p", {}, "App link: ", h("code", {}, app)),
+      web ? h("p", {}, "Dashboard link: ", h("code", {}, web)) : null),
+    button("Copy job link", () => copy(app, "App link"), { kind: "primary wide" }),
+    web ? button("Copy dashboard link", () => copy(web, "Dashboard link"), { kind: "secondary wide" }) : null,
+    h("p", { class: "muted" }, "No sign-in, email or other personal data is in either link. CARVIS does not send links: share them yourself."),
     h("p", {}, h("a", { href: routeHash({ screen: "job", jobID: job.id }) }, "Back to the job")),
   ];
 }
@@ -500,52 +517,61 @@ function teamScreen() {
   const acc = state.acc;
   const ws = state.workspace;
   const members = acc.canListMembers
-    ? table(["Name", "Email", "Role"], (state.members ?? []).map((m) =>
-      h("tr", {}, h("td", {}, m.user_id === acc.userID ? "You" : M.memberName(m)), h("td", {}, m.email ?? "Not shown"),
-        h("td", {}, M.roleTitle(m.role)))))
+    ? table(["Name", "Role", "Status", "Access"], (state.members ?? []).map((m) =>
+      h("tr", {}, h("td", {}, m.user_id === acc.userID ? `${M.memberName(m)} (you)` : M.memberName(m)),
+        h("td", {}, M.roleTitle(m.role)), h("td", {}, "Active"), h("td", {}, M.accessTitle(m.role)))), "team-table")
     : h("p", { class: "muted" }, "Only an owner of this shop can see its team list.");
   let invitations;
   if (!acc.canSeeInvitations) {
-    invitations = h("p", { class: "muted" }, M.invitationsUnavailableReason(acc.kind) ?? "Invitations are not available to your role.");
+    invitations = [card("Invitation controls",
+      h("p", {}, M.invitationsUnavailableReason(acc.kind) ?? "Invitations are not available to your role."))];
   } else {
     invitations = [
-      h("p", { class: "muted" }, `${M.invitationScope(acc.kind, ws.name)} Each invitation works once and expires after 7 days. Membership is granted only when the invited person signs in and accepts it.`),
+      button(state.gate.inFlight === `invite:${ws.id}` ? "Creating…" : "Invite team member", createInvitation, { kind: "primary" }),
+      card("Invitation controls",
+        h("p", {}, `${M.invitationScope(acc.kind, ws.name)} Each invitation works once and expires after 7 days. Membership is granted only when the invited person signs in and accepts it.`)),
       state.created ? h("section", { class: "card highlight", role: "status" },
         h("h3", {}, "Invitation created: share it now"),
         h("p", {}, "This code is shown once. CARVIS keeps only a fingerprint of it and sends nothing: share it yourself."),
         h("p", {}, "Link: ", h("code", {}, state.created.link)),
         h("p", {}, "Code: ", h("code", {}, state.created.token)),
-        h("p", { class: "muted" }, `Expires ${state.created.expires_at}.${state.created.simulated ? " Simulated shop: it admits only to this shop." : ""}`),
-        button("Done, hide the code", () => { state.created = null; render(); })) : null,
-      h("p", {}, button(state.gate.inFlight === `invite:${ws.id}` ? "Creating…" : "Create invitation", createInvitation, { kind: "primary" })),
-      table(["Created", "Expires", "Status", ""], (state.invitations ?? []).map((i) =>
-        h("tr", {}, h("td", {}, i.created_at), h("td", {}, i.expires_at), h("td", {}, M.invitationTitle(i.status)),
-          h("td", {}, M.canRevoke(i) ? button("Revoke", () => revoke(i), { kind: "danger" }) : "")))),
+        h("p", {}, `Expires ${dateTimeText(state.created.expires_at)}.${state.created.simulated ? " Simulated shop: it admits only to this shop." : ""}`),
+        h("div", { class: "row" }, button("Done, hide the code", () => { state.created = null; render(); }))) : null,
+      h("h2", {}, "Invitations"),
+      (state.invitations ?? []).length
+        ? table(["Created", "Expires", "Status", ""], state.invitations.map((i) =>
+          h("tr", {}, h("td", {}, dateTimeText(i.created_at)), h("td", {}, dateTimeText(i.expires_at)),
+            h("td", {}, M.invitationTitle(i.status)),
+            h("td", {}, M.canRevoke(i) ? button("Revoke", () => revoke(i), { kind: "danger" }) : ""))), "team-table")
+        : h("p", { class: "muted" }, "No invitation has been made for this shop."),
     ];
   }
   return [
     ...header("Team & invitations", `People and access for ${ws.name}`),
-    h("h2", {}, "Members"), members,
-    h("h2", {}, "Invitations"), invitations,
+    members,
+    ...invitations,
     h("p", { class: "muted" }, "Changing roles and removing members are not part of this version."),
+    simulatedNote(),
   ];
 }
 
 function integrationsScreen() {
   return [
-    ...header("Connected tools", "What CARVIS uses for this shop. No live shop-system integration in this version."),
+    ...header("Connected tools", "What CARVIS uses for this shop · No live shop-system integration in this version"),
     h("div", { class: "cards" }, (state.integrations ?? []).map((i) =>
       card(M.integrationName(i), h("p", {}, M.integrationCategory(i)), h("p", { class: "accent" }, M.integrationStatus(i))))),
     h("p", { class: "muted" }, M.INTEGRATIONS_FOOTER),
+    simulatedNote(),
   ];
 }
 
 function settingsScreen() {
   return [
     ...header("Settings", null),
-    card("Account", h("p", {}, state.me?.display_name ?? "No display name"), h("p", { class: "muted" }, state.me?.email ?? "")),
-    card("Shop", h("p", {}, state.workspace.name), h("p", { class: "muted" }, `${M.roleTitle(state.workspace.role)}${M.shopLabel(state.acc.kind) ? ` · ${M.shopLabel(state.acc.kind)}` : ""}`)),
-    h("p", {}, button("Choose another shop", chooseShop), " ", button("Sign out", () => signOut(), { kind: "danger" })),
+    h("div", { class: "cards" },
+      card("Account", h("p", { class: "strong" }, state.me?.display_name ?? "No display name"), h("p", {}, state.me?.email ?? "")),
+      card("Shop", h("p", { class: "strong" }, state.workspace.name), h("p", {}, `${M.roleTitle(state.workspace.role)}${M.shopLabel(state.acc.kind) ? ` · ${M.shopLabel(state.acc.kind)}` : ""}`))),
+    h("div", { class: "row" }, button("Choose another shop", chooseShop), button("Sign out", () => signOut(), { kind: "danger" })),
     h("p", { class: "muted" }, "Signing out clears this tab's session. Closing the tab also ends it."),
   ];
 }
@@ -555,14 +581,14 @@ function dashboard() {
   const screens = { overview: overviewScreen, jobs: jobsScreen, job: jobScreen, handoff: handoffScreen, team: teamScreen,
     integrations: integrationsScreen, settings: settingsScreen };
   return h("div", { class: "layout" }, sidebar(route),
-    h("main", { class: "content" }, simulatedNote(), problemBanner(), ...[screens[route.screen]()].flat()));
+    h("main", { class: "content" }, problemBanner(), ...[screens[route.screen]()].flat()));
 }
 
 function render() {
   let view;
   switch (state.phase) {
     case "configProblem":
-      view = h("main", { class: "centered" }, h("div", { class: "panel" }, h("h1", {}, "Configuration needed"),
+      view = h("main", { class: "centered" }, h("div", { class: "panel" }, wordmark("petrol"), h("h1", {}, "Configuration needed"),
         h("ul", {}, state.signInMessage.map((p) => h("li", {}, p))), h("p", { class: "muted" }, "See web/README.md.")));
       break;
     case "signedOut": case "awaitingCode": case "busy":

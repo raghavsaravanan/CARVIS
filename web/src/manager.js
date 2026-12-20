@@ -178,7 +178,50 @@ export function observationStatus(o) {
   return o.acknowledged_by ? "Acknowledged" : "Needs review";
 }
 
-export const REVIEW_NOTE = "Review it with the technician in the shop. Acknowledging records that you read it; it does not approve any additional work.";
+/**
+ * A job's activity (Figma W03 "Job activity"), built only from the job's own times and its observations, as the
+ * iPhone app's `JobActivity.timeline` does: the events table has no read route, so nothing else is shown and nothing
+ * is invented. Oldest first; equal or unreadable times keep the order below. Each item is
+ * `{ id, kind, at, title, detail, accent, observation }`; `observation` is set on an observation's own item.
+ */
+export function jobTimeline(job, observations, me, members) {
+  const items = [{ id: "created", kind: "created", at: job.created_at, title: "Job created", detail: null, accent: null }];
+  if (job.started_at) {
+    items.push({ id: "started", kind: "started", at: job.started_at, title: "Job started",
+      detail: "The vehicle was confirmed and the job started.", accent: null });
+  }
+  for (const o of observations ?? []) {
+    items.push({ id: `observation-${o.id}`, kind: "observation", at: o.created_at, title: observationText(o),
+      detail: `${assigneeText(o.author_user_id, me, members)} recorded an observation.`,
+      accent: o.acknowledged_by ? null : "Needs manager review", observation: o });
+    if (o.acknowledged_by) {
+      items.push({ id: `acknowledged-${o.id}`, kind: "acknowledged", at: o.acknowledged_at ?? o.created_at,
+        title: "Manager review",
+        detail: `Acknowledged by ${assigneeText(o.acknowledged_by, me, members)}. Additional work not authorized.`,
+        accent: null });
+    }
+  }
+  if (job.status === "completed" && job.completed_at) {
+    items.push({ id: "completed", kind: "completed", at: job.completed_at, title: "Job completed",
+      detail: summaryText(job), accent: null });
+  }
+  const time = (item) => {
+    const t = Date.parse(item.at);
+    return Number.isNaN(t) ? Number.POSITIVE_INFINITY : t;
+  };
+  // Infinity - Infinity is NaN, which is falsy: two unreadable times also keep their order.
+  return items.map((item, index) => ({ item, index }))
+    .sort((a, b) => (time(a.item) - time(b.item)) || (a.index - b.index)).map(({ item }) => item);
+}
+
+/** What a member may do here, in words (Figma W04 "Access"); from the role alone. */
+export function accessTitle(role) {
+  if (role === "owner") return "Shop administration";
+  if (role === "admin") return "Shop management";
+  return "Assigned work";
+}
+
+export const REVIEW_NOTE ="Review it with the technician in the shop. Acknowledging records that you read it; it does not approve any additional work.";
 export const AUTHORIZATION_NOTE = "Work authorization: unchanged. Acknowledging approves no additional work.";
 
 // --- invitations -----------------------------------------------------------------------------------------------------

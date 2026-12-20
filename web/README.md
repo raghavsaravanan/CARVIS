@@ -16,9 +16,21 @@ dependency, no CDN script.
 | W05 Integrations | The fixed list; nothing claims a connection or a sync | `GET /v1/workspaces/{id}/integrations` |
 | W06 Mobile handoff | "Continue on your iPhone": the job's app link and dashboard link to copy | none |
 
+**Visual system** (UI-W): the Figma frames' exact values (sidebar 222 wide, content 32 from it and 40 from the top,
+18 between blocks, Figma's table columns and row strips, cards with radius 14, buttons 50 high with radius 12) and the
+"CARVIS / Website light" colours. The wordmark is Figma's own vector (`assets/`). Fonts are self-hosted in `fonts/`
+(the OFL files the iPhone app bundles, with their licences): Archivo Medium for headings, Inter for the interface, IBM
+Plex Mono only where characters must line up (an invitation code, a VIN). The page's policy allows them with
+`font-src 'self'`; nothing is loaded from another origin. Times are shown in the browser's locale and time zone
+(`src/time.js`), never as the server's ISO text. W03's "Job activity" is built from the job's own times and its
+observations (`jobTimeline` in `src/manager.js`, as the iPhone app's `JobActivity.timeline`), with no API change. The
+sign-in screen has no Figma frame; it uses the same system with pill buttons.
+
 Changed from the design on purpose: "Send link to my phone" is left out (CARVIS sends nothing; the manager copies the
 link), "Configure provider" is left out (no provider can be configured in this version), the bay number is not shown
-(no field), "Completed today" is "Completed", and job creation stays in the iPhone app. Settings shows the account and
+(no field), "Completed today" is "Completed", job creation stays in the iPhone app, and there is no "Assign work" button on W02
+(assignment is on each job's page). W02 is one "Repair orders" table, ordered in progress, upcoming, completed,
+cancelled. W03 keeps the assignment and "Cancel job" controls below the activity. Settings shows the account and
 shop, "Choose another shop" and "Sign out".
 
 ## Rules (as the iPhone app)
@@ -97,6 +109,6 @@ dashboard signs in with the code); the backend's `CARVIS_WEB_ORIGINS` lists the 
 node --test web/tests/*.test.mjs
 ```
 
-Node's built-in runner, no packages: configuration checks, request building, sign-in requests and session storage,
-refresh and sign-out, error mapping, role gates, labels, the write gate and the link builder. `scripts/verify.sh` and
+Node's built-in runner, no packages: configuration checks, the page's policy, request building, sign-in requests and session storage,
+refresh and sign-out, error mapping, role gates, labels, the write gate, the link builder, the job activity and the time formatting. `scripts/verify.sh` and
 CI's Hygiene job run them. `src/loader.js` holds the reads and drops a reply for a view that is no longer current (another shop, screen or a sign-out); its tests replay both races. `app.js` (the DOM) has no unit tests; it holds no rule of its own.
