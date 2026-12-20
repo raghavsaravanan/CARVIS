@@ -207,9 +207,12 @@ final class SessionStore {
     @discardableResult
     func refreshWorkspaces() async -> Bool {
         guard phase == .signedIn else { return false }
+        let asked = stamp
         do {
             let page: V1.Page<V1.Workspace> = try await client.send(.get, "/v1/workspaces",
                                                                      query: [URLQueryItem(name: "limit", value: "100")])
+            // Signed out (or another user) meanwhile: this list is not the current session's.
+            guard stamp.admits(replyTo: asked) else { return false }
             workspaces = page.items
             if let selected = selectedWorkspaceID, !page.items.contains(where: { $0.id == selected }) {
                 chooseAnotherWorkspace()
@@ -230,6 +233,7 @@ final class SessionStore {
     }
 
     func signOut(message: String? = nil) async {
+        client.sessions.end()
         onSessionEnded?()
         let access = await auth.endLocally()
         deletionStatus = nil
@@ -257,24 +261,36 @@ final class SessionStore {
     /// Any `/v1` call that answers 401 comes here. A 401 also means the account is being deleted (05-api-v1.md,
     /// "Signing in during and after deletion"), so `GET /v1/me/deletion` is asked first (with a refreshed token after its
     /// own 401): a pending deletion shows its status and restore; anything else ends the session.
+    /// Only a 401 of a request sent in the current session acts (`SessionLedger`): a late 401 of an earlier session
+    /// (signed out, or another user signed in since) is dropped, so it never signs out or replaces the current one.
     func handle(_ failure: V1.Failure) async {
-        guard failure == .unauthorized else { return }
-        guard deletionStatus == nil, !probingDeletion else { return }
-        switch phase {
-        case .signedIn, .loadingAccount: break
-        default: return
-        }
-        switch DeletionGate.after401(await probeDeletion()) {
+        guard failure == .unauthorized, client.sessions.takeUnauthorized() else { return }
+        guard deletionStatus == nil, !probingDeletion, stamp.active else { return }
+        let asked = stamp
+        let probe = await probeDeletion()
+        // Signed out, or another user signed in, while the probe was in flight: its reply is not this session's.
+        guard deletionStatus == nil else { return }
+        switch DeletionGate.after401(probe, asked: asked, now: stamp) {
         case .pendingDeletion(let deletion):
-            enterDeletion(deletion)
+            enterDeletion(deletion, asked: asked)
         case .signOut:
             await signOut(message: SignInPhase.text(for: .unauthorized))
+        case nil:
+            return
         }
     }
 
     // MARK: Account deletion (M4-7)
 
     @ObservationIgnored private var probingDeletion = false
+    /// Taken by every caller before it awaits a `/v1` request, and handed back with the reply (`handle`, `enterDeletion`).
+    var stamp: SessionStamp {
+        let active = switch phase {
+        case .signedIn, .loadingAccount: true
+        default: false
+        }
+        return SessionStamp(epoch: client.sessions.current, userID: me?.id, active: active)
+    }
 
     private func probeDeletion() async -> Result<V1.Deletion, V1.Failure> {
         probingDeletion = true
@@ -287,9 +303,10 @@ final class SessionStore {
     }
 
     /// `DELETE /v1/me` answered: the account is being deleted. Any call ends and every protected screen and cache is
-    /// dropped; only the deletion status remains.
-    func enterDeletion(_ deletion: V1.Deletion) {
-        guard deletion.isDeleting else { return }
+    /// dropped; only the deletion status remains. `asked` is `stamp` from before the request: a reply that arrives after
+    /// the session ended or changed user is dropped (it must not show A's deletion, or clear B's session).
+    func enterDeletion(_ deletion: V1.Deletion, asked: SessionStamp) {
+        guard DeletionGate.enters(deletion, asked: asked, now: stamp) else { return }
         onSessionEnded?()
         me = nil
         workspaces = []
@@ -304,13 +321,17 @@ final class SessionStore {
     func restoreAccount() async {
         guard var status = deletionStatus, status.beginRestore() else { return }
         deletionStatus = status
+        let asked = stamp
         do {
             try await client.restoreAccount()
+            // Signed out while restoring: the reply belongs to that ended session.
+            guard stamp.admits(replyTo: asked), deletionStatus != nil else { return }
             status.restored()
             deletionStatus = nil
             phase = .loadingAccount
             await loadAccount()
         } catch {
+            guard stamp.admits(replyTo: asked), deletionStatus != nil else { return }
             let problem = AccountProblem.restore(error as? V1.Failure ?? .transport)
             if problem.next == .signedOut {
                 await signOut(message: SignInPhase.text(for: .unauthorized))
@@ -325,10 +346,11 @@ final class SessionStore {
     func refreshDeletion() async {
         guard var status = deletionStatus, status.beginRefresh() else { return }
         deletionStatus = status
+        let asked = stamp
         do {
             let deletion = try await client.deletionStatus()
+            guard stamp.admits(replyTo: asked), deletionStatus != nil else { return }
             status.refreshed(deletion)
-            guard deletionStatus != nil else { return }
             if status.phase == .restored {
                 deletionStatus = nil
                 phase = .loadingAccount
@@ -337,7 +359,8 @@ final class SessionStore {
                 deletionStatus = status
             }
         } catch {
-            let problem = AccountProblem.restore(error as? V1.Failure ?? .transport)
+            guard stamp.admits(replyTo: asked), deletionStatus != nil else { return }
+            let problem = AccountProblem.deletionStatus(error as? V1.Failure ?? .transport)
             if problem.next == .signedOut {
                 await signOut(message: SignInPhase.text(for: .unauthorized))
                 return
@@ -350,10 +373,13 @@ final class SessionStore {
     // MARK: Private
 
     private func loadAccount() async {
+        let asked = stamp
         do {
             let me: V1.Me = try await client.send(.get, "/v1/me")
             let page: V1.Page<V1.Workspace> = try await client.send(.get, "/v1/workspaces",
                                                                      query: [URLQueryItem(name: "limit", value: "100")])
+            // Signed out while loading: the account read belongs to that ended session.
+            guard stamp.admits(replyTo: asked) else { return }
             self.me = me
             workspaces = page.items
             let saved = defaults.string(forKey: Self.selectionKey)
@@ -367,16 +393,26 @@ final class SessionStore {
             canRetryAccount = false
             apply(.accountLoaded)
         } catch let failure as V1.Failure {
+            guard stamp.admits(replyTo: asked) else { return }
             // A 401 may be an account being deleted: its status is shown instead of the sign-in screen (M4-7).
-            if failure == .unauthorized, !probingDeletion,
-               case .pendingDeletion(let deletion) = DeletionGate.after401(await probeDeletion()) {
-                enterDeletion(deletion)
-                return
+            if failure == .unauthorized, !probingDeletion {
+                let asked = stamp
+                let probe = await probeDeletion()
+                // Signed out (or another account loaded) while the probe was in flight: drop this load entirely.
+                guard deletionStatus == nil, let decision = DeletionGate.after401(probe, asked: asked, now: stamp) else { return }
+                if case .pendingDeletion(let deletion) = decision {
+                    enterDeletion(deletion, asked: asked)
+                    return
+                }
             }
-            if failure == .unauthorized || failure == .unsupportedClient { await auth.signOut() }
+            if failure == .unauthorized || failure == .unsupportedClient {
+                client.sessions.end()
+                await auth.signOut()
+            }
             canRetryAccount = failure != .unauthorized && failure != .unsupportedClient
             apply(.accountFailed(failure))
         } catch {
+            guard stamp.admits(replyTo: asked) else { return }
             canRetryAccount = true
             apply(.accountFailed(.transport))
         }

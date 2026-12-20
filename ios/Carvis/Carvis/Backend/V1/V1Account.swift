@@ -109,8 +109,13 @@ nonisolated struct AccountProblem: Equatable, Sendable {
 
     let message: String
     let next: Next
+    /// True when a write got no readable answer, so its outcome is unknown (`unknownOutcome`).
+    var outcomeUnknown = false
 
     var isRetryable: Bool { next == .retry }
+
+    /// The card title: `known` ("Not scheduled", …) only when the server's answer says so.
+    func title(_ known: String) -> String { outcomeUnknown ? "Not confirmed" : known }
 
     static func deletion(_ failure: V1.Failure) -> AccountProblem {
         switch failure {
@@ -122,6 +127,8 @@ nonisolated struct AccountProblem: Equatable, Sendable {
                 next: shop.map { .nameOwner(workspaceID: $0) } ?? .none)
         case .conflict:
             return AccountProblem(message: "Deletion could not be scheduled. Nothing changed.", next: .none)
+        case .transport, .malformedResponse:
+            return unknownOutcome(failure, whether: "deletion was scheduled")
         default:
             return common(failure, what: "Deletion was not scheduled")
         }
@@ -134,9 +141,16 @@ nonisolated struct AccountProblem: Equatable, Sendable {
                                   next: .restoreEnded)
         case .conflict:
             return AccountProblem(message: "The account could not be restored right now.", next: .none)
+        case .transport, .malformedResponse:
+            return unknownOutcome(failure, whether: "the account was restored")
         default:
             return common(failure, what: "The account was not restored")
         }
+    }
+
+    /// "Check status" (`GET /v1/me/deletion`) failed: a read, so nothing changed on the server.
+    static func deletionStatus(_ failure: V1.Failure) -> AccountProblem {
+        common(failure, what: "The status could not be checked")
     }
 
     static func export(_ failure: V1.Failure) -> AccountProblem {
@@ -178,9 +192,22 @@ nonisolated struct AccountProblem: Equatable, Sendable {
                                   next: .reload)
         case .invalid:
             return AccountProblem(message: "This person could not be made an owner.", next: .reload)
+        case .transport, .malformedResponse:
+            return unknownOutcome(failure, whether: "this person was made an owner")
         default:
             return common(failure, what: "Nobody was made an owner")
         }
+    }
+
+    /// A write with no readable answer (offline, timed out, or a reply that could not be read): the server may or may not
+    /// have done it, so the copy never says it was not done. `DELETE /v1/me`, `POST /v1/me/restore` and
+    /// `PUT …/owners/{user_id}` are idempotent, so sending the same request again is safe and settles it.
+    static func unknownOutcome(_ failure: V1.Failure, whether outcome: String) -> AccountProblem {
+        let cause = failure == .malformedResponse ? "CARVIS answered, but the reply could not be read"
+            : "No answer arrived (you may be offline, or the request timed out)"
+        return AccountProblem(message: "\(cause), so CARVIS cannot tell whether \(outcome). "
+                              + "Try again to check: sending it again is safe and does not repeat it.", next: .retry,
+                              outcomeUnknown: true)
     }
 
     private static func common(_ failure: V1.Failure, what: String) -> AccountProblem {
@@ -194,7 +221,8 @@ nonisolated struct AccountProblem: Equatable, Sendable {
         case .rateLimited:
             return AccountProblem(message: "\(what): too many account requests. Wait a minute, then try again.", next: .retry)
         case .transport:
-            return AccountProblem(message: "\(what): you appear to be offline. Connect, then try again.", next: .retry)
+            return AccountProblem(message: "\(what): no answer arrived (you may be offline). Connect, then try again.",
+                                  next: .retry)
         case .unsupportedClient:
             return AccountProblem(message: "This version of CARVIS is no longer supported. Update the app.", next: .none)
         case .unavailable(_, true):

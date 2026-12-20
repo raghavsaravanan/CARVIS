@@ -123,11 +123,37 @@ nonisolated extension V1 {
     /// `GET /v1/conversations/{id}`: the conversation, its full vehicle snapshot and a page of its turns.
     struct ConversationDetail: Decodable, Equatable {
         struct Snapshot: Decodable, Equatable {
+            /// The snapshot's `config` as the server stores it (migration 0005, `vehicle_snapshots_confirm`): `year`, `make`,
+            /// `model` at the top, and each variant attribute under `attributes` as `{state, value}`. Only a `known` trim
+            /// with a text value is shown; `unknown`, `not_applicable`, a missing attribute or another type shows none.
             struct Config: Decodable, Equatable {
                 let year: Int?
                 let make: String?
                 let model: String?
                 let trim: String?
+
+                private enum CodingKeys: String, CodingKey { case year, make, model, attributes }
+                private struct Attributes: Decodable { let trim: Attribute? }
+                private struct Attribute: Decodable {
+                    let state: String
+                    let value: String?
+                    private enum CodingKeys: String, CodingKey { case state, value }
+                    init(from decoder: Decoder) throws {
+                        let container = try decoder.container(keyedBy: CodingKeys.self)
+                        state = try container.decode(String.self, forKey: .state)
+                        value = try? container.decodeIfPresent(String.self, forKey: .value)
+                    }
+                }
+
+                init(from decoder: Decoder) throws {
+                    let container = try decoder.container(keyedBy: CodingKeys.self)
+                    year = try container.decodeIfPresent(Int.self, forKey: .year)
+                    make = try container.decodeIfPresent(String.self, forKey: .make)
+                    model = try container.decodeIfPresent(String.self, forKey: .model)
+                    let attribute = (try? container.decodeIfPresent(Attributes.self, forKey: .attributes))??.trim
+                    let value = attribute?.state == "known" ? attribute?.value : nil
+                    trim = value?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? value : nil
+                }
             }
             let id: String
             let vehicleID: String
@@ -381,8 +407,13 @@ nonisolated struct HistoryProblem: Equatable, Sendable {
 
     let message: String
     let next: Next
+    /// True when a write got no readable answer, so its outcome is unknown (`unknownOutcome`).
+    var outcomeUnknown = false
 
     var isRetryable: Bool { next == .retry }
+
+    /// The card title: `known` ("Not sent", "Not removed") only when the server's answer says so.
+    func title(_ known: String) -> String { outcomeUnknown ? "Not confirmed" : known }
 
     static func read(_ failure: V1.Failure) -> HistoryProblem {
         switch failure {
@@ -410,6 +441,9 @@ nonisolated struct HistoryProblem: Equatable, Sendable {
             return HistoryProblem(message: "The report could not be sent. Send it again.", next: .none)
         case .invalid:
             return HistoryProblem(message: "A comment is 1 to 500 characters. Check it and send again.", next: .none)
+        case .transport, .malformedResponse:
+            // Try again resends the same report with the same Idempotency-Key, so it is stored at most once.
+            return unknownOutcome(failure, whether: "the report was sent")
         default:
             return common(failure, what: "The report was not sent")
         }
@@ -422,9 +456,21 @@ nonisolated struct HistoryProblem: Equatable, Sendable {
                                   + "account or membership.", next: .gone)
         case .invalid:
             return HistoryProblem(message: "The report could not be removed for this workspace.", next: .none)
+        case .transport, .malformedResponse:
+            // `DELETE …/feedback` answers 204 also when there is no report, so removing again is safe.
+            return unknownOutcome(failure, whether: "the report was removed")
         default:
             return common(failure, what: "The report was not removed")
         }
+    }
+
+    /// A write with no readable answer: the server may or may not have done it, so the copy never says it was not done.
+    static func unknownOutcome(_ failure: V1.Failure, whether outcome: String) -> HistoryProblem {
+        let cause = failure == .malformedResponse ? "CARVIS answered, but the reply could not be read"
+            : "No answer arrived (you may be offline, or the request timed out)"
+        return HistoryProblem(message: "\(cause), so CARVIS cannot tell whether \(outcome). "
+                              + "Try again to check: sending it again is safe and does not repeat it.", next: .retry,
+                              outcomeUnknown: true)
     }
 
     private static func common(_ failure: V1.Failure, what: String) -> HistoryProblem {
@@ -436,7 +482,8 @@ nonisolated struct HistoryProblem: Equatable, Sendable {
         case .rateLimited:
             return HistoryProblem(message: "\(what): too many requests. Wait a moment, then try again.", next: .retry)
         case .transport:
-            return HistoryProblem(message: "\(what): you appear to be offline. Connect, then try again.", next: .retry)
+            return HistoryProblem(message: "\(what): no answer arrived (you may be offline). Connect, then try again.",
+                                  next: .retry)
         case .unsupportedClient:
             return HistoryProblem(message: "This version of CARVIS is no longer supported. Update the app.", next: .none)
         case .unavailable(_, true):

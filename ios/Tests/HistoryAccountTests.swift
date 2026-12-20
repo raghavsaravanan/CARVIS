@@ -27,9 +27,11 @@ struct HistoryAccountTests {
         let summaryJSON = #"{"id":"conv-2","status":"ended","end_reason":"superseded","created_at":"2026-12-19T10:00:00Z","last_activity_at":"2026-12-19T10:05:00Z","ended_at":"2026-12-19T10:06:00Z","vehicle":{"vehicle_id":"veh-1","snapshot_id":"snap-1","year":2030,"make":"SimMotors","model":"QZX"},"turn_count":2,"preview":"Front wheel nut torque","simulated":true,"extra":1}"#
         let turnJSON = #"{"id":"turn-1","conversation_id":"conv-2","created_at":"2026-12-19T10:01:00Z","outcome":"answered","refusal_reason":null,"question_text":"Front wheel nut torque?","answer_text":"Simulated data. 100 newton meters.","text_available":true,"evidence":[{"ordinal":1,"evidence_id":"e1","version":2,"status":"simulated","title":"Synthetic service manual","publisher":null,"revision":"Demo revision 1","page":12,"section":null,"table":null,"conditions":null}],"feedback":{"id":"fb-1","kind":"incorrect","comment":null,"created_at":"2026-12-19T10:02:00Z"},"simulated":true}"#
         let expiredJSON = #"{"id":"turn-2","conversation_id":"conv-2","created_at":"2026-09-12T10:01:00Z","outcome":"refused","refusal_reason":"unsupported","question_text":null,"answer_text":null,"text_available":false,"evidence":[],"feedback":null,"simulated":false}"#
-        func detailJSON(id: String = "conv-2", turns: String, cursor: String? = nil) -> String {
+        // The snapshot config exactly as the server builds it (migration 0005): variants under `attributes` as {state, value}.
+        let serverConfig = #"{"schema_version":1,"vin":null,"year":2030,"make":"SimMotors","model":"QZX","attributes":{"trim":{"state":"known","value":"Standard"},"engine":{"state":"known","value":"2.0 L"},"market":{"state":"not_applicable"},"wheel_size":{"state":"unknown"}}}"#
+        func detailJSON(id: String = "conv-2", turns: String, cursor: String? = nil, config: String = serverConfig) -> String {
             let next = cursor.map { "\"\($0)\"" } ?? "null"
-            return #"{"id":"\#(id)","status":"ended","end_reason":"user","created_at":"2026-12-19T10:00:00Z","last_activity_at":"2026-12-19T10:05:00Z","ended_at":null,"vehicle":{"id":"snap-1","vehicle_id":"veh-1","vehicle_version":3,"schema_version":1,"config":{"year":2030,"make":"SimMotors","model":"QZX","trim":"Standard","attributes":{}},"config_hash":"h","source":"manual","confirmed_at":"2026-12-19T09:59:00Z"},"turns":{"items":[\#(turns)],"next_cursor":\#(next)},"simulated":true}"#
+            return #"{"id":"\#(id)","status":"ended","end_reason":"user","created_at":"2026-12-19T10:00:00Z","last_activity_at":"2026-12-19T10:05:00Z","ended_at":null,"vehicle":{"id":"snap-1","vehicle_id":"veh-1","vehicle_version":3,"schema_version":1,"config":\#(config),"config_hash":"h","source":"manual","confirmed_at":"2026-12-19T09:59:00Z"},"turns":{"items":[\#(turns)],"next_cursor":\#(next)},"simulated":true}"#
         }
 
         // MARK: Decoding
@@ -50,6 +52,20 @@ struct HistoryAccountTests {
 
         let detail = decode(V1.ConversationDetail.self, detailJSON(turns: turnJSON + "," + expiredJSON, cursor: "AAAAAQAAAAI"))
         check(detail.vehicle.title == "2030 SimMotors QZX Standard" && detail.vehicle.vehicleVersion == 3, "snapshot title")
+        func snapshotTitle(_ config: String) -> String { decode(V1.ConversationDetail.self, detailJSON(turns: "", config: config)).vehicle.title }
+        check(snapshotTitle(#"{"year":2030,"make":"SimMotors","model":"QZX","attributes":{"trim":{"state":"unknown"}}}"#)
+              == "2030 SimMotors QZX", "an unknown trim is not shown")
+        check(snapshotTitle(#"{"year":2030,"make":"SimMotors","model":"QZX","attributes":{"trim":{"state":"not_applicable"}}}"#)
+              == "2030 SimMotors QZX", "a not-applicable trim is not shown")
+        check(snapshotTitle(#"{"year":2030,"make":"SimMotors","model":"QZX","attributes":{"trim":{"state":"unknown","value":"Guess"}}}"#)
+              == "2030 SimMotors QZX", "only a known trim is shown, whatever else the attribute carries")
+        check(snapshotTitle(#"{"year":2030,"make":"SimMotors","model":"QZX","attributes":{"trim":{"state":"known","value":"  "}}}"#)
+              == "2030 SimMotors QZX", "a blank trim is not shown")
+        check(snapshotTitle(#"{"year":2030,"make":"SimMotors","model":"QZX","trim":"Top level","attributes":{}}"#)
+              == "2030 SimMotors QZX", "a top-level trim is not the server's shape and is not read")
+        check(snapshotTitle(#"{"year":2030,"make":"SimMotors","model":"QZX"}"#) == "2030 SimMotors QZX", "no attributes")
+        check(snapshotTitle(#"{"year":2030,"make":"SimMotors","model":"QZX","attributes":{"trim":{"state":"known","value":7}}}"#)
+              == "2030 SimMotors QZX", "a non-text trim is not shown, and the snapshot still decodes")
         check(detail.turns.items.count == 2 && detail.turns.nextCursor == "AAAAAQAAAAI", "turn page")
         let answered = detail.turns.items[0]
         check(answered.turn.answerText == "Simulated data. 100 newton meters.", "answer verbatim")
@@ -157,6 +173,28 @@ struct HistoryAccountTests {
         } catch {
             check(error as? V1.Failure == .unauthorized && HistoryStub.seen.count == 1, "DELETE /v1/me is never resent by itself")
         }
+        // A 401 counts only in the session its request was sent in (SessionLedger): it may end that session once; a 401
+        // of a request sent before a sign-out never ends the session that started since.
+        check(client.sessions.takeUnauthorized(), "a 401 of the current session may end it")
+        check(!client.sessions.takeUnauthorized(), "and only once")
+        HistoryStub.reset([(401, "{}")])
+        _ = try? await client.requestDeletion()
+        client.sessions.end()
+        check(!client.sessions.takeUnauthorized(), "a sign-out drops the ended session's 401")
+        let ledger = SessionLedger()
+        let lateClient = V1Client(baseURL: client.baseURL, tokens: SigningOutTokens(ledger: ledger), clientVersion: "1.2.0",
+                              session: client.session, sessions: ledger)
+        HistoryStub.reset([(401, "{}")])
+        _ = try? await lateClient.requestDeletion()
+        check(!ledger.takeUnauthorized(), "signed out while the request was in flight: its late 401 ends nothing")
+        let ledgerUnit = SessionLedger()
+        ledgerUnit.recordUnauthorized(sentIn: ledgerUnit.current)
+        check(ledgerUnit.takeUnauthorized(), "recorded in the current session")
+        let old = ledgerUnit.current
+        ledgerUnit.end()
+        ledgerUnit.recordUnauthorized(sentIn: old)
+        check(!ledgerUnit.takeUnauthorized(), "a 401 sent in an ended session is not recorded in the new one")
+
         HistoryStub.reset([(401, "{}"), (401, "{}")])
         do {
             try await client.restoreAccount()
@@ -229,6 +267,36 @@ struct HistoryAccountTests {
         check(AccountProblem.nameOwner(invalid("validation_failed")).next == .reload, "name owner 422")
         check(AccountProblem.nameOwner(conflict("x")).next == .none, "name owner 409")
         check(AccountProblem.nameOwner(.unauthorized).next == .signedOut, "name owner 401")
+
+        // A write with no readable answer (offline, timed out, unreadable reply): the outcome is unknown, so the copy
+        // never says it was not done, and Try again (an idempotent resend) settles it.
+        let unknownWrites: [(String, (V1.Failure) -> (message: String, retry: Bool, unknown: Bool, title: String))] = [
+            ("deletion", { let p = AccountProblem.deletion($0); return (p.message, p.isRetryable, p.outcomeUnknown, p.title("Not scheduled")) }),
+            ("restore", { let p = AccountProblem.restore($0); return (p.message, p.isRetryable, p.outcomeUnknown, p.title("Not restored")) }),
+            ("owner", { let p = AccountProblem.nameOwner($0); return (p.message, p.isRetryable, p.outcomeUnknown, p.title("Not changed")) }),
+            ("feedback", { let p = HistoryProblem.feedback($0); return (p.message, p.isRetryable, p.outcomeUnknown, p.title("Not sent")) }),
+            ("remove", { let p = HistoryProblem.removeFeedback($0); return (p.message, p.isRetryable, p.outcomeUnknown, p.title("Not removed")) }),
+        ]
+        for (name, problem) in unknownWrites {
+            for failure in [V1.Failure.transport, .malformedResponse] {
+                let shown = problem(failure)
+                check(shown.unknown && shown.retry && shown.title == "Not confirmed", "\(name) \(failure): outcome unknown, Try again")
+                check(shown.message.contains("cannot tell whether"), "\(name) \(failure): says the outcome is unknown")
+                for claim in ["not scheduled", "not restored", "Nobody was made", "not sent", "not removed", "Nothing changed"] {
+                    check(!shown.message.contains(claim), "\(name) \(failure): claims no outcome (\(claim))")
+                }
+            }
+            // A server answer is known: the refusal says so and the title keeps its plain wording.
+            let known = problem(.forbidden)
+            check(!known.unknown && known.title != "Not confirmed", "\(name) 403: the outcome is known")
+        }
+        check(AccountProblem.deletion(.transport).message.contains("timed out"), "a timeout is named as possible")
+        check(!AccountProblem.export(.transport).outcomeUnknown && AccountProblem.export(.transport).message.contains("No partial export"),
+              "the export is a read: nothing changed on the server, and no partial export was shared")
+        check(!AccountProblem.deletionStatus(.transport).outcomeUnknown && AccountProblem.deletionStatus(.transport).isRetryable
+              && !AccountProblem.deletionStatus(.transport).message.contains("restored"),
+              "Check status is a read: it never talks about restoring")
+        check(AccountProblem.deletionStatus(.unauthorized).next == .signedOut, "Check status 401")
 
         // MARK: The list: late replies, workspace and account changes
 
@@ -341,6 +409,34 @@ struct HistoryAccountTests {
         check(DeletionGate.after401(.failure(.unauthorized)) == .signOut, "401 again: sign in again")
         check(DeletionGate.after401(.failure(.transport)) == .signOut, "probe offline: sign in again")
 
+        // The probe's reply belongs to the session that asked: dropped after a sign-out or a change of user, so it never
+        // shows a deletion screen once signed out, nor signs out a session that started since.
+        let asked = SessionStamp(epoch: 3, userID: "u-alice", active: true)
+        check(DeletionGate.after401(.success(deleting), asked: asked, now: asked) == .pendingDeletion(deleting),
+              "same session: the status is shown")
+        check(DeletionGate.after401(.success(active), asked: asked, now: asked) == .signOut, "same session: sign in again")
+        let signedOut = SessionStamp(epoch: 4, userID: nil, active: false)
+        check(DeletionGate.after401(.success(deleting), asked: asked, now: signedOut) == nil, "signed out meanwhile: dropped")
+        check(DeletionGate.after401(.failure(.unauthorized), asked: asked, now: signedOut) == nil,
+              "signed out meanwhile: no second sign-out")
+        check(DeletionGate.after401(.success(deleting), asked: asked, now: SessionStamp(epoch: 3, userID: "u-alice", active: false))
+              == nil, "the session is no longer active: dropped")
+        check(DeletionGate.after401(.success(deleting), asked: asked, now: SessionStamp(epoch: 3, userID: "u-bob", active: true))
+              == nil, "another user: dropped")
+        check(DeletionGate.after401(.failure(.unauthorized), asked: asked, now: SessionStamp(epoch: 4, userID: "u-alice", active: true))
+              == nil, "signed out and in again as the same user: the new session is not signed out")
+        check(!SessionStamp(epoch: 3, userID: nil, active: false).admits(replyTo: SessionStamp(epoch: 3, userID: nil, active: false)),
+              "nothing is applied while signed out")
+        check(SessionStamp(epoch: 0, userID: nil, active: true).admits(replyTo: SessionStamp(epoch: 0, userID: nil, active: true)),
+              "loading the account (no user yet) applies its own reply")
+        // A `DELETE /v1/me` reply shows the deletion status only in the session that sent it (it must not show A's deletion
+        // after sign-out, nor clear B's session).
+        check(DeletionGate.enters(deleting, asked: asked, now: asked), "same session: the deletion status is shown")
+        check(!DeletionGate.enters(active, asked: asked, now: asked), "an active account shows no deletion status")
+        check(!DeletionGate.enters(deleting, asked: asked, now: signedOut), "signed out meanwhile: no deletion status")
+        check(!DeletionGate.enters(deleting, asked: asked, now: SessionStamp(epoch: 4, userID: "u-bob", active: true)),
+              "another user signed in meanwhile: their session is left alone")
+
         var request = DeletionRequestMachine()
         check(!request.canSubmit("delete") && !request.canSubmit("DELET") && !request.canSubmit(""), "typed confirmation required")
         check(DeletionRequestMachine.confirms("  DELETE "), "spaces ignored")
@@ -413,6 +509,15 @@ struct HistoryAccountTests {
         check(promotion.named("u-tech") && promotion.phase == .named(tech), "named")
 
         print("History and account checks passed: \(checks)")
+    }
+}
+
+/// Ends the session while the request is in flight (after the request read its session), like a sign-out mid-request.
+struct SigningOutTokens: AccessTokenProvider {
+    let ledger: SessionLedger
+    func accessToken(forceRefresh: Bool) async throws -> String {
+        ledger.end()
+        return "t0"
     }
 }
 

@@ -406,6 +406,9 @@ nonisolated struct JobDetailMachine: Equatable, Sendable {
     private(set) var done: Done?
     /// A problem outside a write (a failed read), shown until the next action.
     private(set) var notice: JobProblem?
+    /// The observation write whose outcome is not settled (a retryable failure): confirming the same text again reuses
+    /// its `Idempotency-Key`, so the server stores it at most once. Cleared by a success or a refusal.
+    private var unsettledObservation: Write?
 
     init(job: V1.Job) { self.job = job }
 
@@ -452,10 +455,18 @@ nonisolated struct JobDetailMachine: Equatable, Sendable {
         return true
     }
 
-    /// The technician confirmed the text read back: the one write that stores it, with a fresh key.
+    /// The technician confirmed the text read back: the one write that stores it. `key` is used for a new draft; the
+    /// same text confirmed again after a retryable failure keeps the earlier key (an edited text gets the new one).
     mutating func confirmObservation(key: String) -> Write? {
-        guard case .reviewingObservation(let text, _) = phase, JobPath.isValidKey(key) else { return nil }
-        let write = Write.observe(ObservationBody(text: text), key: key)
+        guard case .reviewingObservation(let text, _) = phase else { return nil }
+        let body = ObservationBody(text: text)
+        let write: Write
+        if case .observe(let sent, let earlier) = unsettledObservation, sent == body {
+            write = .observe(body, key: earlier)
+        } else {
+            guard JobPath.isValidKey(key) else { return nil }
+            write = .observe(body, key: key)
+        }
         begin(write)
         return write
     }
@@ -499,6 +510,7 @@ nonisolated struct JobDetailMachine: Equatable, Sendable {
 
     mutating func succeeded(_ write: Write, job updated: V1.Job?) {
         guard phase == .sending(write) else { return }
+        if case .observe = write { unsettledObservation = nil }
         if let updated, updated.id == job.id { job = updated }
         switch write {
         case .start: done = .started
@@ -510,6 +522,8 @@ nonisolated struct JobDetailMachine: Equatable, Sendable {
 
     mutating func failed(_ write: Write, _ problem: JobProblem) {
         guard phase == .sending(write) else { return }
+        // A retryable failure may have been stored: keep its key. A refusal was not: the next confirmation is new.
+        if case .observe = write { unsettledObservation = problem.isRetryable ? write : nil }
         phase = .failed(write, problem)
     }
 

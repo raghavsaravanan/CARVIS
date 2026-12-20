@@ -55,9 +55,12 @@ final class AccountLifecycleStore {
     /// Sends `DELETE /v1/me` once, only after the typed confirmation. On success the session shows the deletion status.
     func scheduleDeletion(confirmation: String) async {
         guard deletion.submit(confirmation) else { return }
+        let asked = session.stamp
         do {
             let reply = try await session.client.requestDeletion()
-            if deletion.receive(reply) { session.enterDeletion(reply) }
+            // Signed out, or another user signed in, meanwhile: this reply is not the current session's.
+            guard session.stamp.admits(replyTo: asked) else { return }
+            if deletion.receive(reply) { session.enterDeletion(reply, asked: asked) }
         } catch is CancellationError {
             deletion.fail(AccountProblem(message: "The request was interrupted. Check your account status before trying again.",
                                          next: .none))
