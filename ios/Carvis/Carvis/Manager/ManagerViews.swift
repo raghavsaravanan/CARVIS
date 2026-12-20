@@ -370,7 +370,7 @@ struct ManagerJobsTab: View {
             if !store.loaded && store.loading {
                 CarvisSkeleton(rows: 4, label: "Loading jobs")
             } else if store.loaded && jobs.isEmpty {
-                CarvisStateView(kind: .empty, title: emptyTitle(current), icon: current == .review ? "checkmark.circle" : CarvisIcon.empty)
+                CarvisStateView(kind: .empty, title: emptyTitle(current), message: current == .all ? "Add the first one with +." : nil, icon: current == .review ? "checkmark.circle" : CarvisIcon.empty)
             }
             ForEach(Array(jobs.enumerated()), id: \.element.id) { index, job in
                 NavigationLink(value: ManagerRoute.job(job)) {

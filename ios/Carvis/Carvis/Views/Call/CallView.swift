@@ -129,6 +129,7 @@ struct CallView: View {
         #if DEBUG
         .task {
             if LabScreens.wants("ask") { compose() }
+            if LabScreens.wants("baysetup") { showBaySetup = true }
             await LabScreens.askQuestion(into: $draft, compose: compose, send: send)
         }
         #endif

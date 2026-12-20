@@ -230,6 +230,13 @@ struct CarvisRow: View {
     var titleColor: Color = CarvisColor.text
     /// Row glyphs grow with the title (G11), capped near accessibility 2.
     @ScaledMetric(relativeTo: .headline) private var glyph: CGFloat = 19
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// At accessibility sizes a trailing value moves under the title, so neither breaks mid-word.
+    private var stackedValue: String? {
+        if typeSize.isAccessibilitySize, case .value(let text) = accessory { return text }
+        return nil
+    }
 
     var body: some View {
         HStack(alignment: .center, spacing: CarvisSpace.m) {
@@ -254,9 +261,14 @@ struct CarvisRow: View {
                 if let status {
                     CarvisStatusLine(text: status, tone: tone)
                 }
+                if let stackedValue {
+                    Text(stackedValue)
+                        .font(CarvisType.detail)
+                        .foregroundStyle(CarvisColor.muted)
+                }
             }
             Spacer(minLength: CarvisSpace.xs)
-            accessoryView
+            if stackedValue == nil { accessoryView }
         }
         .padding(.vertical, 13)
         .frame(minHeight: 56)
