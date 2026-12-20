@@ -258,7 +258,7 @@ nonisolated enum SignInPhase: Equatable {
         switch failure {
         case .rejected:
             sending ? "That address cannot sign in. CARVIS accounts are set up for you; check the address."
-                : "That sign-in did not work. Send a new email and use the newest link or code."
+                : "Wrong or expired code. Resend for a new one."
         case .rateLimited: "Too many attempts. Wait a minute and try again."
         case .unavailable, .malformed: "Sign-in is unavailable right now. Try again shortly."
         }

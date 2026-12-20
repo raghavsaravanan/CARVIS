@@ -39,7 +39,7 @@ nonisolated enum ShopKind: Equatable, Sendable {
     /// Why invitations are not offered, for the visible unavailable state.
     var invitationsUnavailableReason: String? {
         switch self {
-        case .fixture: "This simulated shop has fixed members, so it takes no invitations. Create your own simulated shop to rehearse inviting."
+        case .fixture: "Fixed members · No invitations"
         case .personal: "Invitations belong to a shop. Your personal workspace has only you."
         case .real, .demonstration: nil
         }
@@ -49,9 +49,9 @@ nonisolated enum ShopKind: Equatable, Sendable {
     func invitationScope(shopName: String) -> String {
         switch self {
         case .demonstration:
-            "Admits one person, as a technician, to \(shopName) only. It is a simulated shop: the invitation never gives access to a real shop."
+            "\(shopName) only · A simulated shop; never gives access to a real shop"
         default:
-            "Admits one person, as a technician, to \(shopName) only: their assigned jobs and this shop's vehicles. No manager controls."
+            "\(shopName) only · Assigned jobs and shop vehicles"
         }
     }
 }
@@ -367,7 +367,7 @@ nonisolated enum IntegrationCopy {
         case ("available", _): "Available · Public VIN data, no account needed"
         case ("not_connected", true): "Not connected · Jobs here are simulated; nothing is sent"
         case ("not_connected", false): "Not connected · Jobs are kept in CARVIS only"
-        case ("licence_required", _): "Unavailable · Licence required"
+        case ("licence_required", _): "Unavailable · License required"
         case ("synthetic", _): "Simulated evidence only · Not for repair"
         case ("unavailable", _): "Unavailable"
         default: "Status not shown"
@@ -382,7 +382,7 @@ nonisolated enum IntegrationCopy {
         }
     }
 
-    static let footer = "This list is fixed. CARVIS connects to no shop system in this version, and nothing is synchronized."
+    static let footer = "Nothing is synced in this version."
 }
 
 /// A tone name the pure layer can choose without SwiftUI; the views map it to `CarvisStatusTone`.
@@ -667,6 +667,19 @@ nonisolated enum InviteShare {
     static func message(shopName: String, created: V1.CreatedInvitation, kind: ShopKind) -> String {
         let simulated = kind == .demonstration ? " (a simulated CARVIS shop for a demonstration)" : ""
         return "You are invited to join \(shopName)\(simulated) on CARVIS as a technician. Open this link on your iPhone after you sign in: \(created.link)\nOr enter this code in CARVIS: \(created.token)\nIt expires in 7 days and works once."
+    }
+}
+
+// MARK: Filters
+
+/// Which filter pills show (M2): a filter with nothing in it hides, except the one selected and the catch-all. Before
+/// the counts are known (nil), every filter shows.
+nonisolated enum FilterVisibility {
+    static func shown<F: Hashable>(_ all: [F], count: (F) -> Int?, selected: F, always: F) -> [F] {
+        all.filter { option in
+            guard let count = count(option) else { return true }
+            return count > 0 || option == selected || option == always
+        }
     }
 }
 

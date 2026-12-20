@@ -472,10 +472,22 @@ private struct HistoryProblemState: View {
     var body: some View {
         let offline = problem.message.contains("offline")
         CarvisStateView(kind: offline ? .offline : .error,
+                        // One title, and the message without it again (Y4).
                         title: offline ? "Offline" : "History not loaded",
-                        message: offline ? "Your conversations will show when you're connected." : problem.message,
+                        message: offline ? "Your conversations will show when you're connected." : HistoryProblemText.detail(problem.message),
                         actionTitle: problem.isRetryable ? "Try again" : nil,
                         action: problem.isRetryable ? retry : nil)
+    }
+}
+
+/// The problem's message without a lead that only repeats the title ("History could not be loaded: …").
+enum HistoryProblemText {
+    static func detail(_ message: String) -> String? {
+        let lead = "History could not be loaded"
+        guard message.hasPrefix(lead) else { return message }
+        let rest = message.dropFirst(lead.count).drop { ":.· ".contains($0) }
+        guard let first = rest.first else { return nil }
+        return first.uppercased() + rest.dropFirst()
     }
 }
 

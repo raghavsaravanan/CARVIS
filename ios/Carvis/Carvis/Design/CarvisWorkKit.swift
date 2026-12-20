@@ -82,6 +82,8 @@ struct CarvisStatStrip: View {
     let stats: [Stat]
     var loaded = true
     @State private var shown = false
+    /// The label glyph grows with the label (G11).
+    @ScaledMetric(relativeTo: .caption) private var glyph: CGFloat = 11
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -90,7 +92,7 @@ struct CarvisStatStrip: View {
             : AnyLayout(HStackLayout(alignment: .top, spacing: 0))
         layout {
             ForEach(Array(stats.enumerated()), id: \.element.id) { index, stat in
-                cell(stat)
+                cell(stat, first: index == 0 || typeSize.isAccessibilitySize)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .overlay(alignment: .leading) {
                         if index > 0 && !typeSize.isAccessibilitySize {
@@ -111,19 +113,22 @@ struct CarvisStatStrip: View {
     }
 
     @ViewBuilder
-    private func cell(_ stat: Stat) -> some View {
+    private func cell(_ stat: Stat, first: Bool) -> some View {
         let content = VStack(alignment: .leading, spacing: 2) {
             CarvisRollingNumber(value: shown ? stat.value : 0, font: CarvisFont.value(34, relativeTo: .largeTitle))
                 .foregroundStyle(stat.emphasis && stat.value > 0 ? CarvisColor.petrol : CarvisColor.text)
             HStack(spacing: 5) {
                 if let icon = stat.icon {
-                    Image(systemName: icon).font(.system(size: 11, weight: .semibold)).accessibilityHidden(true)
+                    Image(systemName: icon).font(.system(size: min(glyph, 22), weight: .semibold)).accessibilityHidden(true)
                 }
                 Text(stat.label).font(CarvisType.label).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(CarvisColor.muted)
         }
-        .padding(.leading, 14)
+        // Equal columns, 12 pt clear of each divider (M3).
+        .padding(.leading, first ? 0 : 12)
+        .padding(.trailing, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(stat.value) \(stat.label)")
         if let action = stat.action {
@@ -152,45 +157,99 @@ struct CarvisFilterPills<Value: Hashable>: View {
     @Namespace private var fill
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(pills) { pill in
-                    let on = pill.value == selection
-                    Button {
-                        withAnimation(reduceMotion ? .carvisFade : .carvisTab) { selection = pill.value }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(pill.title).font(CarvisFont.ui(14, weight: .semibold, relativeTo: .subheadline))
-                            if let count = pill.count {
-                                Text("\(count)")
-                                    .font(CarvisFont.value(13, relativeTo: .footnote))
-                                    .monospacedDigit()
-                                    .contentTransition(.numericText(value: Double(count)))
-                                    .opacity(0.75)
-                            }
-                        }
-                        .foregroundStyle(on ? CarvisColor.white : CarvisColor.text)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 44)
-                        .background {
-                            if on {
-                                Capsule().fill(CarvisColor.petrol).matchedGeometryEffect(id: "pill", in: fill)
-                            } else {
-                                Capsule().fill(CarvisColor.surface2)
-                            }
-                        }
-                        .contentShape(Capsule())
+        Group {
+            if typeSize.isAccessibilitySize {
+                // At accessibility sizes the pills wrap onto rows instead of scrolling off the edge (M2).
+                PillFlow(spacing: 8) { row }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) { row }
+                        .padding(.vertical, 2)
+                        .padding(.trailing, 24)
+                }
+                .scrollClipDisabled()
+                // A trailing fade says there is more to scroll, instead of a pill cut at the edge.
+                .mask {
+                    HStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing)
+                            .frame(width: 28)
                     }
-                    .buttonStyle(.carvisObject)
-                    .accessibilityLabel(pill.count.map { "\(pill.title), \($0)" } ?? pill.title)
-                    .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                    .padding(.horizontal, -CarvisMetrics.inset)
                 }
             }
-            .padding(.vertical, 2)
         }
-        .scrollClipDisabled()
+        .animation(reduceMotion ? .carvisFade : .carvisTab, value: pills.map(\.id))
         .sensoryFeedback(.selection, trigger: selection)
+    }
+
+    @ViewBuilder
+    private var row: some View {
+        ForEach(pills) { pill in
+            let on = pill.value == selection
+            Button {
+                withAnimation(reduceMotion ? .carvisFade : .carvisTab) { selection = pill.value }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(pill.title).font(CarvisFont.ui(14, weight: .semibold, relativeTo: .subheadline))
+                    if let count = pill.count {
+                        // Inter tabular figures: a count in a pill needs no mono face (G13).
+                        Text("\(count)")
+                            .font(CarvisFont.ui(14, weight: .medium, relativeTo: .subheadline))
+                            .monospacedDigit()
+                            .contentTransition(.numericText(value: Double(count)))
+                            .opacity(0.75)
+                    }
+                }
+                .foregroundStyle(on ? CarvisColor.white : CarvisColor.text)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .background {
+                    if on {
+                        Capsule().fill(CarvisColor.petrol).matchedGeometryEffect(id: "pill", in: fill)
+                    } else {
+                        Capsule().fill(CarvisColor.surface2)
+                    }
+                }
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.carvisObject)
+            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+            .accessibilityLabel(pill.count.map { "\(pill.title), \($0)" } ?? pill.title)
+            .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+        }
+    }
+}
+
+/// Pills that wrap onto as many rows as they need, leading-aligned (the filter pills at accessibility sizes).
+struct PillFlow: Layout {
+    var spacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, line: CGFloat = 0, widest: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            if x > 0 && x + size.width > width { y += line + spacing; x = 0; line = 0 }
+            x += size.width + spacing
+            line = max(line, size.height)
+            widest = max(widest, x - spacing)
+        }
+        return CGSize(width: min(widest, width), height: y + line)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, line: CGFloat = 0
+        for view in subviews {
+            let size = view.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+            if x > bounds.minX && x + size.width > bounds.maxX { y += line + spacing; x = bounds.minX; line = 0 }
+            view.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: min(size.width, bounds.width), height: size.height))
+            x += size.width + spacing
+            line = max(line, size.height)
+        }
     }
 }
 

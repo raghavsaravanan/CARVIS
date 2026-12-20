@@ -133,10 +133,10 @@ private struct DeleteAccountView: View {
             CarvisRowGroup {
                 CarvisRow(icon: "calendar.badge.clock", title: "30 days to restore",
                           detail: "Sign in within 30 days to keep everything")
-                CarvisRow(icon: "phone.down", title: "Signed out now",
+                CarvisRow(icon: CarvisIcon.signOut, title: "Signed out now",
                           detail: "Your open conversation ends. Only the deletion status stays.")
                 CarvisRow(icon: "trash", title: "Personal content purged",
-                          detail: "Limited pseudonymous security records may remain")
+                          detail: "Some security logs are kept without your name")
                 CarvisRow(icon: "key", title: "Shops you own",
                           detail: "If others use a shop only you own, make one of them an owner first", divider: false)
             }
@@ -213,7 +213,9 @@ struct DeletionStatusView: View {
                         .accessibilityElement(children: .combine)
                         .carvisArrival(2)
                     }
-                    CarvisStatusLine(text: dateLine(status), tone: status.phase == .ended ? .negative : .neutral)
+                    // The date first (in the subtitle), then what it means (A5).
+                    CarvisStatusLine(text: status.phase == .ended ? dateLine(status) : "Inactive until then",
+                                     tone: status.phase == .ended ? .negative : .neutral)
                         .carvisArrival(2)
                     if let problem = status.problem {
                         CarvisStatusLine(text: "\(problem.title("Not restored")). \(problem.message)", tone: .negative)
@@ -250,7 +252,7 @@ struct DeletionStatusView: View {
 
     private func subtitle(_ status: DeletionStatusMachine) -> String {
         if status.phase == .ended { return "The restore period is over. Sign out to finish." }
-        return "Your account is inactive until then."
+        return dateLine(status)
     }
 
     private func dateLine(_ status: DeletionStatusMachine) -> String {
@@ -271,7 +273,7 @@ struct ShopOwnersView: View {
     var body: some View {
         CarvisScreen {
             FlowHeading(title: "Shop owners", context: model.shopName)
-            Text("Make another active member an owner. It takes effect at once and keeps your own role.")
+            Text("Takes effect at once. You stay an owner.")
                 .font(CarvisType.detail)
                 .foregroundStyle(CarvisColor.muted)
             if let problem = model.problem {
@@ -298,8 +300,13 @@ struct ShopOwnersView: View {
                     }
                     ForEach(Array(eligible.enumerated()), id: \.element.id) { index, member in
                         OwnerRow(member: member, divider: index < eligible.count - 1) {
+                            // A trailing text action, not a heavy pill per row (M5).
                             Button("Make owner") { model.choose(member) }
-                                .buttonStyle(.carvisOnVoice)
+                                .font(CarvisFont.ui(15, weight: .semibold, relativeTo: .subheadline))
+                                .foregroundStyle(CarvisColor.petrol)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                                .buttonStyle(.carvisObject)
                                 .fixedSize()
                                 .disabled(model.promotion.isSending)
                                 .accessibilityLabel("Make \(member.name) an owner")
@@ -356,7 +363,8 @@ private struct OwnerRow<Trailing: View>: View {
             CarvisAvatar(name: TeamRoster.name(member), size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(TeamRoster.name(member)).font(CarvisType.headline).foregroundStyle(CarvisColor.text)
-                if let email = member.email {
+                // The email only tells people apart when there is no name (M5).
+                if let email = member.email, (member.displayName ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
                     Text(email)
                         .font(CarvisType.detail)
                         .foregroundStyle(CarvisColor.muted)
@@ -384,5 +392,42 @@ enum WorkspaceRoleText {
         case "member": "Technician"
         default: role.capitalized
         }
+    }
+}
+
+/// P4 · After a restore, Home's first appearance says "Restored" once: a quiet capsule that rises, holds and leaves,
+/// with the saved cue. Reduce Motion: it fades.
+struct RestoredMoment: ViewModifier {
+    let restoredAt: Date?
+    @State private var showing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The restore already announced, so a later return to Home says nothing.
+    @MainActor private static var announced: Date?
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                if showing {
+                    Label("Restored", systemImage: "checkmark.circle.fill")
+                        .font(CarvisFont.ui(15, weight: .semibold, relativeTo: .subheadline))
+                        .foregroundStyle(CarvisColor.white)
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: 44)
+                        .background(CarvisColor.green, in: Capsule())
+                        .padding(.top, 8)
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? .carvisFade : .carvisCard, value: showing)
+            .task(id: restoredAt) {
+                guard let restoredAt, Self.announced != restoredAt, Date().timeIntervalSince(restoredAt) < 120 else { return }
+                Self.announced = restoredAt
+                try? await Task.sleep(for: .seconds(0.6))
+                MomentCues.play(.saved)
+                UIAccessibility.post(notification: .announcement, argument: "Account restored")
+                showing = true
+                try? await Task.sleep(for: .seconds(2.4))
+                showing = false
+            }
     }
 }

@@ -335,7 +335,8 @@ struct AddVehicleView: View {
                 }
                 TextField("Another year", text: $year)
                     .keyboardType(.numberPad)
-                    .font(CarvisFont.value(17, relativeTo: .body))
+                    // Mono for the digits only; the placeholder is Inter (G13).
+                    .font(year.isEmpty ? CarvisType.body : CarvisFont.value(17, relativeTo: .body))
                     .focused($focus, equals: .year)
                     .carvisField(focused: focus == .year)
             }

@@ -116,12 +116,14 @@ struct CarvisStatusChip: View {
     let text: String
     var icon: String?
     var tone: CarvisStatusTone = .neutral
+    /// The glyph keeps pace with the caption (G11), capped at about accessibility 2.
+    @ScaledMetric(relativeTo: .caption) private var glyph: CGFloat = 11
 
     var body: some View {
         HStack(spacing: 5) {
             if let symbol = icon ?? tone.icon {
                 Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: min(glyph, 22), weight: .semibold))
                     .contentTransition(.symbolEffect(.replace))
                     .accessibilityHidden(true)
             }
@@ -226,14 +228,16 @@ struct CarvisRow: View {
     var accessory: CarvisRowAccessory = .none
     var divider = true
     var titleColor: Color = CarvisColor.text
+    /// Row glyphs grow with the title (G11), capped near accessibility 2.
+    @ScaledMetric(relativeTo: .headline) private var glyph: CGFloat = 19
 
     var body: some View {
         HStack(alignment: .center, spacing: CarvisSpace.m) {
             if let icon {
                 Image(systemName: icon)
-                    .font(.system(size: 19, weight: .regular))
+                    .font(.system(size: min(glyph, 34), weight: .regular))
                     .foregroundStyle(titleColor == CarvisColor.text ? CarvisColor.muted : titleColor)
-                    .frame(width: 26)
+                    .frame(width: max(26, min(glyph, 34) * 1.35))
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 3) {
@@ -331,8 +335,11 @@ struct CarvisIconBadge: View {
 struct CarvisAvatar: View {
     let name: String?
     var size: CGFloat = 44
+    /// Grows with the name beside it (G11), capped so the circle never crowds its row.
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
 
     var body: some View {
+        let size = self.size * min(max(scale, 1), 1.6)
         let initials = PersonName.initials(name)
         Group {
             if initials == "·" {

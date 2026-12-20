@@ -31,13 +31,10 @@ struct CreateShopView: View {
         FlowHeading(title: "Set up your shop", context: "You become its owner")
         ManagerTextField(title: "Shop name, for example Northline Auto", text: $name)
         CarvisRowGroup(title: "Kind of shop") {
-            kindOption(true, "Simulated shop", "Rehearse with fictional data. Its invitations admit only to it. At most three.",
+            kindOption(true, "Simulated shop", "Practice shop with fictional data",
                        icon: CarvisIcon.simulated)
-            kindOption(false, "Real shop", "Your actual shop: real vehicles and jobs, never simulated.", icon: CarvisIcon.shop,
+            kindOption(false, "Real shop", "Your actual shop and vehicles", icon: CarvisIcon.shop,
                        divider: false)
-        }
-        CarvisRowGroup(title: "Your role") {
-            CarvisRow(icon: "key", title: "Owner", detail: "Manage the shop and its members", divider: false)
         }
         if let problem = store.create.problem {
             ManagerProblemBanner(problem: problem, retry: nil)
@@ -108,7 +105,7 @@ struct JoinShopView: View {
             if let shop = store.joined {
                 joined(shop)
             } else {
-                FlowHeading(title: "Join a shop", context: "With the invitation the shop shared")
+                FlowHeading(title: "Join a shop")
                 ManagerTextField(title: "Invitation code or carvis://invite link", text: $code, autocapitalize: false)
                 if !code.isEmpty && InviteToken.parse(code) == nil {
                     Label("Not an invitation code. Paste the whole code or link.", systemImage: CarvisIcon.attention)

@@ -22,19 +22,18 @@ struct BayModeSetupSheet: View {
                     .font(CarvisFont.heading(30, relativeTo: .largeTitle))
                     .foregroundStyle(CarvisColor.text)
                     .accessibilityAddTraits(.isHeader)
-                Text("Say \u{201C}Hey CARVIS\u{201D} with your hands full, for this shift.")
+                Text("Say \u{201C}Hey CARVIS\u{201D}, hands full.")
                     .font(CarvisType.body)
                     .foregroundStyle(CarvisColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
             VStack(spacing: 0) {
-                CarvisRow(icon: "ear", title: "Listens on this iPhone",
-                          detail: "The wake word is detected on the device. No ambient audio is stored.")
-                CarvisRow(icon: "headphones", title: Self.routeDescription,
-                          status: supported ? "Ready" : "On-device speech recognition isn't available on this iPhone",
+                // Three one-line rows (B2). The privacy truth stays: nothing heard is kept.
+                CarvisRow(icon: "ear", title: "On-device wake word", status: "No audio stored", tone: .neutral)
+                CarvisRow(icon: "headphones", title: supported ? "\(Self.routeDescription) · Ready" : Self.routeDescription,
+                          status: supported ? nil : "Not available on this iPhone",
                           tone: supported ? .positive : .negative)
-                CarvisRow(icon: "hand.raised", title: "You stay in control", detail: "Pause or end the shift at any time.",
-                          divider: false)
+                CarvisRow(icon: "pause.circle", title: "Pause any time", divider: false)
             }
             Button {
                 enable()
@@ -90,10 +89,10 @@ struct BayModeSetupSheet: View {
     private static var routeDescription: String {
         let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType)
         if outputs.contains(where: { [.bluetoothHFP, .bluetoothA2DP, .bluetoothLE].contains($0) }) {
-            return "Bluetooth headset connected"
+            return "Bluetooth headset"
         }
-        if outputs.contains(.headphones) || outputs.contains(.usbAudio) { return "Wired headset connected" }
-        return "iPhone microphone and speaker"
+        if outputs.contains(.headphones) || outputs.contains(.usbAudio) { return "Wired headset" }
+        return "iPhone mic"
     }
 }
 

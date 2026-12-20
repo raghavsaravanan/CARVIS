@@ -28,17 +28,34 @@ struct ManagerHomeView: View {
     var linkedJob: Binding<V1.Job?> = .constant(nil)
     @State private var path: [ManagerRoute] = []
     @Namespace private var zoom
+    @Environment(CarvisConversationCoordinator.self) private var assistant
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack(path: $path) {
             CarvisScreen(simulated: store.simulated) {
                 header
                 if let problem = store.problem, !store.loaded {
-                    let offline = problem.message.contains("offline")
-                    CarvisStateView(kind: offline ? .offline : .error,
-                                    title: offline ? "Offline" : "Shop not loaded",
-                                    message: problem.message, actionTitle: problem.isRetryable ? "Try again" : nil,
-                                    action: problem.isRetryable ? { Task { await store.reload() } } : nil)
+                    // The Dial already says Offline or "can't be reached"; the one action sits under it.
+                    if problem.isRetryable {
+                        Button { Task { await store.reload() } } label: {
+                            Label("Try again", systemImage: CarvisIcon.retry)
+                                .font(CarvisFont.ui(14, weight: .semibold, relativeTo: .subheadline))
+                                .foregroundStyle(CarvisColor.white)
+                                .padding(.horizontal, 18)
+                                .frame(minHeight: 44)
+                                .background(CarvisColor.petrol, in: Capsule())
+                        }
+                        .buttonStyle(.carvisObject)
+                        .frame(maxWidth: .infinity)
+                        .accessibilityIdentifier("carvisManagerRetry")
+                    } else {
+                        Text(problem.message)
+                            .font(CarvisType.detail)
+                            .foregroundStyle(CarvisColor.muted)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                    }
                 } else {
                     if let problem = store.problem {
                         ManagerProblemBanner(problem: problem, retry: problem.isRetryable ? { Task { await store.reload() } } : nil)
@@ -69,25 +86,54 @@ struct ManagerHomeView: View {
         }
     }
 
+    /// The manager's Home is voice-first too (H3): the same top bar as a technician's, the Dial at its compact size as
+    /// the way to talk to CARVIS, then the shop at a glance. The greeting is the Dial's caption.
     private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(store.shopName)
-                    .font(CarvisType.display)
-                    .foregroundStyle(CarvisColor.text)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
-                    .accessibilityAddTraits(.isHeader)
-                Text("\(Greeting.text(hour: Calendar.current.component(.hour, from: Date()), name: store.greetingName)) · \(MemberRole.title(store.workspace?.role))")
-                    .font(CarvisType.detail)
-                    .foregroundStyle(CarvisColor.muted)
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                WorkspaceSwitcher(store: store.session)
+                Spacer(minLength: 8)
+                Button(action: profile) { CarvisAvatar(name: avatarName, size: 40) }
+                    .buttonStyle(.carvisObject)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityLabel("Profile")
             }
-            Spacer(minLength: 8)
-            Button(action: profile) { CarvisAvatar(name: avatarName, size: 44) }
-                .buttonStyle(.carvisObject)
-                .accessibilityLabel("Profile")
+            .carvisArrival(0)
+            VStack(spacing: 0) {
+                TalkDial(state: dialState, size: DialSize.compact, canTalk: canTalk)
+                VStack(spacing: 3) {
+                    Text(dialTitle)
+                        .font(CarvisFont.heading(26, relativeTo: .title2))
+                        .multilineTextAlignment(.center)
+                        .id(dialTitle)
+                        .transition(.carvisText(reduceMotion: reduceMotion))
+                        .accessibilityAddTraits(.isHeader)
+                    Text("\(Greeting.text(hour: Calendar.current.component(.hour, from: Date()), name: store.greetingName)) · \(MemberRole.title(store.workspace?.role))")
+                        .font(CarvisType.detail)
+                        .foregroundStyle(CarvisColor.muted)
+                        .multilineTextAlignment(.center)
+                }
+                .animation(.carvisStatus, value: dialTitle)
+                .accessibilityElement(children: .combine)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, CarvisSpace.s)
+            .carvisArrival(1)
         }
-        .carvisArrival(0)
+    }
+
+    private var reach: HomeReach { HomeReach.from(problems: [store.problem?.message]) }
+
+    private var dialState: DialState {
+        if assistant.isPhoneCallVisible { return assistant.callDialState }
+        return reach.dialState ?? .ready
+    }
+
+    private var canTalk: Bool { assistant.isPhoneCallVisible || reach == .reachable }
+
+    private var dialTitle: String {
+        if assistant.isPhoneCallVisible { return "In a call" }
+        return reach.title ?? "Tap to talk"
     }
 
     private var glance: some View {
@@ -310,9 +356,12 @@ struct ManagerJobsTab: View {
     @ViewBuilder
     private var list: some View {
         let current = filter ?? ManagerJobFilter.landing(store.jobs)
-        let pills = ManagerJobFilter.allCases.map { option in
-            CarvisFilterPills<ManagerJobFilter>.Pill(value: option, title: option.title,
-                                                     count: store.loaded ? option.jobs(store.jobs, observations: store.observations).count : nil)
+        let count: (ManagerJobFilter) -> Int? = { option in
+            store.loaded ? option.jobs(store.jobs, observations: store.observations).count : nil
+        }
+        // Empty filters hide (M2), except the selected one and All.
+        let pills = FilterVisibility.shown(ManagerJobFilter.allCases, count: count, selected: current, always: .all).map { option in
+            CarvisFilterPills<ManagerJobFilter>.Pill(value: option, title: option.title, count: count(option))
         }
         CarvisFilterPills(pills: pills, selection: Binding(get: { current }, set: { filter = $0 }))
             .carvisArrival(0)
@@ -438,7 +487,8 @@ struct NewManagerJobView: View {
                         .carvisField(focused: titleFocused)
                     FieldLabel(text: "Repair order").padding(.top, 6)
                     TextField("Optional", text: $reference)
-                        .font(CarvisType.numeral(17, relativeTo: .body))
+                        // Mono for the reference itself only; the placeholder is words, in Inter (G13).
+                        .font(reference.isEmpty ? CarvisType.body : CarvisType.numeral(17, relativeTo: .body))
                         .textInputAutocapitalization(.characters)
                         .autocorrectionDisabled()
                         .carvisField()

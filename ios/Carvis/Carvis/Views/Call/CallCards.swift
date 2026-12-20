@@ -410,9 +410,11 @@ struct SaidLine: View {
                     .multilineTextAlignment(.leading)
             }
             .padding(.vertical, 10)
-            .padding(.horizontal, 12)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(CarvisColor.surface2.opacity(0.55), in: RoundedRectangle(cornerRadius: CarvisRadius.small, style: .continuous))
+            // An inline disclosure row with a hairline, not a box inside the card (Y2).
+            .overlay(alignment: .top) {
+                Rectangle().fill(CarvisColor.line.opacity(0.7)).frame(height: 0.5)
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.carvisRow)

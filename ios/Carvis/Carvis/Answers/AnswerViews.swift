@@ -75,21 +75,16 @@ struct EvidenceRow: View {
     }
 }
 
-/// A source row's two lines: the section when there is one ("Wheels"), then the page and the book; otherwise the
-/// book's title, then where in it. Only what the server sent. Two rows from the same book then read apart at a glance.
+/// A source row's two lines: the section when there is one ("Wheels"), else the book's title; then only where in it
+/// ("p. 12"). The publisher and the book stay on the source's own screen, so a row never truncates (Y3). Only what
+/// the server sent.
 enum EvidenceLocator {
     static func headline(_ evidence: V1.Evidence) -> String {
         evidence.section ?? evidence.title ?? "Source \(evidence.ordinal)"
     }
 
     static func detail(_ evidence: V1.Evidence) -> String? {
-        let parts: [String]
-        if evidence.section != nil {
-            parts = [evidence.page.map { "Page \($0)" }, evidence.title].compactMap { $0 }
-        } else {
-            parts = [evidence.page.map { "Page \($0)" }, evidence.publisher].compactMap { $0 }
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+        evidence.page.map { "p. \($0)" }
     }
 }
 

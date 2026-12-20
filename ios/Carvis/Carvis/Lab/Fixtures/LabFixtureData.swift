@@ -466,7 +466,7 @@ nonisolated struct LabWorld: Equatable, Sendable {
         observe("wheel-nuts-loose", job: "front-wheel-refit", author: jordan.id,
                 "Simulated: the front left wheel nuts were only hand tight when the car arrived.",
                 at: LabTime.ago(now, hours: 2.25))
-        job("tyre-rotation", simTwo.id, "Tyre rotation", "SIM-RO-1006", jordan.id, "scheduled",
+        job("tyre-rotation", simTwo.id, "Tire rotation", "SIM-RO-1006", jordan.id, "scheduled",
             created: LabTime.ago(now, hours: 20))
         // More of the shop, so the manager sees several technicians and every status.
         job("brake-fluid-check", simOne.id, "Brake fluid check", "SIM-RO-1007", jordan.id, "scheduled",

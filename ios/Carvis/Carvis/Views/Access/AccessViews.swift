@@ -49,7 +49,7 @@ struct AccessFlowView: View {
         }
         .tint(CarvisColor.text)
         .foregroundStyle(CarvisColor.text)
-        .preferredColorScheme(stage.onPetrol ? .dark : .light)
+        .carvisPetrolSurface(stage.onPetrol)
         .sensoryFeedback(.success, trigger: momentCount)
         .onChange(of: store.phase) { old, new in phaseChanged(from: old, to: new) }
         .onAppear { MomentCues.prepare() }
@@ -222,6 +222,7 @@ private struct AccessDial: View {
             .opacity(visible ? 1 : 0)
             .animation(motion, value: rect)
             .animation(.easeOut(duration: 0.3), value: visible)
+            .onChange(of: rect, initial: true) { _, new in if anchor != nil { lastRect = new } }
             .onChange(of: stage) { _, new in
                 // A layout change inside one step (the keyboard) follows as quickly as the keyboard does.
                 Task { @MainActor in
@@ -232,13 +233,14 @@ private struct AccessDial: View {
     }
 
     @State private var settledStage: AccessFlowView.Stage?
+    @State private var lastRect: CGRect?
 
     private var motion: Animation {
         if reduceMotion { return .carvisFade }
         return settledStage == stage ? .easeOut(duration: 0.28) : .carvisCard
     }
 
-    private var visible: Bool { anchor != nil || stage == .handoff }
+    private var visible: Bool { anchor != nil || (stage == .handoff && !reduceMotion) }
 
     private var state: DialState {
         switch stage {
@@ -252,10 +254,10 @@ private struct AccessDial: View {
         if let anchor { return proxy[anchor] }
         let width = proxy.size.width
         if stage == .handoff {
-            // Into the Call tab: the third of four tabs, just above the home indicator.
-            let size: CGFloat = 28
-            let y = proxy.size.height - proxy.safeAreaInsets.bottom - 30
-            return CGRect(x: width * 0.625 - size / 2, y: y - size / 2, width: size, height: size)
+            // Into the Home hero, where the same Dial is waiting: the shell fades in under it (bold idea 1, the
+            // sign-in leg). Reduce Motion fades in place instead.
+            if reduceMotion { return lastRect ?? CGRect(x: width / 2 - 40, y: -120, width: 80, height: 80) }
+            return DialFlight.homeHero(in: proxy.frame(in: .global))
         }
         return CGRect(x: width / 2 - 40, y: -120, width: 80, height: 80)
     }
@@ -430,6 +432,7 @@ private struct CodeStage: View {
     @State private var code = ""
     @State private var shake = 0
     @State private var sentAt = Date()
+    @State private var clipboardHasNumber = false
     @FocusState private var focused: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -521,15 +524,20 @@ private struct CodeStage: View {
                 let row = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: CarvisSpace.s))
                     : AnyLayout(HStackLayout(spacing: CarvisSpace.s))
                 row {
-                    PasteButton(payloadType: String.self) { strings in
-                        guard let first = strings.first else { return }
-                        code = SignInCode.sanitized(first)
+                    // Paste shows only when the pasteboard holds a number (A4): pattern detection reads no contents,
+                    // so no paste prompt appears until the user taps it.
+                    if clipboardHasNumber {
+                        PasteButton(payloadType: String.self) { strings in
+                            guard let first = strings.first else { return }
+                            code = SignInCode.sanitized(first)
+                        }
+                        .buttonBorderShape(.capsule)
+                        .labelStyle(.titleAndIcon)
+                        .tint(CarvisColor.surface2)
+                        .foregroundStyle(CarvisColor.text)
+                        .disabled(isBusy)
+                        .transition(.opacity)
                     }
-                    .buttonBorderShape(.capsule)
-                    .labelStyle(.titleAndIcon)
-                    .tint(CarvisColor.surface2)
-                    .foregroundStyle(CarvisColor.text)
-                    .disabled(isBusy)
                     if !typeSize.isAccessibilitySize { Spacer(minLength: CarvisSpace.s) }
                     resend
                         .lineLimit(1)
@@ -537,11 +545,26 @@ private struct CodeStage: View {
                 }
             }
             .animation(.carvisStatus, value: message)
+            .animation(.carvisStatus, value: clipboardHasNumber)
             .padding(.horizontal, CarvisMetrics.inset)
             Spacer(minLength: 12)
         }
         .frame(maxWidth: 520)
         .frame(maxWidth: .infinity)
+        .task { await detectClipboardNumber() }
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+            Task { await detectClipboardNumber() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            Task { await detectClipboardNumber() }
+        }
+    }
+
+    private func detectClipboardNumber() async {
+        let board = UIPasteboard.general
+        guard board.hasStrings else { clipboardHasNumber = false; return }
+        let found = (try? await board.detectedPatterns(for: [\.number])) ?? []
+        clipboardHasNumber = !found.isEmpty
     }
 
     /// "Resend in 0:27", then "Send a new code".
@@ -1097,8 +1120,6 @@ struct ProfileView: View {
                     }
                     .buttonStyle(.carvisRow)
                 }
-                CarvisRow(icon: "eyeglasses", title: "Meta glasses", detail: "Coming soon", divider: false)
-                    .opacity(0.6)
             }
             .carvisArrival(2)
             CarvisSectionHeader(title: "Shops")

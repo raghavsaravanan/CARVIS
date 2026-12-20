@@ -255,6 +255,11 @@ struct ManagerTests {
         check(ShopKind.demonstration.label?.contains("Simulated") == true && ShopKind.fixture.label?.contains("Simulated") == true,
               "every simulated shop is labelled")
         check(ShopKind.real.label == nil && !ShopKind.real.isSimulated, "a real shop is never labelled simulated")
+        let counts = ["a": 2, "b": 0, "c": 0, "all": 2]
+        check(FilterVisibility.shown(["a", "b", "c", "all"], count: { counts[$0] }, selected: "c", always: "all") == ["a", "c", "all"],
+              "empty filters hide, except the selected one and All")
+        check(FilterVisibility.shown(["a", "b"], count: { _ in nil }, selected: "a", always: "b") == ["a", "b"],
+              "before counts are known every filter shows")
         let scope = ShopKind.demonstration.invitationScope(shopName: "Demo")
         check(scope.contains("Demo only") && scope.contains("simulated") && scope.contains("never gives access to a real shop"),
               "a demonstration invitation says it admits only to that shop")
@@ -316,9 +321,9 @@ struct ManagerTests {
             check(!IntegrationCopy.status(item).hasPrefix("Connected"), "never claims a connection: \(text)")
         }
         check(IntegrationCopy.status(integrations.items[1]).contains("simulated"), "simulated shop system says so")
-        check(IntegrationCopy.status(integrations.items[2]).contains("Licence required"), "MOTOR licence")
+        check(IntegrationCopy.status(integrations.items[2]).contains("License required"), "MOTOR license")
         check(IntegrationCopy.tone(integrations.items[0]) == .positive && IntegrationCopy.tone(integrations.items[3]) == .warning, "tones")
-        check(IntegrationCopy.footer.contains("nothing is synchronized"), "footer says nothing syncs")
+        check(IntegrationCopy.footer.contains("Nothing is synced"), "footer says nothing syncs")
 
         // MARK: Overview and groups
 

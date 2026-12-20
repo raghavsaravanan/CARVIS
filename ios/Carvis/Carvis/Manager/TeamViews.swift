@@ -10,12 +10,14 @@ struct TeamView: View {
     let store: TeamStore
     @State private var inviting = false
     @State private var revoking: V1.Invitation?
+    /// A short "Revoked" moment after a revoke the server confirmed (M7); the row moves to Past as it collapses.
+    @State private var revoked = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack {
             CarvisScreen(simulated: store.simulated) {
                 header
-                if let label = store.kind.label { SimulatedDataLabel(text: label) }
                 if !store.access.isManager {
                     CarvisStateView(kind: .unavailable, title: "Team needs a shop", message: ManagerUnavailable.team(store.kind), icon: "person.2")
                 } else {
@@ -23,12 +25,23 @@ struct TeamView: View {
                 }
                 inviteSection
                 invitationsSection
-                CarvisRowGroup(title: "Roles") {
-                    CarvisRow(icon: "lock", title: "Roles stay as they are",
-                              detail: "Changing a member's role isn't in this version. Invitations admit technicians only.",
-                              divider: false)
+            }
+            .overlay(alignment: .bottom) {
+                if revoked {
+                    Label("Revoked", systemImage: "xmark.circle.fill")
+                        .font(CarvisFont.ui(15, weight: .semibold, relativeTo: .subheadline))
+                        .foregroundStyle(CarvisColor.white)
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: 44)
+                        .background(CarvisColor.petrol, in: Capsule())
+                        .padding(.bottom, 96)
+                        .transition(.carvisRise(reduceMotion: reduceMotion))
+                        .accessibilityAddTraits(.updatesFrequently)
                 }
             }
+            .animation(reduceMotion ? .carvisFade : .carvisCard, value: revoked)
+            // A revoked row collapses out of "Waiting to join" and lands in Past.
+            .animation(reduceMotion ? .carvisFade : .carvisCard, value: store.pending.map(\.id))
             .toolbar(.hidden, for: .navigationBar)
             .task { await store.reload() }
             .refreshable { await store.reload() }
@@ -46,7 +59,7 @@ struct TeamView: View {
             .alert("Revoke this invitation?",
                                 isPresented: Binding(get: { revoking != nil }, set: { if !$0 { revoking = nil } })) {
                 Button("Revoke", role: .destructive) {
-                    if let invitation = revoking { Task { await store.revoke(invitation) } }
+                    if let invitation = revoking { Task { await revoke(invitation) } }
                     revoking = nil
                 }
                 Button("Keep it", role: .cancel) { revoking = nil }
@@ -56,7 +69,18 @@ struct TeamView: View {
         }
     }
 
+    private func revoke(_ invitation: V1.Invitation) async {
+        await store.revoke(invitation)
+        guard store.revokeFailed != invitation.id else { return }
+        MomentCues.play(.step)
+        UIAccessibility.post(notification: .announcement, argument: "Revoked")
+        revoked = true
+        try? await Task.sleep(for: .seconds(1.6))
+        revoked = false
+    }
+
     private var header: some View {
+        VStack(alignment: .trailing, spacing: 6) {
         HStack(alignment: .top) {
             CarvisScreenHeader(title: "Team", subtitle: "\(store.shopName) · \(MemberRole.title(store.workspace?.role))")
             Spacer(minLength: CarvisSpace.s)
@@ -71,7 +95,22 @@ struct TeamView: View {
                 .buttonStyle(.carvisObject)
                 .accessibilityLabel("Invite a technician")
                 .accessibilityIdentifier("teamInvite")
+            } else if store.access.isManager, store.kind.invitationsUnavailableReason != nil {
+                Image(systemName: "person.badge.plus")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(CarvisColor.muted)
+                    .frame(width: 54, height: 54)
+                    .background(CarvisColor.surface2, in: Circle())
+                    .accessibilityHidden(true)
             }
+        }
+        // The one reason invitations are not offered, under the disabled invite button (M4).
+        if !store.access.canInvite, store.access.isManager, let reason = store.kind.invitationsUnavailableReason {
+            Label(reason, systemImage: "lock")
+                .font(CarvisType.caption)
+                .foregroundStyle(CarvisColor.muted)
+                .multilineTextAlignment(.trailing)
+        }
         }
     }
 
@@ -111,8 +150,6 @@ struct TeamView: View {
                 Button { inviting = true } label: { Label("Invite a technician", systemImage: "person.badge.plus") }
                     .buttonStyle(.carvisSecondary)
             }
-        } else if let reason = store.kind.invitationsUnavailableReason {
-            CarvisNotice(kind: .info, message: reason)
         }
     }
 
@@ -138,7 +175,7 @@ struct TeamView: View {
                 }
             }
             if store.invitationsLoaded && store.invitations.isEmpty && store.access.canInvite {
-                Text("No invitations yet. You share each one yourself; CARVIS sends nothing.")
+                Text("No invitations yet.")
                     .font(CarvisType.detail)
                     .foregroundStyle(CarvisColor.muted)
             }
@@ -182,14 +219,15 @@ struct TeamView: View {
     }
 
     private func detail(_ invitation: V1.Invitation, _ state: InvitationState) -> String {
-        let simulated = invitation.simulated ? " · Simulated shop only" : ""
-        return switch state {
+        // The shop is labelled simulated by the screen's footer, and the compose screen says what an invitation admits
+        // to (docs/ios/README.md, "Onboarding demonstration"), so a row carries no tag of its own (G6).
+        switch state {
         case .pending:
-            "Created \(ManagerTime.short(invitation.createdAt)) · \(InvitationExpiry.text(invitation.expiresAt) ?? "Expires \(ManagerTime.text(invitation.expiresAt))")" + simulated
-        case .accepted: "Joined \(ManagerTime.text(invitation.acceptedAt))" + simulated
-        case .revoked: "Revoked \(ManagerTime.text(invitation.revokedAt))" + simulated
-        case .expired: "Expired \(ManagerTime.text(invitation.expiresAt))" + simulated
-        case .other: "Created \(ManagerTime.text(invitation.createdAt))" + simulated
+            "Created \(ManagerTime.short(invitation.createdAt)) · \(InvitationExpiry.text(invitation.expiresAt) ?? "Expires \(ManagerTime.text(invitation.expiresAt))")"
+        case .accepted: "Joined \(ManagerTime.text(invitation.acceptedAt))"
+        case .revoked: "Revoked \(ManagerTime.text(invitation.revokedAt))"
+        case .expired: "Expired \(ManagerTime.text(invitation.expiresAt))"
+        case .other: "Created \(ManagerTime.text(invitation.createdAt))"
         }
     }
 }
@@ -279,13 +317,12 @@ struct InviteSheet: View {
     @ViewBuilder
     private var compose: some View {
         FlowHeading(title: "Invite a technician", context: store.shopName)
-        if let label = store.kind.label { SimulatedDataLabel(text: label) }
         CarvisRowGroup {
             CarvisRow(icon: "wrench.and.screwdriver", title: "Technician access",
                       detail: store.kind.invitationScope(shopName: store.shopName))
-            CarvisRow(icon: "person", title: "One person", detail: "Sign-in required to join")
-            CarvisRow(icon: "clock", title: "Lasts 7 days", detail: "Revoke it any time while it waits")
-            CarvisRow(icon: "hand.raised", title: "You share it", detail: "CARVIS sends it to no one", divider: false)
+            CarvisRow(icon: "person", title: "One person · Sign-in required")
+            CarvisRow(icon: "clock", title: "Lasts 7 days")
+            CarvisRow(icon: "hand.raised", title: "You share it", divider: false)
         }
         if let problem = store.invite.problem {
             ManagerProblemBanner(problem: problem, retry: nil)
@@ -322,8 +359,7 @@ struct InviteSheet: View {
         }
         .frame(maxWidth: .infinity)
         .padding(CarvisSpace.l)
-        .background(CarvisColor.surface, in: RoundedRectangle(cornerRadius: CarvisRadius.card, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: CarvisRadius.card, style: .continuous).stroke(CarvisColor.petrol.opacity(0.35), lineWidth: 1))
+        .background(CarvisColor.surface2.opacity(0.7), in: RoundedRectangle(cornerRadius: CarvisRadius.card, style: .continuous))
         ShareLink(item: InviteShare.message(shopName: store.shopName, created: created, kind: store.kind)) {
             Label("Share invite link", systemImage: "square.and.arrow.up")
         }
@@ -345,21 +381,21 @@ struct InviteSheet: View {
 
     @ViewBuilder
     private func copyButtons(_ created: V1.CreatedInvitation) -> some View {
-        Button { copy(created.link, "Link copied") } label: { Label("Copy link", systemImage: "link") }
+        Button { copy(created.link) } label: { Label("Copy link", systemImage: "link") }
             .buttonStyle(.carvisSecondary)
-        Button { copy(created.token, "Code copied") } label: { Label("Copy code", systemImage: "doc.on.doc") }
+        Button { copy(created.token) } label: { Label("Copy code", systemImage: "doc.on.doc") }
             .buttonStyle(.carvisSecondary)
     }
 
     /// An invitation admits whoever holds it: it stays on this device (no Universal Clipboard) and leaves the pasteboard
     /// after `InvitationPasteboard.lifetime`.
-    private func copy(_ text: String, _ note: String) {
+    private func copy(_ text: String) {
         UIPasteboard.general.setItems([[UTType.plainText.identifier: text]], options: [
             .localOnly: true,
             .expirationDate: Date().addingTimeInterval(InvitationPasteboard.lifetime),
         ])
         withAnimation(.carvisFade) {
-            copied = "\(note) · This device only, for \(Int(InvitationPasteboard.lifetime / 60)) minutes"
+            copied = "Copied"
         }
         MomentCues.play(.step)
     }
