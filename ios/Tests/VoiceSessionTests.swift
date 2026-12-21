@@ -1084,9 +1084,15 @@ extension VoiceSessionTests {
 
     /// VC-4a wire format: the report bodies, and session start's unresolved warnings.
     static func serverContract() {
+        // Values compared as their JSON text: Linux bridges numbers to NSNumber, which is not equal to Int there.
         func json(_ report: DeliveryReport) -> [String: AnyHashable] {
             let data = try! JSONEncoder().encode(DeliveryBody(report))
-            return try! JSONSerialization.jsonObject(with: data) as! [String: AnyHashable]
+            let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+            return object.mapValues { value -> AnyHashable in
+                if let text = value as? String { return text }
+                if let number = Int("\(value)") { return number }
+                return "\(value)"
+            }
         }
         check(json(.playback(complete: false, segment: 2, of: 3, warning: .partial))
               == ["kind": "playback", "delivery": "interrupted", "segment": 2, "segments": 3, "warning": "partial"],
