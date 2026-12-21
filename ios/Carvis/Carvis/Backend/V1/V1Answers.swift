@@ -123,6 +123,14 @@ nonisolated extension V1 {
 
         enum CodingKeys: String, CodingKey { case status, text, simulated, turn }
 
+        /// A voice session's answer as the card shows it (VC-3): the same fields, from the utterance reply.
+        init(status: AnswerStatus, text: String, simulated: Bool, turn: Turn?) {
+            self.status = status
+            self.text = text
+            self.simulated = simulated
+            self.turn = turn
+        }
+
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             status = AnswerStatus(rawValue: try c.decode(String.self, forKey: .status))

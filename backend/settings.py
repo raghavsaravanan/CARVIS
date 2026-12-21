@@ -39,6 +39,11 @@ VC-2 adds ``CARVIS_VOICE_SESSIONS``, ``on`` or ``off`` (the default): whether th
 (``/v1/conversations/{id}/voice-sessions``, ``/v1/voice-sessions/{id}/utterances`` and ``/end``). Off, they answer 404.
 Any other value refuses boot outside local and means ``off`` in local. It contacts no provider: the routes use the fixture
 intent model and the typed-question transaction.
+
+VC-3 adds ``CARVIS_SPEECH_SIGNING_KEY``, the Ed25519 key that signs speech tickets (ADR-0013 M6): the 32-byte seed in
+base64. Unset, local generates an ephemeral key at boot; outside local, boot is refused when ``CARVIS_VOICE_SESSIONS`` is
+``on`` and there is simply no key while it is off. A value that is not a key refuses boot in every environment. The key is
+never logged; only its public half and key ID leave the process.
 """
 
 from __future__ import annotations
@@ -192,6 +197,7 @@ VAPI_INGRESS_ENV = "CARVIS_VAPI_INGRESS"
 FEEDBACK_COMMENTS_ENV = "CARVIS_FEEDBACK_COMMENTS"
 BRAIN_PIN_ENV = "CARVIS_BRAIN_PIN"
 VOICE_SESSIONS_ENV = "CARVIS_VOICE_SESSIONS"
+SPEECH_SIGNING_KEY_ENV = "CARVIS_SPEECH_SIGNING_KEY"
 BRAIN_PIN = re.compile(r"[0-9a-f]{64}")
 
 
@@ -270,6 +276,28 @@ def load_voice_sessions(environment: str, environ: Mapping[str, str] | None = No
     return value == "on"
 
 
+class SpeechKeyConfigurationError(RuntimeError):
+    """The speech signing key is missing where it is needed, or is not a key. Names the setting only."""
+
+
+def load_speech_key(environment: str, voice_sessions: bool, environ: Mapping[str, str] | None = None):
+    """The speech ticket signing key (``voice.tickets.SpeechKey``), or ``None`` (voice sessions off, outside local)."""
+    from voice.tickets import SpeechKey, SpeechKeyError
+
+    environ = os.environ if environ is None else environ
+    value = (environ.get(SPEECH_SIGNING_KEY_ENV) or "").strip()
+    if value:
+        try:
+            return SpeechKey.from_setting(value)
+        except SpeechKeyError:
+            raise SpeechKeyConfigurationError(f"{SPEECH_SIGNING_KEY_ENV} must be a base64 32-byte Ed25519 seed.") from None
+    if environment == LOCAL:
+        return SpeechKey.generate()
+    if voice_sessions:
+        raise SpeechKeyConfigurationError(f"{SPEECH_SIGNING_KEY_ENV} is required while {VOICE_SESSIONS_ENV} is on.")
+    return None
+
+
 class BrainConfigurationError(RuntimeError):
     """The Brain's pin is not one. Names the setting only."""
 
@@ -337,6 +365,7 @@ class Settings:
     feedback_comments: bool = False
     brain_pin: str | None = None  # off
     voice_sessions: bool = False  # VC-2, off
+    speech_key: object | None = field(default=None, repr=False)  # VC-3: voice.tickets.SpeechKey
 
     identity_eraser: IdentityEraserSettings | None = field(default=None, repr=False)  # M2 B8c
 
@@ -358,7 +387,9 @@ def load_settings() -> Settings:
     feedback_comments = load_feedback_comments(environment)
     brain_pin = load_brain_pin()
     voice_sessions = load_voice_sessions(environment)
+    speech_key = load_speech_key(environment, voice_sessions)
     identity_eraser = load_identity_eraser(environment, auth)
     return Settings(environment=environment, database_status=status, database_url=url,
                     local_defaults=local_defaults, auth=auth, decoder=decoder, feedback_comments=feedback_comments,
-                    brain_pin=brain_pin, voice_sessions=voice_sessions, identity_eraser=identity_eraser)
+                    brain_pin=brain_pin, voice_sessions=voice_sessions, speech_key=speech_key,
+                    identity_eraser=identity_eraser)

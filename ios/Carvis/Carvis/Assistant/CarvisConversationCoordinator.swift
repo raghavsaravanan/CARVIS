@@ -10,8 +10,10 @@ import UIKit
 ///
 /// Two voice transports, one rulebook (ConversationMachine):
 /// - signed in to a workspace, the Call screen uses the vendor-free Apple loop (ADR-0013, VC-1):
-///   `VoiceSessionController` with a `VoiceTurnEngine` on the shared `VoiceAudioEngine`; each spoken turn goes
-///   through the existing typed-question transaction (`AnswerStore.askByVoice`), with no provider and no audio egress;
+///   `VoiceSessionController` with a `VoiceTurnEngine` on the shared `VoiceAudioEngine`; each spoken turn is an
+///   utterance of the server's voice session (`AnswerStore.askByVoice`; the typed-question transaction while the
+///   server's voice sessions are off), with no provider and no audio egress; only verified speech tickets are spoken
+///   (VC-3);
 /// - otherwise (the local glasses path, or the Debug `/v1` Vapi switch) `VapiCallController` owns the provider,
 ///   server call, and injected audio route, unchanged and dormant until VC-13.
 /// Meta supplies wake and camera events here.
@@ -87,9 +89,23 @@ final class CarvisConversationCoordinator {
     /// Why the last conversation failed, shown until the next "Hey Carvis".
     private(set) var lastFailure: String?
     /// Apple loop: the spoken turn shown as current on the Call screen. Set only for a reply the session accepted
-    /// (never a late one, gate A13) and cleared when the session ends. The development voice speaks only this turn's
+    /// (never a late one, gate A13). It stays after End, so an interrupted warning stays on its card; a new session,
+    /// sign-out or a workspace change clears it. The development voice speaks only this turn's
     /// recorded text (`ApprovedSpeech`).
     private(set) var voiceExchange: VoiceExchange?
+    /// Apple loop: how far the shown turn's protected readout got (VC-3): "Not read to the end", and whether a warning
+    /// went unheard (the card highlights it; ADR-0013 §4). Nil until its readout starts.
+    private(set) var voiceDelivery: Readout.Delivery?
+    /// Apple loop: each spoken turn's warning state (generated, partial, played, acknowledged), for the card and History.
+    /// In memory for this app session until VC-4 stores it on the turn record.
+    private(set) var warnings = WarningLedger()
+
+    func warningState(_ turnID: String?) -> WarningState? { warnings.state(turnID) }
+
+    /// The technician's explicit acknowledgement of a turn's warning (a tap); playback never acknowledges.
+    func acknowledgeWarning(_ turnID: String) {
+        appleSession.engine.acknowledgeWarning(turnID)
+    }
     /// Why the current spoken turn got no answer, shown with it ("The reason is on screen").
     var voiceProblem: String? {
         if case .problem(let problem) = voiceExchange?.answer { problem.message } else { nil }
@@ -242,9 +258,20 @@ final class CarvisConversationCoordinator {
         appleSession.onTurn = { [weak self] phase in self?.send(.turn(phase)) }
         appleSession.engine.onPresent = { [weak self] exchange in
             self?.voiceExchange = exchange
+            self?.voiceDelivery = nil
             self?.answers?.recordSpoken(exchange)
         }
         appleSession.engine.shownTurnID = { [weak self] in self?.voiceExchange?.reply?.turn?.id }
+        appleSession.engine.speechVerifier = SpeechTicketVerifier(crypto: CryptoKitSpeechCrypto())
+        appleSession.engine.onDelivery = { [weak self] turnID, delivery in
+            guard let self, turnID == self.voiceExchange?.reply?.turn?.id else { return }
+            self.voiceDelivery = delivery
+        }
+        appleSession.engine.onWarnings = { [weak self] ledger in self?.warnings = ledger }
+        // A warning belongs to the session's pinned vehicle. The voice loop has no job binding yet, so `job` is nil.
+        appleSession.engine.warningContext = { [weak self] in
+            WarningContext(vehicle: self?.voiceSnapshotID ?? self?.answers?.confirmedSnapshotID, job: nil)
+        }
         appleSession.engine.isVehicleCurrent = { [weak self] in
             guard let self, let pinned = self.voiceSnapshotID else { return false }
             return self.answers?.confirmedSnapshotID == pinned
@@ -409,6 +436,7 @@ final class CarvisConversationCoordinator {
         speech.stop()
         voiceSnapshotID = snapshot
         voiceExchange = nil
+        voiceDelivery = nil
         phoneOutcome = .idle
         transport = .apple
         voiceMode = .phone
@@ -424,6 +452,8 @@ final class CarvisConversationCoordinator {
     /// Sign-out or a workspace change: the Apple session closes, and nothing of it stays shown as current.
     func sessionEnded() {
         voiceExchange = nil
+        voiceDelivery = nil
+        appleSession.engine.resetWarnings()
         guard isPhoneCallVisible else { return }
         endConversation()
     }
@@ -441,9 +471,15 @@ final class CarvisConversationCoordinator {
         case .routeLost(let reason): send(.routeLost(reason))
         case .shutdownComplete:
             if transport == .apple {
-                voiceExchange = nil
+                // The card stays as it was: End is silent and an interrupted warning stays shown, unresolved. After a
+                // vehicle switch it is cleared (the warning keeps its state on its turn, in History).
+                if answers?.confirmedSnapshotID != voiceSnapshotID {
+                    voiceExchange = nil
+                    voiceDelivery = nil
+                }
                 voiceSnapshotID = nil
                 transport = .vapi
+                Task { [answers] in await answers?.endVoiceSession() }
             }
             if voiceMode == .phone {
                 send(.deactivate)
@@ -479,6 +515,14 @@ final class CarvisConversationCoordinator {
             return .problem(QuestionProblem(message: "Choose and confirm the vehicle in Garage first.", next: .reconfirmVehicle))
         }
         return await answers.askByVoice(text, snapshotID: voiceSnapshotID)
+    }
+
+    /// "Repeat" or "continue": the same utterance again on the same voice session.
+    fileprivate func askAgainByVoice(_ transcript: String, key: String) async -> VoiceAnswer {
+        guard let answers, let voiceSnapshotID else {
+            return .problem(QuestionProblem(message: "Choose and confirm the vehicle in Garage first.", next: .reconfirmVehicle))
+        }
+        return await answers.askAgainByVoice(transcript, key: key, snapshotID: voiceSnapshotID)
     }
 
     /// Show live video again instead of the last photo.
@@ -898,5 +942,12 @@ private final class VoiceAnswerRelay: VoiceQuestionSubmitter {
             return .problem(QuestionProblem(message: "CARVIS could not answer right now. Try again later.", next: .none))
         }
         return await owner.askByVoice(text)
+    }
+
+    func askAgain(_ transcript: String, key: String) async -> VoiceAnswer {
+        guard let owner else {
+            return .problem(QuestionProblem(message: "CARVIS could not answer right now. Try again later.", next: .none))
+        }
+        return await owner.askAgainByVoice(transcript, key: key)
     }
 }

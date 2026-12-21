@@ -157,7 +157,9 @@ REASONS = ("v1_not_started", "auth_unconfigured", "database_unconfigured", "miss
            "demonstration_limit", "shop_rate_limited", "invitation_not_found", "invitation_unavailable",
            "already_member", "fixture_shop",
            # VC-2
-           "voice_sessions_off", "session_not_found", "utterance_rate_limited")
+           "voice_sessions_off", "session_not_found", "utterance_rate_limited",
+           # VC-3
+           "speech_key_missing")
 register_values("reason", REASONS)
 
 

@@ -25,7 +25,7 @@ from tests.test_b4_migration import login  # noqa: F401
 from tests.test_b5d_tool_webhook import evidence, server  # noqa: F401
 from tests.test_b6_history import headers
 from tests.test_m4_5_typed_question import LABEL, TORQUE, as_a, conversation, turns, typed, world  # noqa: F401
-from voice import audit
+from voice import audit, spoken, tickets
 
 HEAD = "0020_profile_name"  # the typed path's head (test_m4_5_typed_question)
 
@@ -43,9 +43,13 @@ def events(monkeypatch):
     return seen
 
 
+SPEECH_KEY = tickets.SpeechKey.generate()  # VC-3: the routes sign speech tickets
+
+
 def voice(w, scenario, *, enabled=True, pin=True):
     async def steps(client, runtime, engine):
         runtime.voice_sessions = enabled
+        runtime.speech_key = SPEECH_KEY
         runtime.brain_pin = w["pin"] if pin else None
         assert runtime.vapi is None
         return await scenario(client, runtime)
@@ -94,8 +98,9 @@ def test_off_by_default_every_route_is_404(world):
 
 
 def test_a_technical_utterance_is_the_typed_transaction_on_the_sessions_call(world, events, caplog):
-    """The same turn as a typed question (key, question text, outcome, evidence), on the session's call; the spoken text is
-    the turn's own text; no ticket before VC-3; one audit event, and no transcript or answer text in any log line."""
+    """The same turn as a typed question (key, question text, outcome, evidence), on the session's call; the text shown is
+    the turn's own text and the spoken text its spoken form, with a ticket (VC-3); one audit event, and no transcript or
+    answer text in any log line."""
     caplog.set_level(logging.DEBUG)
     c = conversation(world)
 
@@ -118,10 +123,15 @@ def test_a_technical_utterance_is_the_typed_transaction_on_the_sessions_call(wor
 
     reply = answered.json()
     assert answered.status_code == 200 and reply["kind"] == "answer" and reply["status"] == "answered"
-    assert reply["speech"] == {"ticket": None, "spoken_text": reply["turn"]["answer_text"]}
-    assert reply["speech"]["spoken_text"].startswith(LABEL) and "103 newton meters" in reply["speech"]["spoken_text"]
+    assert reply["text"] == reply["turn"]["answer_text"] and isinstance(reply["speech"]["ticket"], str)
+    assert reply["speech"]["spoken_text"] == spoken.spoken_form(reply["text"])
+    assert reply["text"].startswith(LABEL) and "103 newton meters" in reply["text"]
+    assert "one hundred three newton meters" in reply["speech"]["spoken_text"]
     assert reply["turn"]["question_text"] == TORQUE and reply["context_version"] == 0 and reply["control"] is None
-    assert again.json() == reply
+
+    def unticketed(body):
+        return {**body, "speech": {**body["speech"], "ticket": None}}
+    assert unticketed(again.json()) == unticketed(reply)  # every reply gets its own single-use ticket
     assert (refused.json()["kind"], refused.json()["status"]) == ("answer", "unsupported")
     assert (unclear.json()["kind"], unclear.json()["status"]) == ("answer", "clarification")
 

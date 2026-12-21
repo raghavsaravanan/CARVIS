@@ -36,7 +36,8 @@ import hashlib
 import logging
 import time
 import uuid
-from typing import Annotated
+from dataclasses import dataclass
+from typing import Annotated, Any
 
 from fastapi import Depends, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
@@ -112,6 +113,15 @@ class QuestionReply(BaseModel):
     simulated: bool = Field(description="Always true: only a synthetic workspace is answered (Stage S).")
     turn: Turn | None = Field(description="The recorded turn whose text this is, with its evidence and provenance; null "
                                           "when the text is not a recorded turn's (a retry whose evaluation changed).")
+
+
+@dataclass(frozen=True)
+class TypedAnswer:
+    """The transaction's result with the compiler's segment metadata of its text (``brain.compile.Segment``; VC-3). Only
+    :func:`answer_turn` builds one, after ``brain.answer.respond`` returned; the voice plane signs speech tickets only from
+    it (``voice.tickets.answer_ticket``), never from a string. The typed route sends only ``reply``."""
+    reply: QuestionReply
+    segments: tuple[Any, ...]
 
 
 def _logged(outcome: str, started: float) -> None:
@@ -200,8 +210,15 @@ async def ask_question(conversation_id: str, body: QuestionAsk, request: Request
 
 async def answer_question(request: Request, caller: Caller, conversation: uuid.UUID, client_key: str, question: str, *,
                           session_call: uuid.UUID | None = None, started: float | None = None) -> QuestionReply:
-    """The typed-question transaction for a validated question and ``Idempotency-Key``. The voice utterance route (VC-2)
-    calls it unchanged for a technical turn, with ``session_call``: the turn then goes only on that call (:func:`_call`)."""
+    """The typed-question transaction for a validated question and ``Idempotency-Key``."""
+    return (await answer_turn(request, caller, conversation, client_key, question, session_call=session_call,
+                              started=started)).reply
+
+
+async def answer_turn(request: Request, caller: Caller, conversation: uuid.UUID, client_key: str, question: str, *,
+                      session_call: uuid.UUID | None = None, started: float | None = None) -> TypedAnswer:
+    """:func:`answer_question` with the segments of its text. The voice utterance route (VC-2, VC-3) calls it unchanged for
+    a technical turn, with ``session_call``: the turn then goes only on that call (:func:`_call`)."""
     started = time.monotonic() if started is None else started
     if not caller.runtime.question_limit.admit(caller.user.user_id):
         _logged("rate_limited", started)
@@ -234,4 +251,4 @@ async def answer_question(request: Request, caller: Caller, conversation: uuid.U
         _logged("expired", started)
         raise unavailable("answer_expired")
     _logged(reply.status, started)
-    return QuestionReply(status=reply.status, text=reply.text, simulated=True, turn=turn)
+    return TypedAnswer(QuestionReply(status=reply.status, text=reply.text, simulated=True, turn=turn), reply.segments)

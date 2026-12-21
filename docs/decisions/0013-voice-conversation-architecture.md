@@ -226,6 +226,27 @@ text, class A).
    mid-sentence) or at the first unheard warning segment if that comes earlier. Otherwise the reply is the new refusal, or `unverified` if it would be another answer; a repeat or continue never becomes a different answer (protocol 13 case 29).
 6. A new question during a readout is handled as a new turn after steps 3 and 4.
 
+**Interrupted safety warnings (owner amendment, 2026-12-20).** These rules refine steps 2–4:
+1. **End is silent.** When the technician explicitly ends the session (End Call), it ends: no notice and no other
+   utterance. A warning that was not heard stays unresolved, and the card keeps the turn as it was.
+2. **Surfaced before the next guidance.** On the next relevant interaction, meaning a technical reply (an answer or a
+   refusal) for the same vehicle or the same job, any unresolved warning is surfaced first: the reviewed notice, then
+   the guidance. This holds in a later session too. It is said once per interruption (a notice that is itself stopped
+   stays owed), and it is not said when the reply reads that warning itself (a repeat, or a continue that resumes at or
+   before it). A reply about another vehicle or job does not trigger it. Conversational phrases do not either.
+3. **Four distinct warning states:** `generated` (in the answer, not yet reached), `partial` (stopped before it was
+   heard in full, or heard only ducked and then stopped), `played` (read in full at normal volume) and `acknowledged`.
+   Only an explicit technician action sets `acknowledged`: in V1 a tap on the card. The phrase set has no spoken
+   acknowledgement. Playback reaching the end never acknowledges: `played` is not `acknowledged`. A ducked warning
+   segment is read again from its start, like a ducked value, including the last segment.
+4. **Shown accurately.** The evidence card and History show "Not read to the end" for `partial`, and distinguish
+   unacknowledged (read aloud or not) from acknowledged.
+5. **Tied to its turn.** The state belongs to the original turn: its answer, its vehicle snapshot and its job.
+
+In VC-3 the state is client-side and in memory for the app session, attached to the turn by ID. VC-4 stores it on the
+server's turn record (with the delivery and the routing audit event), so it survives app restarts and History reads it
+from the server. The voice loop has no job binding yet, so until one exists a warning's context is its vehicle snapshot.
+
 **Continuous conversation.**
 - A session stays open across turns until the technician ends it, it goes idle, or Bay Mode rules apply.
 - After CARVIS finishes speaking, a follow-up window (initial 10 s) listens without a wake word.

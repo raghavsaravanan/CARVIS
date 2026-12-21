@@ -43,8 +43,19 @@ struct CallView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(state.title). \(state.detail)")
             if let reply = assistant.voiceExchange?.reply {
-                // The spoken turn shown as current: the reply the development voice reads, verbatim.
-                ScrollView { ReplyCard(reply: reply) }
+                // The spoken turn shown as current, built from its turn record: the development voice reads only the
+                // verified ticket of this same turn (ADR-0013 M7). The full text stays when the readout was stopped.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if case .interrupted = assistant.voiceDelivery {
+                            ReadoutNotice()
+                        }
+                        if let turnID = reply.turn?.id, let warning = assistant.warningState(turnID) {
+                            WarningStatusView(state: warning) { assistant.acknowledgeWarning(turnID) }
+                        }
+                        ReplyCard(reply: reply)
+                    }
+                }
                     .frame(maxHeight: 220)
                     .padding(.top, 12)
             } else if let problem = assistant.voiceProblem {
@@ -226,6 +237,17 @@ struct CallView: View {
     private var endCall: some View {
         CallControl(title: "End call", asset: "IconEndCall", kind: .end, action: assistant.endConversation)
             .accessibilityIdentifier("carvisEndPhoneCall")
+    }
+}
+
+/// "Not read to the end" over a readout that was stopped (ADR-0013 §4); the warning's own state is `WarningStatusView`.
+/// The redesigned call screen (VC-6) replaces this with the Figma treatment.
+private struct ReadoutNotice: View {
+    var body: some View {
+        Text("Not read to the end")
+            .font(CarvisFont.detail)
+            .foregroundStyle(CarvisColor.muted)
+            .accessibilityIdentifier("carvisReadoutNotice")
     }
 }
 

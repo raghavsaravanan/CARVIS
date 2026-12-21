@@ -107,6 +107,9 @@ nonisolated enum VoiceTurnEffect: Equatable, Sendable {
     case speak(VoiceUtterance, id: Int)
     case cancelSpeech
     case duck(Bool)
+    /// The ducked onset was not a genuine interruption: a protected readout reads a ducked segment that carries a value
+    /// again from its start (ADR-0013 §4; `Readout.undock`).
+    case onsetDismissed
     case earcon(Earcon)
     /// The thinking tick while a submitted turn waits for its reply.
     case thinking(Bool)
@@ -224,7 +227,7 @@ nonisolated struct VoiceTurnMachine: Equatable, Sendable {
             // The onset was not a genuine interruption: the volume returns.
             guard phase == .ducked else { return [] }
             phase = .speaking
-            return [.duck(false)]
+            return [.duck(false), .onsetDismissed]
 
         case .timerFired(.followUp):
             guard phase == .followUp else { return [] }

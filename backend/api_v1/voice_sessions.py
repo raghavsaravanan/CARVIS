@@ -21,9 +21,13 @@ snapshot; nothing in an utterance can name, change or confirm a vehicle (D-19; v
 - ``clarification``: the model output was rejected; a reviewed clarification phrase;
 - ``phrase`` and ``control``: a reviewed phrase, slots filled from server records, checked by the output guard (M5).
 
-``speech.ticket`` is always null until VC-3 (signed speech tickets). ``speech.spoken_text`` is the turn's verbatim answer or
-refusal text, or a rendered reviewed phrase, and never model-written text. ``context_version`` is 0 until session context
-exists (VC-4).
+**Speech (VC-3).** ``text`` is what the app shows, verbatim: the turn's text, the Brain's refusal, or a rendered reviewed phrase,
+never model-written text. ``speech`` is how it is read: ``spoken_text`` is its spoken form (``voice.spoken``), split into the
+compiler's segments with their kinds (statement, condition, warning, caution) and whether each carries a value. For the
+Brain's text (``kind: answer``) ``speech.ticket`` is a signed speech ticket (``voice.tickets``; M6) bound to the caller, the
+conversation, the session, its generation, the turn and the utterance's key, with the hash of every segment and of the
+whole spoken text: the app speaks nothing protected without it. Reviewed phrases carry no ticket in VC-3. Session start
+returns the public key that verifies the tickets. ``context_version`` is 0 until session context exists (VC-4).
 
 **Audit (M8).** Every utterance on a session the caller owns emits exactly one routing audit event without text
 (``voice.audit``): a phrase, an answer, and a refusal alike, whether the refusal comes from the session's state (409
@@ -45,13 +49,13 @@ from sqlalchemy import text
 # The store and api_v1.questions import this package, so their names are read when a request runs (see api_v1.conversations).
 import api_v1.questions as questions
 import conversation_store.store as store
-from api_v1.auth import Caller, current_caller, tenant
+from api_v1.auth import Caller, current_caller, tenant, unavailable
 from api_v1.errors import (CONVERSATION_ENDED, NOT_FOUND, RATE_LIMITED, SNAPSHOT_STALE, STALE_GENERATION,
                            VALIDATION_FAILED, VEHICLE_ARCHIVED, ApiError, ErrorEnvelope)
 from api_v1.history import Turn, _id_or_404
 from api_v1.routes import router
 from api_v1.vehicles import _idempotency_key, _savepoint, idempotency_header, storable_text
-from voice import audit, fixture_model, intents, phrases
+from voice import audit, fixture_model, intents, phrases, spoken, tickets
 from voice.router import BRAIN, CLARIFY, CONTROL_ROUTE, decide
 
 FOLLOW_UP_WINDOW_S = 10  # ADR-0013 §4, initial; the app keeps the window (VC-1, VC-4)
@@ -83,10 +87,18 @@ class Policy(BaseModel):
     idle_timeout_s: int = Field(description="Seconds without a turn after which the app ends the session.")
 
 
+class SpeechKey(BaseModel):
+    algorithm: Literal["Ed25519"]
+    key_id: str = Field(description="The first 16 hexadecimal digits of the SHA-256 of the public key.")
+    public_key: str = Field(description="The raw 32-byte Ed25519 public key, base64url without padding.")
+
+
 class SessionStarted(BaseModel):
     session_id: uuid.UUID = Field(description="The session; until VC-4 it is the ID of its call generation.")
     generation: int
     policy: Policy
+    speech_key: SpeechKey = Field(description="The key that verifies this server's speech tickets (VC-3). A release "
+                                              "build verifies with its bundled key instead and needs this one to match.")
 
 
 def _transcript(value: str) -> str:
@@ -102,9 +114,19 @@ class UtteranceAsk(BaseModel):
                                                        "strictly; an invalid one gets a clarification.")
 
 
+class SpeechSegment(BaseModel):
+    spoken: str = Field(description="The segment's spoken form.")
+    kind: Literal["statement", "condition", "warning", "caution"]
+    values: bool = Field(description="It carries a number, unit, symbol or code: read again from its start if a duck "
+                                     "overlapped it.")
+
+
 class Speech(BaseModel):
-    ticket: str | None = Field(description="A signed speech ticket; always null until VC-3.")
-    spoken_text: str = Field(description="Exactly what to speak and show: the turn's own text, or a reviewed phrase.")
+    ticket: str | None = Field(description="The signed speech ticket of the Brain's text (`kind: answer`); null for a "
+                                            "reviewed phrase, and when the text may not be spoken.")
+    spoken_text: str = Field(description="How `text` is read: its spoken form, the segments joined by single spaces.")
+    spoken_form: str = Field(description="The version of the spoken form.")
+    segments: list[SpeechSegment] = Field(description="The compiler's segments of `text`, in order, as they are read.")
 
 
 class UtteranceReply(BaseModel):
@@ -115,6 +137,7 @@ class UtteranceReply(BaseModel):
     status: str | None = Field(description="For `answer`: `answered` or the refusal, as for a typed question; else null.")
     control: str | None = Field(description="For `control`: `stop`, `wait`, `repeat`, `continue` or `end`; else null.")
     turn: Turn | None = Field(description="For `answer`: the recorded turn, as in the turn reads; else null.")
+    text: str = Field(description="What to show, verbatim: the turn's text, the Brain's refusal, or a reviewed phrase.")
     speech: Speech
     context_version: int = Field(description="Always 0 until session context exists (VC-4).")
 
@@ -153,6 +176,18 @@ def _prefix(value: uuid.UUID | None) -> str | None:
     return value.hex[-8:] if value is not None else None
 
 
+def _speech(segments: tuple[tickets.SpokenSegment, ...], ticket: str | None) -> Speech:
+    return Speech(ticket=ticket, spoken_text=tickets.spoken_text(segments), spoken_form=spoken.VERSION,
+                  segments=[SpeechSegment(spoken=s.spoken, kind=s.kind, values=s.values) for s in segments])
+
+
+def _key(caller: Caller) -> tickets.SpeechKey:
+    key = caller.runtime.speech_key
+    if not isinstance(key, tickets.SpeechKey):  # load_settings refuses boot without one while the routes are on
+        raise unavailable("speech_key_missing")
+    return key
+
+
 def _vehicle(config: dict) -> str:
     """The vehicle slot: the confirmed snapshot's make and model, a server record (the guard still checks it)."""
     return " ".join(str(config.get(name) or "").strip() for name in ("make", "model")).strip()
@@ -168,6 +203,7 @@ def _vehicle(config: dict) -> str:
 async def start_voice_session(conversation_id: str, request: Request,
                               caller: Caller = Depends(current_caller)) -> SessionStarted:
     conversation = _id_or_404(conversation_id, "conversation_not_found")
+    key = _key(caller)
     if not caller.runtime.conversation_limit.admit(caller.user.user_id):
         raise ApiError(RATE_LIMITED, "conversation_rate_limited")
     async with tenant(request, caller) as session:
@@ -180,7 +216,9 @@ async def start_voice_session(conversation_id: str, request: Request,
                    }.get(store._refusal(error), error)
         call = result.one()
     return SessionStarted(session_id=call.id, generation=call.generation,
-                          policy=Policy(follow_up_window_s=FOLLOW_UP_WINDOW_S, idle_timeout_s=IDLE_TIMEOUT_S))
+                          policy=Policy(follow_up_window_s=FOLLOW_UP_WINDOW_S, idle_timeout_s=IDLE_TIMEOUT_S),
+                          speech_key=SpeechKey(algorithm=tickets.ALGORITHM, key_id=key.key_id,
+                                               public_key=tickets.b64url(key.public)))
 
 
 @router.post("/voice-sessions/{session_id}/utterances", response_model=UtteranceReply,
@@ -195,8 +233,8 @@ async def start_voice_session(conversation_id: str, request: Request,
              operation_id="send_utterance", summary="Send what the technician said in your voice session",
              description="Behind CARVIS_VOICE_SESSIONS (off: 404). The server classifies the utterance (or validates the "
                          "app's `device_intent`) and routes it, defaulting to the Brain: a technical turn is the typed "
-                         "question's transaction, unchanged. Never returns model-written text; `speech.ticket` is null "
-                         "until VC-3.")
+                         "question's transaction, unchanged. Never returns model-written text; the Brain's text comes "
+                         "with a signed speech ticket (`speech.ticket`).")
 async def send_utterance(session_id: str, body: UtteranceAsk, request: Request,
                          caller: Caller = Depends(current_caller)) -> UtteranceReply:
     started = time.monotonic()
@@ -204,6 +242,7 @@ async def send_utterance(session_id: str, body: UtteranceAsk, request: Request,
     client_key = _idempotency_key(request)
     if client_key is None:
         raise ApiError(VALIDATION_FAILED, "invalid_parameter")
+    key = _key(caller)
     if not caller.runtime.utterance_limit.admit(caller.user.user_id):
         raise ApiError(RATE_LIMITED, "utterance_rate_limited")
     row = await _session(request, caller, call)
@@ -233,14 +272,21 @@ async def send_utterance(session_id: str, body: UtteranceAsk, request: Request,
         raise
     if decision.route == BRAIN:
         try:
-            reply = await questions.answer_question(request, caller, row.conversation_id, client_key, body.transcript,
-                                                    session_call=call, started=started)
+            # The Brain gets the transcript after the inbound normalizer (ADR-0013 M2); the model saw it as heard.
+            answered = await questions.answer_turn(request, caller, row.conversation_id, client_key,
+                                                   spoken.normalize_heard(body.transcript), session_call=call,
+                                                   started=started)
         except ApiError as refused:
             emitted(refused.reason)
             raise
+        reply = answered.reply
         emitted(reply.status, turn=reply.turn.id if reply.turn is not None else None)
-        return UtteranceReply(kind="answer", status=reply.status, control=None, turn=reply.turn,
-                              speech=Speech(ticket=None, spoken_text=reply.text), context_version=CONTEXT_VERSION)
+        segments = tickets.spoken_segments(answered.segments)
+        ticket = tickets.answer_ticket(key, answered, segments, tickets.Binding(
+            user=caller.user.user_id, conversation=row.conversation_id, session=call, generation=row.generation,
+            utterance=tickets.utterance(client_key)))
+        return UtteranceReply(kind="answer", status=reply.status, control=None, turn=reply.turn, text=reply.text,
+                              speech=_speech(segments, ticket), context_version=CONTEXT_VERSION)
 
     slots = phrases.LIBRARY.phrases[decision.phrase_id].slots
     values = {"vehicle": _vehicle(row.config or {})} if "vehicle" in slots else {}
@@ -248,8 +294,11 @@ async def send_utterance(session_id: str, body: UtteranceAsk, request: Request,
     emitted("fallback" if rendered.fallback else "rendered", guard=rendered.guard_result, phrase=rendered.phrase_id,
             fallback=rendered.fallback)
     kind = "clarification" if decision.route == CLARIFY else "control" if decision.route == CONTROL_ROUTE else "phrase"
-    return UtteranceReply(kind=kind, status=None, control=decision.control, turn=None,
-                          speech=Speech(ticket=None, spoken_text=rendered.text), context_version=CONTEXT_VERSION)
+    from brain.compile import STATEMENT, Segment
+
+    return UtteranceReply(kind=kind, status=None, control=decision.control, turn=None, text=rendered.text,
+                          speech=_speech(tickets.spoken_segments((Segment(rendered.text, STATEMENT),)), None),
+                          context_version=CONTEXT_VERSION)
 
 
 @router.post("/voice-sessions/{session_id}/end", status_code=204, response_class=Response, responses=_errors(),

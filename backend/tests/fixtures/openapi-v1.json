@@ -2916,12 +2916,17 @@
             "format": "uuid",
             "title": "Session Id",
             "type": "string"
+          },
+          "speech_key": {
+            "$ref": "#/components/schemas/SpeechKey",
+            "description": "The key that verifies this server's speech tickets (VC-3). A release build verifies with its bundled key instead and needs this one to match."
           }
         },
         "required": [
           "session_id",
           "generation",
-          "policy"
+          "policy",
+          "speech_key"
         ],
         "title": "SessionStarted",
         "type": "object"
@@ -3006,8 +3011,21 @@
       },
       "Speech": {
         "properties": {
+          "segments": {
+            "description": "The compiler's segments of `text`, in order, as they are read.",
+            "items": {
+              "$ref": "#/components/schemas/SpeechSegment"
+            },
+            "title": "Segments",
+            "type": "array"
+          },
+          "spoken_form": {
+            "description": "The version of the spoken form.",
+            "title": "Spoken Form",
+            "type": "string"
+          },
           "spoken_text": {
-            "description": "Exactly what to speak and show: the turn's own text, or a reviewed phrase.",
+            "description": "How `text` is read: its spoken form, the segments joined by single spaces.",
             "title": "Spoken Text",
             "type": "string"
           },
@@ -3020,15 +3038,74 @@
                 "type": "null"
               }
             ],
-            "description": "A signed speech ticket; always null until VC-3.",
+            "description": "The signed speech ticket of the Brain's text (`kind: answer`); null for a reviewed phrase, and when the text may not be spoken.",
             "title": "Ticket"
           }
         },
         "required": [
           "ticket",
-          "spoken_text"
+          "spoken_text",
+          "spoken_form",
+          "segments"
         ],
         "title": "Speech",
+        "type": "object"
+      },
+      "SpeechKey": {
+        "properties": {
+          "algorithm": {
+            "const": "Ed25519",
+            "title": "Algorithm",
+            "type": "string"
+          },
+          "key_id": {
+            "description": "The first 16 hexadecimal digits of the SHA-256 of the public key.",
+            "title": "Key Id",
+            "type": "string"
+          },
+          "public_key": {
+            "description": "The raw 32-byte Ed25519 public key, base64url without padding.",
+            "title": "Public Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "algorithm",
+          "key_id",
+          "public_key"
+        ],
+        "title": "SpeechKey",
+        "type": "object"
+      },
+      "SpeechSegment": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "statement",
+              "condition",
+              "warning",
+              "caution"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "spoken": {
+            "description": "The segment's spoken form.",
+            "title": "Spoken",
+            "type": "string"
+          },
+          "values": {
+            "description": "It carries a number, unit, symbol or code: read again from its start if a duck overlapped it.",
+            "title": "Values",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "spoken",
+          "kind",
+          "values"
+        ],
+        "title": "SpeechSegment",
         "type": "object"
       },
       "Turn": {
@@ -3330,6 +3407,11 @@
             "description": "For `answer`: `answered` or the refusal, as for a typed question; else null.",
             "title": "Status"
           },
+          "text": {
+            "description": "What to show, verbatim: the turn's text, the Brain's refusal, or a reviewed phrase.",
+            "title": "Text",
+            "type": "string"
+          },
           "turn": {
             "anyOf": [
               {
@@ -3347,6 +3429,7 @@
           "status",
           "control",
           "turn",
+          "text",
           "speech",
           "context_version"
         ],
@@ -7820,7 +7903,7 @@
     },
     "/v1/voice-sessions/{session_id}/utterances": {
       "post": {
-        "description": "Behind CARVIS_VOICE_SESSIONS (off: 404). The server classifies the utterance (or validates the app's `device_intent`) and routes it, defaulting to the Brain: a technical turn is the typed question's transaction, unchanged. Never returns model-written text; `speech.ticket` is null until VC-3.",
+        "description": "Behind CARVIS_VOICE_SESSIONS (off: 404). The server classifies the utterance (or validates the app's `device_intent`) and routes it, defaulting to the Brain: a technical turn is the typed question's transaction, unchanged. Never returns model-written text; the Brain's text comes with a signed speech ticket (`speech.ticket`).",
         "operationId": "send_utterance",
         "parameters": [
           {

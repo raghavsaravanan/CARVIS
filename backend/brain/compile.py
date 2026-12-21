@@ -14,7 +14,7 @@ future path that gives out a source's words must check ``allow_excerpt`` the sam
 """
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from brain.contracts import PLACEHOLDER
@@ -32,6 +32,30 @@ ASKED = {"axle": "Is it the front or the rear?", "side": "Is it the left or the 
          "narrow": "Too many records match. Ask about one part and one job.",
          "component": "Which part do you mean?", "property": "What do you need: the torque, the capacity, a dimension, a "
          "tolerance, or the procedure?", "kind": "Do you want the value or the procedure?"}
+
+
+# Segment metadata (ADR-0013 §4, 07 "Additive compiler output"; VC-3). The text is split at the compiler's own sentence
+# boundaries, one segment per line it says, and each segment is marked with what it carries. The metadata changes no text:
+# the segments joined by single spaces are exactly the text. Voice resumes only at a segment start and never lets a warning
+# go unheard silently.
+STATEMENT, CONDITION, WARNING, CAUTION = "statement", "condition", "warning", "caution"
+SEGMENT_KINDS = (STATEMENT, CONDITION, WARNING, CAUTION)
+
+
+class Segment(NamedTuple):
+    text: str
+    kind: str
+
+
+class Compiled(NamedTuple):
+    """A compiled text and its segments; ``" ".join(s.text for s in segments) == text``."""
+    text: str
+    segments: tuple[Segment, ...]
+
+
+def _warning(text: str) -> str:
+    """A source's own "CAUTION" is a caution; any other warning line is a warning."""
+    return CAUTION if text.lstrip(" *").upper().startswith("CAUTION") else WARNING
 
 
 class Uncompiled(Exception):
@@ -66,11 +90,17 @@ class _Text:
     """Speaks records and remembers which."""
 
     def __init__(self, records: dict[UUID, Record]):
-        self.records, self.lines = records, []
+        self.records, self.lines, self.kinds = records, [], []
         self.spoken: dict[UUID, str | None] = {}  # under which condition; None: for every case
 
-    def say(self, *texts: str) -> None:
+    def say(self, *texts: str, kind: str = STATEMENT) -> None:
         self.lines += [_sentence(text) for text in texts]
+        self.kinds += [kind] * len(texts)
+
+    def warn(self, *texts: str) -> None:
+        """Each ``Warning: …`` line, marked as a warning or a caution."""
+        for text in texts:
+            self.say(f"Warning: {text}", kind=_warning(text))
 
     def prose(self, record: Record, text: str) -> str:
         """With each placeholder's value, and with what that value's record says beside it."""
@@ -82,7 +112,9 @@ class _Text:
 
     def qualifications(self, record: Record) -> None:
         body = record.evidence.body
-        self.say(*body.conditions, *(f"Warning: {text}" for text in body.warnings), *body.notes)
+        self.say(*body.conditions, kind=CONDITION)
+        self.warn(*body.warnings)
+        self.say(*body.notes)
 
     def required(self, record: Record, *roles: str, named: tuple[int, ...] = ()) -> None:
         """What the record requires in these roles. ``named``: the values that its text has already given."""
@@ -101,14 +133,15 @@ class _Text:
             return
         self.spoken[record.id] = when
         if when:
-            self.say(f"The next point applies when {when}")
+            self.say(f"The next point applies when {when}", kind=CONDITION)
         body = record.evidence.body
         if record.kind == SPECIFICATION:
             self.say(f"{_capital(_subject(record).spoken())} is {quantity(body.quantity)}")
             self.qualifications(record)
         elif record.kind == PROCEDURE:
-            self.say(self.prose(record, body.title), *(self.prose(record, text) for text in body.conditions),
-                     *(f"Warning: {self.prose(record, text)}" for text in body.warnings))
+            self.say(self.prose(record, body.title))
+            self.say(*(self.prose(record, text) for text in body.conditions), kind=CONDITION)
+            self.warn(*(self.prose(record, text) for text in body.warnings))
             if body.tools:
                 self.say("Tools: " + ", ".join(tool.replace("_", " ") for tool in body.tools))
             self.required(record, "warning", "prerequisite", "value")
@@ -117,7 +150,7 @@ class _Text:
                 self.step(record, step, when)
         elif record.kind == "warning":
             named = _named(body.text)
-            self.say(f"Warning: {self.prose(record, body.text)}")
+            self.warn(self.prose(record, body.text))
             self.required(record, "value", named=named)
 
     def step(self, procedure: Record, step: Record, when: str | None) -> None:
@@ -125,8 +158,8 @@ class _Text:
         body = step.evidence.body
         condition = f", only when {self.prose(procedure, when)}" if when else ""
         self.required(step, "warning")
-        self.say(f"Step {body.number}{condition}: {self.prose(step, body.text)}")
-        self.say(*(f"Warning: {self.prose(step, text)}" for text in body.warnings))
+        self.say(f"Step {body.number}{condition}: {self.prose(step, body.text)}", kind=CONDITION if when else STATEMENT)
+        self.warn(*(self.prose(step, text) for text in body.warnings))
         self.required(step, "value", named=_named(body.text, *body.warnings))
 
 
@@ -150,6 +183,11 @@ def _limits(records: list[Record]) -> str:
 
 def answer(scope: Scope, verdict: Verdict, car: str, synthetic: bool) -> str:
     """``car``: the confirmed year, make and model as the user knows them."""
+    return compiled_answer(scope, verdict, car, synthetic).text
+
+
+def compiled_answer(scope: Scope, verdict: Verdict, car: str, synthetic: bool) -> Compiled:
+    """:func:`answer`'s text with its segments."""
     cited = [scope.records[i] for i in verdict.cited]
     if not cited or any(r.cls != AUTHORIZING or r.evidence is None or not r.excerpt for r in cited):
         raise Uncompiled
@@ -171,19 +209,28 @@ def answer(scope: Scope, verdict: Verdict, car: str, synthetic: bool) -> str:
             text.record(record)
     if set(text.spoken) != set(verdict.cited):
         raise Uncompiled
-    return _finish(text.lines, synthetic)
+    return _finish(text.lines, synthetic, text.kinds)
 
 
-def _finish(lines: list[str], synthetic: bool) -> str:
-    text = " ".join([LABEL, *lines] if synthetic else lines)
+def _finish(lines: list[str], synthetic: bool, kinds: list[str] | None = None) -> Compiled:
+    kinds = [STATEMENT] * len(lines) if kinds is None else kinds
+    segments = tuple(Segment(line, kind) for line, kind in zip([LABEL, *lines] if synthetic else lines,
+                                                                [STATEMENT, *kinds] if synthetic else kinds))
+    text = " ".join(segment.text for segment in segments)
     if len(text) > MAX_TEXT:
         raise Uncompiled
-    return text
+    return Compiled(text, segments)
 
 
 def refusal(outcome: str, synthetic: bool, question: Question | None = None, detail: str | None = None,
             choices: tuple[str, ...] = ()) -> str:
     """``choices``: the operations that the question can mean."""
+    return compiled_refusal(outcome, synthetic, question, detail, choices).text
+
+
+def compiled_refusal(outcome: str, synthetic: bool, question: Question | None = None, detail: str | None = None,
+                     choices: tuple[str, ...] = ()) -> Compiled:
+    """:func:`refusal`'s text with its segments."""
     about = question.spoken() if question else "that"
     if outcome == CLARIFICATION and detail == "operation" and choices:
         names = [OPERATIONS.get(name, name.replace("_", " ")) for name in choices]
@@ -204,6 +251,11 @@ def refusal(outcome: str, synthetic: bool, question: Question | None = None, det
 
 def unclear(found: Unclear, synthetic: bool) -> str:
     """What the user is asked back when the question is not understood. The word itself is the user's own."""
+    return compiled_unclear(found, synthetic).text
+
+
+def compiled_unclear(found: Unclear, synthetic: bool) -> Compiled:
+    """:func:`unclear`'s text with its segments."""
     line = {"word": f'I did not understand "{found.what}".', "not_covered": f'I have nothing about "{found.what}".',
             "not": "I am not sure what you do not mean.", "vehicle": f'"{found.what}" does not fit the car in this conversation. '
             "Please check the vehicle in the app.", "missing": ASKED.get(found.what, "Which part do you mean?"),

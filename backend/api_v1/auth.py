@@ -187,6 +187,9 @@ class V1Runtime:
     # CARVIS_VOICE_SESSIONS (VC-2, ADR-0013): whether the voice-session routes exist; off, they answer 404.
     voice_sessions: bool = False
     utterance_limit: PerMinute = field(default_factory=lambda: PerMinute(UTTERANCES_PER_MINUTE))  # VC-2
+    # CARVIS_SPEECH_SIGNING_KEY (VC-3, ADR-0013 M6): a voice.tickets.SpeechKey that signs speech tickets; without it a voice
+    # session cannot start (503).
+    speech_key: object | None = field(default=None, repr=False)
 
     async def close(self) -> None:
         closers, self.closers = self.closers, []
@@ -208,6 +211,7 @@ def build_v1_runtime(settings) -> V1Runtime:
                         feedback_comments=getattr(settings, "feedback_comments", False))
     runtime.brain_pin = getattr(settings, "brain_pin", None)
     runtime.voice_sessions = getattr(settings, "voice_sessions", False)
+    runtime.speech_key = getattr(settings, "speech_key", None)
     if settings.auth.configured:
         client = httpx.AsyncClient(trust_env=False, follow_redirects=False)
         runtime.closers.append(client.aclose)
