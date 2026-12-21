@@ -182,10 +182,11 @@ the caller no longer belongs to are not shown, as in history. Each turn carries 
 - the turn's delivery and warning state (ADR-0013 §4 and its owner amendment): `delivery` (`complete` or `interrupted`),
   `delivery_segment` (the segment reached, 1-based) and `delivery_segments` (the count; a CHECK fixes their shape for
   each delivery), `warning` (`generated`, `partial`, `played`, `acknowledged`; NULL when the answer has none) and
-  `warning_noticed` (only while `partial`: the unheard-warning notice was heard in full). The app updates only these
+  `warning_noticed` (only while `partial`, or `generated` on a session that is over: the unheard-warning notice was heard
+  in full). The app updates only these
   columns of its user's own turns (`turns_owner_delivery`), through `POST /v1/turns/{id}/delivery`; the trigger
-  `turns_warning_guard` admits only NULL → generated, generated → partial or played, partial → played or acknowledged,
-  played → acknowledged (acknowledged is final), and refuses anything else with `turns_warning_transition`. Kept with
+  `turns_warning_guard` admits only NULL → generated, generated → partial, played or acknowledged, partial → played or
+  acknowledged, played → acknowledged (acknowledged is final; only the API's explicit tap writes it), and refuses anything else with `turns_warning_transition`. Kept with
   the turn; in the export as the turn's `delivery`;
 - `audit_events`: the action `voice_routing` (ADR-0013 M8) and its columns, codes and keys only: `turn_id`, `intent`,
   `route`, `model`, `model_version`, `schema_result`, `grounding_result`, `guard_result`, `fallback`,

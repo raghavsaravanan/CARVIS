@@ -22,13 +22,15 @@ nonisolated extension V1 {
         /// One of the caller's turns whose warning was not heard in full (VC-4a).
         struct UnresolvedWarning: Decodable, Equatable {
             let turnID: String
-            let vehicleSnapshotID: String
+            /// "partial", or "generated": never confirmed as read on a session that is over.
+            let state: String
+            let vehicleID: String
             let noticed: Bool
 
             enum CodingKeys: String, CodingKey {
-                case noticed
+                case state, noticed
                 case turnID = "turn_id"
-                case vehicleSnapshotID = "vehicle_snapshot_id"
+                case vehicleID = "vehicle_id"
             }
         }
 
@@ -53,11 +55,11 @@ nonisolated extension V1 {
             unresolvedWarnings = try c.decodeIfPresent([UnresolvedWarning].self, forKey: .unresolvedWarnings) ?? []
         }
 
-        /// The warnings to restore: each belongs to its turn's vehicle snapshot (the voice loop has no job yet).
+        /// The warnings to restore: each belongs to its turn's vehicle (the voice loop has no job yet).
         var restored: [RestoredWarning] {
             unresolvedWarnings.map {
-                RestoredWarning(turnID: $0.turnID, context: WarningContext(vehicle: $0.vehicleSnapshotID, job: nil),
-                                noticed: $0.noticed)
+                RestoredWarning(turnID: $0.turnID, context: WarningContext(vehicle: $0.vehicleID, job: nil),
+                                noticed: $0.noticed, unconfirmed: $0.state != "partial")
             }
         }
     }

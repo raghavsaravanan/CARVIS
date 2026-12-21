@@ -544,11 +544,11 @@ final class VoiceTurnEngine {
         }
     }
 
-    /// The technician acknowledged a turn's warning (a tap on the card): the only way to `acknowledged`. `known`: the
-    /// state the server holds for a turn this app did not read (History).
+    /// The technician acknowledged a turn's warning (a tap on the card) and the server recorded it: the only way to
+    /// `acknowledged`. The caller sends the tap and calls this only after the server's 200, so the app never shows
+    /// acknowledged unless it was saved. `known`: the state the server holds for a turn this app did not read (History).
     func acknowledgeWarning(_ turnID: String, known: WarningState? = nil) {
-        guard let report = warnings.acknowledge(turnID, known: known) else { return }
-        onReport?(turnID, report)
+        guard warnings.acknowledge(turnID, known: known) != nil else { return }
         onWarnings?(warnings)
     }
 

@@ -1013,7 +1013,12 @@ VOICE_POLICIES = {
 }
 # The same row shape as CONVERSATION_TRIGGERS; tgtype ROW 1, BEFORE 2, UPDATE 16, only UPDATE OF warning.
 VOICE_TRIGGERS = (("turns", "turns_warning_guard", "turns_warning_guard", 1 | 2 | 16, ("warning",), None),)
-VOICE_FUNCTIONS = {f"{SCHEMA}.turns_warning_guard()": "b49763841599d563f7dca04920d3c55e89defb7b83f7def969f9696168fb9468"}
+VOICE_FUNCTIONS = {f"{SCHEMA}.turns_warning_guard()": "569da38768814445d1cadcf09ce044f1f7f9702d63ba07cf277d0bb6f8961a4b"}
+# The two older functions 0024 replaces, pinned from 0024 on: the purge also clears resolved_question and deletes voice
+# sessions; the admit trigger proves a voice_routing row's call and turn.
+VOICE_REPLACED_FUNCTIONS = {
+    f"{SCHEMA}.purge_expired()": "d78def4bd367402e9d48a12105b8d4a330ac969a474e4df95a43757ed8d82aa2",
+    f"{SCHEMA}.audit_events_admit()": "984999c3be0f8832c19413b6cab5d0f9c018777c305fa6802e1c17a5705bb233"}
 # As DECISION_SHAPES: the new table, and audit_events with its voice columns and the constraints that keep text out.
 VOICE_SHAPES = {"voice_sessions": "a7a82813865fdd213cf027c120cca888a71df6ac6384da2e217a6f2c5de7b6d1",
                 "audit_events": "5f48d65a080eb53e29e6c33b7ff6968b070be18e5afdbb4b7bd055d7f364627c"}
@@ -1028,7 +1033,8 @@ VOICE_CONSTRAINTS = {
                             "((delivery_segment IS NULL) AND (delivery_segments IS NULL))\nEND)",
     "turns_warning_value": "CHECK ((warning = ANY (ARRAY['generated'::text, 'partial'::text, 'played'::text, "
                            "'acknowledged'::text])))",
-    "turns_warning_noticed": "CHECK (((NOT warning_noticed) OR (warning = 'partial'::text)))",
+    "turns_warning_noticed": "CHECK (((NOT warning_noticed) OR (warning = ANY (ARRAY['generated'::text, "
+                             "'partial'::text]))))",
 }
 _VOICE_TRIGGER_KEYS = {entry[:2] for entry in VOICE_TRIGGERS}
 # M2 B7a-2: the application sees the newest head, and the decisions about the records that it sees.
@@ -1650,7 +1656,7 @@ def _voice_violations(connection: Connection, shipped: bool) -> list[str]:
     found += [f"voice_column_missing:turns.{column}" for column in VOICE_TURN_COLUMNS if column not in columns]
     shapes = _table_shapes(connection, VOICE_SHAPES)
     found += [f"voice_table:{table}" for table, shape in VOICE_SHAPES.items() if shapes.get(table) != shape]
-    found += [f"voice_function:{signature}" for signature, body in VOICE_FUNCTIONS.items()
+    found += [f"voice_function:{signature}" for signature, body in (VOICE_FUNCTIONS | VOICE_REPLACED_FUNCTIONS).items()
               if functions.get(signature) != body]
     for table, name, function, tgtype, trigger_columns, when in VOICE_TRIGGERS:
         actual = present.get((table, name))

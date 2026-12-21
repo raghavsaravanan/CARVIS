@@ -44,9 +44,12 @@ or caution, its turn is marked ``generated``. The app reports how the readout we
 (behind the same setting): ``playback`` (complete, or interrupted at segment k of n, and the warning ``partial`` or
 ``played``), ``notice`` (the unheard-warning notice was heard in full) or ``acknowledge`` (``via: tap``, the technician's
 explicit action). Playback can never set ``acknowledged``: the schema has no such value. The transitions are generated →
-partial or played, partial → played or acknowledged, played → acknowledged; acknowledged is final; anything else is 409
-``warning_transition`` (the database's ``turns_warning_guard`` refuses the same). Session start returns the caller's
-unresolved (``partial``) warnings, so the app can restore them after a restart.
+partial, played or acknowledged (a warning shown on screen may be acknowledged by the tap), partial → played or
+acknowledged, played → acknowledged; acknowledged is final; anything else is 409 ``warning_transition`` (the database's
+``turns_warning_guard`` refuses the same). Session start returns the caller's unresolved warnings, so the app can restore
+them after a restart: ``partial`` ones, and ``generated`` ones whose session is over, since a readout report that never
+arrived (the app was killed, the network or the server failed) must not lose the warning (fail closed). Their context is
+the turn's vehicle.
 """
 from __future__ import annotations
 
@@ -97,10 +100,16 @@ INSERT_SESSION = ("INSERT INTO carvis.voice_sessions (id, workspace_id, user_id,
 DELETE_OTHER_SESSIONS = "DELETE FROM carvis.voice_sessions WHERE user_id = :u AND id <> :call"
 TOUCH_SESSION = "UPDATE carvis.voice_sessions SET last_activity_at = now() WHERE id = :call AND user_id = :u"
 DELETE_SESSION = "DELETE FROM carvis.voice_sessions WHERE id = :call AND user_id = :u"
-# The caller's own unresolved warnings, newest first, for the app to restore (ADR-0013 §4 amendment, rule 2).
-UNRESOLVED = ("SELECT t.id, t.vehicle_snapshot_id, t.delivery_segment, t.warning_noticed FROM carvis.turns AS t "
+# The caller's own unresolved warnings, newest first (ADR-0013 §4 amendment, rule 2; VC-4a): partial, and generated on a
+# call whose session is over (no row), whose readout report never arrived (the app was killed, the network or the server
+# failed): fail closed, the notice is given. With the turn's vehicle, the warning's context (the snapshot changes with
+# every confirmation).
+UNRESOLVED = ("SELECT t.id, t.warning, s.vehicle_id, t.vehicle_snapshot_id, t.delivery_segment, t.warning_noticed "
+              "FROM carvis.turns AS t "
               "JOIN carvis.conversations AS c ON c.id = t.conversation_id AND c.workspace_id = t.workspace_id "
-              "WHERE t.warning = 'partial' AND c.user_id = :u AND t.workspace_id = ANY(:ws) "
+              "JOIN carvis.vehicle_snapshots AS s ON s.id = t.vehicle_snapshot_id AND s.workspace_id = t.workspace_id "
+              "WHERE c.user_id = :u AND t.workspace_id = ANY(:ws) AND (t.warning = 'partial' OR (t.warning = 'generated' "
+              "AND NOT EXISTS (SELECT 1 FROM carvis.voice_sessions AS vs WHERE vs.id = t.call_id))) "
               "ORDER BY t.created_at DESC, t.id LIMIT 20")
 # A spoken answer that carries a warning or caution: its warning is generated (kept if a state is already recorded).
 MARK_GENERATED = ("UPDATE carvis.turns AS t SET warning = COALESCE(t.warning, 'generated') FROM carvis.conversations AS c "
@@ -116,7 +125,8 @@ REPORT = ("UPDATE carvis.turns SET delivery = :delivery, delivery_segment = :seg
           "RETURNING delivery, delivery_segment, delivery_segments, warning, warning_noticed")
 WARNING_KINDS = ("warning", "caution")
 # The owner's transitions (ADR-0013 §4 amendment, rule 3); the database's turns_warning_guard admits the same.
-TRANSITIONS = {None: ("generated",), "generated": ("partial", "played"), "partial": ("played", "acknowledged"),
+TRANSITIONS = {None: ("generated",), "generated": ("partial", "played", "acknowledged"),
+               "partial": ("played", "acknowledged"),
                "played": ("acknowledged",), "acknowledged": ()}
 
 
@@ -141,7 +151,12 @@ class SpeechKey(BaseModel):
 
 class UnresolvedWarning(BaseModel):
     turn_id: uuid.UUID
-    vehicle_snapshot_id: uuid.UUID = Field(description="The turn's own vehicle snapshot: the warning's context.")
+    state: Literal["partial", "generated"] = Field(
+        description="`partial`: not heard in full. `generated`: no readout was confirmed (its report never arrived) on a "
+                    "session that is over; treated as unheard.")
+    vehicle_id: uuid.UUID = Field(description="The turn's vehicle: the warning's context (the same vehicle, whatever "
+                                              "snapshot confirms it now).")
+    vehicle_snapshot_id: uuid.UUID = Field(description="The turn's own vehicle snapshot.")
     segment: int | None = Field(description="The segment (1-based) the readout was stopped in, if it reported one.")
     noticed: bool = Field(description="The unheard-warning notice was already heard in full for this interruption.")
 
@@ -153,9 +168,9 @@ class SessionStarted(BaseModel):
     speech_key: SpeechKey = Field(description="The key that verifies this server's speech tickets (VC-3). A release "
                                               "build verifies with its bundled key instead and needs this one to match.")
     unresolved_warnings: list[UnresolvedWarning] = Field(
-        description="VC-4a: your turns whose warning was not heard in full (`partial`), newest first, at most 20, in "
-                    "every workspace you belong to. The app surfaces each before the next technical reply about the same "
-                    "vehicle snapshot.")
+        description="VC-4a: your turns whose warning was not heard in full (`partial`), or never confirmed as read on a "
+                    "session that is over (`generated`), newest first, at most 20, in every workspace you belong to. The "
+                    "app surfaces each before the next technical reply about the same vehicle.")
 
 
 def _transcript(value: str) -> str:
@@ -319,7 +334,8 @@ async def start_voice_session(conversation_id: str, request: Request,
                           policy=Policy(follow_up_window_s=FOLLOW_UP_WINDOW_S, idle_timeout_s=IDLE_TIMEOUT_S),
                           speech_key=SpeechKey(algorithm=tickets.ALGORITHM, key_id=key.key_id,
                                                public_key=tickets.b64url(key.public)),
-                          unresolved_warnings=[UnresolvedWarning(turn_id=r.id, vehicle_snapshot_id=r.vehicle_snapshot_id,
+                          unresolved_warnings=[UnresolvedWarning(turn_id=r.id, state=r.warning, vehicle_id=r.vehicle_id,
+                                                                 vehicle_snapshot_id=r.vehicle_snapshot_id,
                                                                  segment=r.delivery_segment, noticed=r.warning_noticed)
                                                for r in unresolved])
 
@@ -387,13 +403,14 @@ async def send_utterance(session_id: str, body: UtteranceAsk, request: Request,
             await emitted(refused.reason)
             raise
         reply = answered.reply
-        await emitted(reply.status, turn=reply.turn.id if reply.turn is not None else None)
         turn = reply.turn
+        # VC-4a: the warning is generated on its own turn first, so no later failure (the audit row) can leave it unmarked.
         if turn is not None and any(segment.kind in WARNING_KINDS for segment in answered.segments):
-            async with tenant(request, caller) as session:  # VC-4a: the warning is generated on its own turn
+            async with tenant(request, caller) as session:
                 marked = (await session.execute(text(MARK_GENERATED), {"turn": turn.id, "u": caller.user.user_id})).first()
             if marked is not None:
                 turn = turn.model_copy(update={"delivery": delivery_of(marked)})
+        await emitted(reply.status, turn=reply.turn.id if reply.turn is not None else None)
         segments = tickets.spoken_segments(answered.segments)
         ticket = tickets.answer_ticket(key, answered, segments, tickets.Binding(
             user=caller.user.user_id, conversation=row.conversation_id, session=call, generation=row.generation,
@@ -445,8 +462,8 @@ def _transition(old: str | None, new: str | None) -> None:
                          "at segment k of n, with the warning `partial` (not heard in full) or `played` (heard in full; "
                          "never acknowledged). `notice`: the unheard-warning notice was heard in full. `acknowledge`: the "
                          "technician tapped the card (`via: tap`), the only way to `acknowledged`. Transitions: generated "
-                         "to partial or played, partial to played or acknowledged, played to acknowledged; acknowledged is "
-                         "final; the same state again changes nothing. No X-Workspace-Id: the ID names its workspace.")
+                         "to partial, played or acknowledged, partial to played or acknowledged, played to acknowledged; "
+                         "acknowledged is final; the same state again changes nothing. No X-Workspace-Id: the ID names its workspace.")
 async def report_delivery(turn_id: str, body: DeliveryReport, request: Request,
                           caller: Caller = Depends(current_caller)) -> DeliveryRecorded:
     started = time.monotonic()
@@ -467,7 +484,7 @@ async def report_delivery(turn_id: str, body: DeliveryReport, request: Request,
                 # A new interruption owes the notice again; any other state has none.
                 values.update(warning=body.warning, noticed=False)
         elif isinstance(body, Notice):
-            if current.warning != "partial":
+            if current.warning not in ("generated", "partial"):
                 raise ApiError(WARNING_TRANSITION, "warning_transition")
             values["noticed"] = True
         else:

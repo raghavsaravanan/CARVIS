@@ -3132,7 +3132,7 @@
             "description": "The key that verifies this server's speech tickets (VC-3). A release build verifies with its bundled key instead and needs this one to match."
           },
           "unresolved_warnings": {
-            "description": "VC-4a: your turns whose warning was not heard in full (`partial`), newest first, at most 20, in every workspace you belong to. The app surfaces each before the next technical reply about the same vehicle snapshot.",
+            "description": "VC-4a: your turns whose warning was not heard in full (`partial`), or never confirmed as read on a session that is over (`generated`), newest first, at most 20, in every workspace you belong to. The app surfaces each before the next technical reply about the same vehicle.",
             "items": {
               "$ref": "#/components/schemas/UnresolvedWarning"
             },
@@ -3626,13 +3626,28 @@
             "description": "The segment (1-based) the readout was stopped in, if it reported one.",
             "title": "Segment"
           },
+          "state": {
+            "description": "`partial`: not heard in full. `generated`: no readout was confirmed (its report never arrived) on a session that is over; treated as unheard.",
+            "enum": [
+              "partial",
+              "generated"
+            ],
+            "title": "State",
+            "type": "string"
+          },
           "turn_id": {
             "format": "uuid",
             "title": "Turn Id",
             "type": "string"
           },
+          "vehicle_id": {
+            "description": "The turn's vehicle: the warning's context (the same vehicle, whatever snapshot confirms it now).",
+            "format": "uuid",
+            "title": "Vehicle Id",
+            "type": "string"
+          },
           "vehicle_snapshot_id": {
-            "description": "The turn's own vehicle snapshot: the warning's context.",
+            "description": "The turn's own vehicle snapshot.",
             "format": "uuid",
             "title": "Vehicle Snapshot Id",
             "type": "string"
@@ -3640,6 +3655,8 @@
         },
         "required": [
           "turn_id",
+          "state",
+          "vehicle_id",
           "vehicle_snapshot_id",
           "segment",
           "noticed"
@@ -6819,7 +6836,7 @@
     },
     "/v1/turns/{turn_id}/delivery": {
       "post": {
-        "description": "Behind CARVIS_VOICE_SESSIONS (off: 404). `playback`: the readout completed, or was interrupted at segment k of n, with the warning `partial` (not heard in full) or `played` (heard in full; never acknowledged). `notice`: the unheard-warning notice was heard in full. `acknowledge`: the technician tapped the card (`via: tap`), the only way to `acknowledged`. Transitions: generated to partial or played, partial to played or acknowledged, played to acknowledged; acknowledged is final; the same state again changes nothing. No X-Workspace-Id: the ID names its workspace.",
+        "description": "Behind CARVIS_VOICE_SESSIONS (off: 404). `playback`: the readout completed, or was interrupted at segment k of n, with the warning `partial` (not heard in full) or `played` (heard in full; never acknowledged). `notice`: the unheard-warning notice was heard in full. `acknowledge`: the technician tapped the card (`via: tap`), the only way to `acknowledged`. Transitions: generated to partial, played or acknowledged, partial to played or acknowledged, played to acknowledged; acknowledged is final; the same state again changes nothing. No X-Workspace-Id: the ID names its workspace.",
         "operationId": "report_delivery",
         "parameters": [
           {

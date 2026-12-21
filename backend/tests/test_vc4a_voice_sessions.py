@@ -28,6 +28,8 @@ from tests.test_b7a2_decisions import PUBLISHER, REVIEWER, Brain
 from tests.test_b7d_scope import Shelf
 from tests.test_m4_5_typed_question import TORQUE, conversation, typed
 from tests.test_vc2_voice_sessions import SPEECH_KEY, end, say, start
+from api_v1 import voice_sessions as vs
+from voice import audit
 from db.roles import PUBLISHER_ROLE, REVIEWER_ROLE
 
 HEAD = "0024_voice_sessions"
@@ -360,7 +362,8 @@ def test_vc4a_warning_interrupted_is_stored_partial(world):
     assert stored(world, turn) == ("interrupted", k, n, "partial", False, None)
     unresolved = restarted.json()["unresolved_warnings"]
     snapshot = world["brain"].rows(f"SELECT vehicle_snapshot_id::text FROM carvis.turns WHERE id = '{turn}'")[0][0]
-    assert unresolved == [{"turn_id": turn, "vehicle_snapshot_id": snapshot, "segment": k, "noticed": False}]
+    assert unresolved == [{"turn_id": turn, "state": "partial", "vehicle_id": c["vehicle"], "vehicle_snapshot_id": snapshot,
+                           "segment": k, "noticed": False}]
     (item,) = page.json()["turns"]["items"]
     assert item["delivery"]["warning"] == "partial" and item["delivery"]["playback"] == "interrupted"
 
@@ -440,8 +443,8 @@ def test_vc4a_warning_only_an_explicit_acknowledgement_acknowledges(world):
 
 
 def test_vc4a_warning_illegal_transitions_are_refused(world):
-    """generated → acknowledged (no tap before the warning was reached), played → partial, a notice while not partial, a
-    warning on a typed turn, which has none recorded: 409, by the route and by the database's guard alike."""
+    """played → partial, a notice while played, anything after acknowledged but the tap, a warning on a typed turn,
+    which has none recorded: 409, by the route and by the database's guard alike."""
     c = conversation(world)
 
     async def scenario(client, runtime):
@@ -449,8 +452,7 @@ def test_vc4a_warning_illegal_transitions_are_refused(world):
         plain = (await typed(client, c["id"], text="lug nut torque for installation", key="t9")).json()
         n = len(warned["speech"]["segments"])
         turn = warned["turn"]["id"]
-        out = {"ack generated": await report(client, turn, **ACK),
-               "notice generated": await report(client, turn, **NOTICE)}
+        out = {}
         await report(client, turn, **playback("complete", n, n, "played"))
         out["played to partial"] = await report(client, turn, **playback(segment=1, segments=n))
         out["notice played"] = await report(client, turn, **NOTICE)
@@ -519,6 +521,147 @@ def test_vc4a_resumption_returns_only_the_callers_unresolved_warnings(world):
     snapshots = dict(world["brain"].rows("SELECT id::text, vehicle_snapshot_id::text FROM carvis.turns"))
     assert [(w["turn_id"], w["vehicle_snapshot_id"]) for w in mine] == [(one["turn"]["id"], snapshots[one["turn"]["id"]])]
     assert after == []
+
+
+def test_vc4a_warning_a_tap_from_generated_acknowledges(world):
+    """A warning shown on screen may be acknowledged before any readout reached it, by the tap only; playback still
+    cannot say acknowledged, and nothing moves it on afterwards."""
+    c = conversation(world)
+
+    async def scenario(client, runtime):
+        _, reply = await answered(client, c["id"])
+        turn = reply["turn"]["id"]
+        n = len(reply["speech"]["segments"])
+        out = [await report(client, turn, **playback("complete", n, n, "acknowledged")),
+               await report(client, turn, **ACK),
+               await report(client, turn, **playback(segment=1, segments=n))]
+        return turn, out
+
+    turn, out = voice(world, scenario)
+    assert [code(r) for r in out] == [(422, "validation_failed"), (200, ""), (409, "warning_transition")]
+    assert out[1].json()["delivery"]["warning"] == "acknowledged"
+    assert stored(world, turn)[3] == "acknowledged"
+
+
+def lost(world, how, monkeypatch):
+    """A warning answered, then its interruption report lost (``how``), the session not ended (the app was killed);
+    after a restart, session start lists it as unresolved."""
+    c = conversation(world)
+
+    async def scenario(client, runtime):
+        _, reply = await answered(client, c["id"])
+        turn = reply["turn"]["id"]
+        n = len(reply["speech"]["segments"])
+        if how == "429":
+            class Refuse:
+                def admit(self, user):
+                    return False
+            kept, runtime.utterance_limit = runtime.utterance_limit, Refuse()
+            assert code(await report(client, turn, **playback(segment=1, segments=n))) == (429, "rate_limited")
+            runtime.utterance_limit = kept
+        elif how == "5xx":
+            monkeypatch.setattr(vs, "REPORT", "SELECT 1 / 0")
+            try:
+                failed = await report(client, turn, **playback(segment=1, segments=n))
+                assert failed.status_code >= 500
+            except Exception:  # noqa: BLE001  (the test client re-raises what the app did not answer)
+                pass
+            monkeypatch.undo()
+        restarted = await start(client, c["id"])  # the app restarted: a new session, the old one never ended
+        return turn, restarted.json()["unresolved_warnings"]
+
+    turn, unresolved = voice(world, scenario)
+    assert stored(world, turn)[3] == "generated"
+    vehicle = world["brain"].rows(f"SELECT s.vehicle_id::text, s.id::text FROM carvis.turns t JOIN "
+                                  f"carvis.vehicle_snapshots s ON s.id = t.vehicle_snapshot_id WHERE t.id = '{turn}'")[0]
+    assert vehicle[0] == c["vehicle"]
+    assert unresolved == [{"turn_id": turn, "state": "generated", "vehicle_id": vehicle[0],
+                           "vehicle_snapshot_id": vehicle[1], "segment": None, "noticed": False}]
+
+
+@pytest.mark.parametrize("how", ["app killed", "429", "5xx"])
+def test_vc4a_warning_a_lost_report_still_gives_the_notice_after_a_restart(world, how, monkeypatch):
+    lost(world, how, monkeypatch)
+
+
+def test_vc4a_warning_generated_on_a_live_session_is_not_unresolved_and_a_notice_is_recorded(world):
+    """While its session is live a generated warning is being read: not listed. Once that session is over it is, and
+    the notice heard in full is recorded for it, so a later restart does not repeat it."""
+    c = conversation(world)
+
+    async def scenario(client, runtime):
+        session, reply = await answered(client, c["id"])
+        turn = reply["turn"]["id"]
+        await end(client, session)
+        listed = (await start(client, c["id"])).json()["unresolved_warnings"]
+        noticed = await report(client, turn, **NOTICE)
+        again = (await start(client, c["id"])).json()["unresolved_warnings"]
+        return turn, listed, noticed, again
+
+    turn, listed, noticed, again = voice(world, scenario)
+    assert [(w["turn_id"], w["state"], w["noticed"]) for w in listed] == [(turn, "generated", False)]
+    assert noticed.json()["delivery"] == {"playback": None, "segment": None, "segments": None, "warning": "generated",
+                                          "noticed": True}
+    assert [(w["turn_id"], w["noticed"]) for w in again] == [(turn, True)]
+
+
+def test_vc4a_warning_marked_generated_before_the_audit_row(world, monkeypatch):
+    """The audit row fails after the answer: the turn's warning is already generated (nothing lost silently)."""
+    c = conversation(world)
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("audit store down")
+
+    async def scenario(client, runtime):
+        session = (await start(client, c["id"])).json()["session_id"]
+        monkeypatch.setattr(audit, "store", broken)
+        try:
+            response = await say(client, session, TORQUE, key="v1")
+            assert response.status_code >= 500
+        except RuntimeError:
+            pass
+
+    voice(world, scenario)
+    assert world["brain"].rows("SELECT warning FROM carvis.turns") == [("generated",)]
+
+
+def test_vc4a_the_90_day_purge_clears_the_resolved_question(world):
+    c = conversation(world)
+
+    async def scenario(client, runtime):
+        _, reply = await answered(client, c["id"])
+        return reply["turn"]["id"]
+
+    turn = voice(world, scenario)
+    admin_url_ = world["scratch"].db_admin
+    _sql(admin_url_, "BEGIN", "SET LOCAL session_replication_role = replica",
+         f"UPDATE carvis.turns SET resolved_question = 'Wheel nut torque, installation' WHERE id = '{turn}'", "COMMIT")
+    _sql(admin_url_, "BEGIN", "SET LOCAL ROLE carvis_app", "SELECT carvis.purge_expired()", "COMMIT")
+    assert stored(world, turn)[5] == "Wheel nut torque, installation"  # not yet due
+    _sql(admin_url_, "BEGIN", "SET LOCAL session_replication_role = replica",
+         f"UPDATE carvis.turns SET created_at = now() - interval '2113 hours' WHERE id = '{turn}'", "COMMIT")
+    _sql(admin_url_, "BEGIN", "SET LOCAL ROLE carvis_app", "SELECT carvis.purge_expired()", "COMMIT")
+    assert world["brain"].rows(f"SELECT resolved_question, question_text, answer_text FROM carvis.turns "
+                               f"WHERE id = '{turn}'") == [(None, None, None)]
+
+
+@pytest.mark.parametrize("column", ["warning = 'generated'", "delivery = 'complete', delivery_segment = 1, "
+                                                             "delivery_segments = 1", "resolved_question = 'Q'"])
+def test_vc4a_the_downgrade_refuses_while_a_turn_holds_state(world, head, column):
+    """No voice_routing row at all: a turn's warning, delivery or resolved question alone stops the downgrade."""
+    c = conversation(world)
+
+    async def scenario(client, runtime):
+        return (await typed(client, c["id"], key="t1")).json()["turn"]["id"]
+
+    turn = voice(world, scenario)
+    _sql(world["scratch"].db_admin, "BEGIN", "SET LOCAL session_replication_role = replica",
+         f"UPDATE carvis.turns SET {column} WHERE id = '{turn}'", "COMMIT")
+    assert admin(world["scratch"], "SELECT count(*) FROM carvis.audit_events WHERE action = 'voice_routing'") == [(0,)]
+    before = schema(world["scratch"].db_admin)
+    result = run_alembic(head, "downgrade", PREVIOUS)
+    assert result.returncode != 0 and "resolved question, a delivery or a warning" in result.stderr
+    assert schema(world["scratch"].db_admin) == before
 
 
 # --- export ----------------------------------------------------------------------------------------------------------

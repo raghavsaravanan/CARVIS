@@ -107,14 +107,27 @@ final class CarvisConversationCoordinator {
         WarningState.latest(warnings.state(turn.id), turn.delivery?.warning.flatMap(WarningState.init(rawValue:)))
     }
 
-    /// The technician's explicit acknowledgement of a turn's warning (a tap); playback never acknowledges.
-    func acknowledgeWarning(_ turnID: String) {
-        appleSession.engine.acknowledgeWarning(turnID)
+    /// Turns whose acknowledgement the server did not record: "Couldn't save, try again".
+    private(set) var acknowledgeFailed: Set<String> = []
+    /// Restored as generated from an ended session: "Not confirmed as read aloud".
+    func warningUnconfirmed(_ turnID: String?) -> Bool { warnings.unconfirmed(turnID) }
+
+    /// The technician's explicit acknowledgement of a turn's warning (a tap); playback never acknowledges. Sent to the
+    /// server first: shown as acknowledged only once the server recorded it (VC-4a).
+    func acknowledgeWarning(_ turnID: String, known: WarningState? = nil) {
+        guard WarningState.latest(warnings.state(turnID), known)?.canAcknowledge == true, let answers else { return }
+        acknowledgeFailed.remove(turnID)
+        Task { [weak self] in
+            let saved = await answers.acknowledge(turnID: turnID)
+            guard let self else { return }
+            if saved { self.appleSession.engine.acknowledgeWarning(turnID, known: known) }
+            else { self.acknowledgeFailed.insert(turnID) }
+        }
     }
 
     /// The same from History, for a turn whose state the server holds.
     func acknowledgeWarning(_ turn: V1.Turn) {
-        appleSession.engine.acknowledgeWarning(turn.id, known: turn.delivery?.warning.flatMap(WarningState.init(rawValue:)))
+        acknowledgeWarning(turn.id, known: turn.delivery?.warning.flatMap(WarningState.init(rawValue:)))
     }
     /// Why the current spoken turn got no answer, shown with it ("The reason is on screen").
     var voiceProblem: String? {
@@ -215,6 +228,7 @@ final class CarvisConversationCoordinator {
     private var transport: Transport = .vapi
     /// The confirmed snapshot the Apple session started on. A different one (a vehicle switch) closes the session.
     @ObservationIgnored private var voiceSnapshotID: String?
+    @ObservationIgnored private var voiceVehicleID: String?
     @ObservationIgnored private var metaAudioRoute: MetaGlassesAudioRoute?
     @ObservationIgnored private var phoneAudioRoute: PhoneAudioRoute?
     @ObservationIgnored private let cue = ThinkingCue()
@@ -284,9 +298,10 @@ final class CarvisConversationCoordinator {
         appleSession.engine.onWarnings = { [weak self] ledger in self?.warnings = ledger }
         // VC-4a: each state goes to the server's record of the turn; the unresolved ones come back at session start.
         appleSession.engine.onReport = { [weak self] turnID, report in self?.answers?.reportDelivery(turnID: turnID, report) }
-        // A warning belongs to the session's pinned vehicle. The voice loop has no job binding yet, so `job` is nil.
+        // A warning belongs to the session's vehicle (any snapshot of it: each confirmation makes a new one). The voice
+        // loop has no job binding yet, so `job` is nil.
         appleSession.engine.warningContext = { [weak self] in
-            WarningContext(vehicle: self?.voiceSnapshotID ?? self?.answers?.confirmedSnapshotID, job: nil)
+            WarningContext(vehicle: self?.voiceVehicleID ?? self?.answers?.confirmedVehicleID, job: nil)
         }
         appleSession.engine.isVehicleCurrent = { [weak self] in
             guard let self, let pinned = self.voiceSnapshotID else { return false }
@@ -451,6 +466,7 @@ final class CarvisConversationCoordinator {
         earlyWake = nil
         speech.stop()
         voiceSnapshotID = snapshot
+        voiceVehicleID = answers.confirmedVehicleID
         voiceExchange = nil
         voiceDelivery = nil
         phoneOutcome = .idle
@@ -494,6 +510,7 @@ final class CarvisConversationCoordinator {
                     voiceDelivery = nil
                 }
                 voiceSnapshotID = nil
+                voiceVehicleID = nil
                 transport = .vapi
                 Task { [answers] in await answers?.endVoiceSession() }
             }

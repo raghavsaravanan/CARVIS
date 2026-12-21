@@ -11,8 +11,9 @@ Specification: ADR-0013 (§3 "Contextual memory", §4 "Interrupted safety warnin
      the readout got, reported by the app. ``turns_delivery_shape`` keeps them together.
    - ``warning``: ``generated``, ``partial``, ``played`` or ``acknowledged`` (the owner's four states), and
      ``warning_noticed``: the reviewed unheard-warning notice was heard in full for the current interruption (only while
-     ``partial``). The trigger ``turns_warning_guard`` (``BEFORE UPDATE OF warning``) admits only NULL → generated,
-     generated → partial or played, partial → played or acknowledged and played → acknowledged; acknowledged is final.
+     ``partial``, or ``generated`` on a session that is over). The trigger ``turns_warning_guard`` (``BEFORE UPDATE OF
+     warning``) admits only NULL → generated, generated → partial, played or acknowledged, partial → played or
+     acknowledged and played → acknowledged; acknowledged is final. Only the API's explicit tap writes acknowledged.
      The API checks the same before it writes (409); the trigger is the floor under every role.
 
    ``carvis_app`` may update only those five delivery columns, only on turns of its own conversations
@@ -85,7 +86,7 @@ ADD_TURN_COLUMNS = f"""ALTER TABLE {S}.turns
         WHEN 'complete' THEN delivery_segments BETWEEN 1 AND 1000 AND delivery_segment = delivery_segments
         WHEN 'interrupted' THEN delivery_segments BETWEEN 1 AND 1000 AND delivery_segment BETWEEN 1 AND delivery_segments
         ELSE delivery_segment IS NULL AND delivery_segments IS NULL END),
-    ADD CONSTRAINT turns_warning_noticed CHECK (NOT warning_noticed OR warning = 'partial')"""
+    ADD CONSTRAINT turns_warning_noticed CHECK (NOT warning_noticed OR warning IN ('generated', 'partial'))"""
 OWN_TURN = (f"workspace_id = ANY ({WORKSPACES}) AND EXISTS (SELECT 1 FROM {S}.conversations AS parent "
             f"WHERE parent.id = turns.conversation_id AND parent.workspace_id = turns.workspace_id AND parent.user_id = {ME})")
 GUARD_NAME = "turns_warning_guard"
@@ -94,7 +95,7 @@ LANGUAGE plpgsql SECURITY INVOKER SET search_path = pg_catalog, pg_temp AS $fn$
 BEGIN
   IF NEW.warning IS NOT DISTINCT FROM OLD.warning
      OR (OLD.warning IS NULL AND NEW.warning = 'generated')
-     OR (OLD.warning = 'generated' AND NEW.warning IN ('partial', 'played'))
+     OR (OLD.warning = 'generated' AND NEW.warning IN ('partial', 'played', 'acknowledged'))
      OR (OLD.warning = 'partial' AND NEW.warning IN ('played', 'acknowledged'))
      OR (OLD.warning = 'played' AND NEW.warning = 'acknowledged') THEN
     RETURN NEW;
@@ -144,7 +145,7 @@ SESSION_GRANTS = {APP_ROLE: "SELECT, INSERT (id, workspace_id, user_id, conversa
 SESSION_INDEXES = {"voice_sessions_purge_idx": "voice_sessions (last_activity_at)",
                    "voice_sessions_user_idx": "voice_sessions (user_id)",
                    # Session start lists the caller's unresolved warnings: few rows, so a partial index.
-                   "turns_warning_partial_idx": "turns (conversation_id) WHERE warning = 'partial'"}
+                   "turns_warning_unresolved_idx": "turns (call_id) WHERE warning IN ('generated', 'partial')"}
 
 # --- 3. audit_events -----------------------------------------------------------------------------------------------
 

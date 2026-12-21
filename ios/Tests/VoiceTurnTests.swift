@@ -572,7 +572,10 @@ struct VoiceTurnTests {
         var ledger = WarningLedger()
         var r = Readout(segments: s)
         check(ledger.delivered(r, turnID: "t1", context: v1) == nil, "nothing while reading")
-        check(ledger.acknowledge("t1") == nil && ledger.state("t1") == .generated, "no acknowledgement before it is reached")
+        var shown = WarningLedger()
+        shown.delivered(r, turnID: "t6", context: v1)
+        check(shown.acknowledge("t6") == .acknowledge && shown.state("t6") == .acknowledged,
+              "a warning shown on screen: the tap acknowledges it from generated")
         r.reached(2)
         r.stop()
         check(ledger.delivered(r, turnID: "t1", context: v1)
@@ -597,9 +600,13 @@ struct VoiceTurnTests {
 
         // History: a turn this app did not read, with the server's state.
         var history = WarningLedger()
-        check(history.acknowledge("h1", known: .generated) == nil, "History: generated cannot be acknowledged")
-        check(history.acknowledge("h1", known: .partial) == .acknowledge && history.state("h1") == .acknowledged,
-              "History: the tap on a partial warning")
+        check(history.acknowledge("h0") == nil, "History: no warning known, nothing to acknowledge")
+        check(history.acknowledge("h1", known: .generated) == .acknowledge && history.state("h1") == .acknowledged,
+              "History: the tap on a generated warning")
+        check(history.acknowledge("h2", known: .partial) == .acknowledge && history.acknowledge("h2", known: .partial) == nil,
+              "History: the tap on a partial warning, once")
+        check(WarningState.allRaw.map { WarningState(rawValue: $0)!.canAcknowledge } == [true, true, true, false],
+              "every state but acknowledged can be acknowledged by the tap")
         check(WarningState.latest(.played, .partial) == .played && WarningState.latest(nil, .partial) == .partial,
               "the later record wins")
 
@@ -610,6 +617,24 @@ struct VoiceTurnTests {
         check(restored.owed(in: v1, reading: "t2", from: 0) == ["t0"], "restored: owed for the same vehicle")
         check(restored.owed(in: WarningContext(vehicle: "v2"), reading: "t2", from: 0).isEmpty, "not for another")
         check(restored.state("t8") == .partial, "an already-noticed warning stays unresolved, without a notice")
+
+        // A lost report (the app killed, the network or the server failed): the server returns the warning as generated
+        // on an ended session; unresolved, owed the notice like partial, labelled unconfirmed.
+        var killed = WarningLedger()
+        killed.restore([RestoredWarning(turnID: "t4", context: WarningContext(vehicle: "A"), noticed: false,
+                                        unconfirmed: true)])
+        check(killed.state("t4") == .generated && killed.unconfirmed("t4"), "restored as generated, unconfirmed")
+        check(killed.owed(in: WarningContext(vehicle: "A"), reading: "t2", from: 0) == ["t4"], "owed on its vehicle")
+        check(killed.owed(in: WarningContext(vehicle: "B"), reading: "t2", from: 0).isEmpty, "not on another vehicle")
+        check(killed.owed(in: WarningContext(vehicle: "A"), reading: "t2", from: 0) == ["t4"],
+              "A, then B, then A again (a new snapshot of A): still owed on A")
+        check(killed.surfaced(["t4"]) == ["t4"] && killed.owed(in: WarningContext(vehicle: "A"), reading: nil, from: nil).isEmpty,
+              "the notice heard: reported, not said again")
+        var live = WarningLedger()
+        live.delivered(r, turnID: "t5", context: v1)
+        live.restore([RestoredWarning(turnID: "t5", context: v1, noticed: false, unconfirmed: true)])
+        live.delivered(heard, turnID: "t5", context: v1)
+        check(live.state("t5") == .played, "a restored warning read in full is played")
     }
 
     // MARK: A10 and the owner's warning rules: states, the notice, acknowledgement
