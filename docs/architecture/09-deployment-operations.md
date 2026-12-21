@@ -77,7 +77,8 @@ tool error shape; no pin, another head than the pin or an open update window ⇒
 ## Retention
 
 The API process clears expired data itself (B8a; B8b added the last three kinds): turn text and feedback comments at 88
-days, stored webhook results after 14 days and Idempotency-Key rows after 24 hours. One pass when it starts and one every hour,
+days, stored webhook results after 14 days and Idempotency-Key rows after 24 hours; VC-4a adds a turn's
+`resolved_question` (with the other turn text) and `voice_sessions` rows 23 hours after their last utterance. One pass when it starts and one every hour,
 whenever `CARVIS_DATABASE_URL` is valid. There is no worker or scheduler. A pass runs `carvis.purge_expired()` in
 committed batches (at most 1000 rows of each kind) until one returns 0. It never delays or stops the start of the server. (B5e adds the v2 mode, and
 with it the rule that a v2 server does not start before its first pass has succeeded.)

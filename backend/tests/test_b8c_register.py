@@ -63,7 +63,11 @@ REGISTER: dict[str, dict[str, tuple[str, str]]] = {
     "turns": table(
         "delete", UNDER, "id", "workspace_id", "conversation_id", "vehicle_snapshot_id", "call_id", "seq",
         "tool_call_id", "question_text", "answer_text", "outcome", "refusal_reason", "latency_ms", "created_at",
-        "created_xact"),
+        "created_xact", "resolved_question", "delivery", "delivery_segment", "delivery_segments", "warning",
+        "warning_noticed"),
+    "voice_sessions": table(
+        "delete", UNDER + " (with its call); also deleted at End and 23 hours after its last utterance (VC-4a)", "id",
+        "workspace_id", "user_id", "conversation_id", "created_at", "last_activity_at"),
     "evidence_references": table(
         "delete", UNDER, "id", "workspace_id", "conversation_id", "turn_id", "ordinal", "evidence_id", "state_version",
         "digest", "created_at"),
@@ -78,7 +82,10 @@ REGISTER: dict[str, dict[str, tuple[str, str]]] = {
         "fingerprint", "status_code", "response", "created_at"),
     "audit_events": table(
         "keep", "security log for a year, without content; " + POINTER + " or to nothing", "id", "created_at",
-        "workspace_id", "actor_user_id", "action", "target_id", "request_id", "row_count"),
+        "workspace_id", "actor_user_id", "action", "target_id", "request_id", "row_count",
+        # VC-4a: a voice routing event's codes and keys (ADR-0013 M8), no text.
+        "turn_id", "intent", "route", "model", "model_version", "schema_result", "grounding_result", "guard_result",
+        "fallback", "inherited_slots", "confidence_bucket", "phrase", "outcome", "elapsed_ms"),
     "work_orders": table(
         "keep", "a shop's job, the shop's record (work orders exist only in shops); " + POINTER + " or holds no person",
         "id", "workspace_id", "vehicle_id", "vehicle_snapshot_id", "title", "reference", "status", "created_by",
@@ -139,4 +146,5 @@ def test_the_purge_deletes_exactly_from_the_tables_registered_as_deleted(scratch
     deleted = {name for name, columns in REGISTER.items() if any(f == "delete" for f, _ in columns.values())}
     assert all(all(f == "delete" for f, _ in REGISTER[name].values()) for name in deleted)
     policies = {row[0] for row in _sql(scratch.db_admin, PURGE_POLICIES, fetch=True)}
-    assert policies == deleted
+    # voice_sessions goes with its call through the foreign key's ON DELETE CASCADE, so it has no purge policy (VC-4a).
+    assert policies == deleted - {"voice_sessions"}

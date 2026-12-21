@@ -33,7 +33,8 @@ from sqlalchemy import text
 
 from api_v1.auth import Caller, current_caller, tenant
 from api_v1.errors import RATE_LIMITED, SERVICE_UNAVAILABLE, ApiError, ErrorEnvelope
-from api_v1.history import _SIMULATED, EvidenceItem, FeedbackView, Turn, _snapshot, _turn_fields, evidence_status
+from api_v1.history import (_SIMULATED, DELIVERY_COLUMNS, EvidenceItem, FeedbackView, Turn, _snapshot, _turn_fields,
+                            evidence_status)
 from api_v1.routes import Workspace, router, utc_timestamp
 from api_v1.vehicles import VEHICLE_COLUMNS, Snapshot, Vehicle, _vehicle
 from log_config import log_event
@@ -69,7 +70,8 @@ CALLS = ("SELECT k.id, k.conversation_id, k.generation, k.status, k.vapi_call_id
          "JOIN carvis.conversations AS c ON c.id = k.conversation_id AND c.workspace_id = k.workspace_id "
          "WHERE c.user_id = :u AND k.id > :after ORDER BY k.id LIMIT :rows")
 TURNS = ("SELECT t.id, t.conversation_id, t.call_id, t.seq, t.tool_call_id, t.created_at, t.outcome, t.refusal_reason, "
-         f"t.question_text, t.answer_text, t.latency_ms, {_SIMULATED.format(alias='t')} FROM carvis.turns AS t "
+         f"t.question_text, t.answer_text, t.latency_ms, {DELIVERY_COLUMNS}, {_SIMULATED.format(alias='t')} "
+         "FROM carvis.turns AS t "
          "JOIN carvis.conversations AS c ON c.id = t.conversation_id AND c.workspace_id = t.workspace_id "
          "WHERE c.user_id = :u AND t.id > :after ORDER BY t.id LIMIT :rows")
 EVIDENCE = ("SELECT e.turn_id, e.ordinal, e.evidence_id, e.state_version, "

@@ -7,16 +7,21 @@ fallback was taken, the inherited slot keys, a confidence bucket, the outcome an
 code from a closed list registered with the log allowlist (``log_config``), so a transcript, a phrase or a model's output
 cannot reach it.
 
-**VC-2 sink.** ADR-0013 places these events in ``carvis.audit_events`` (append-only, one year). That table admits only
-``call_bind_conflict`` and ``retention_purge`` rows and has no columns for these fields, so storing them needs a class B
-migration, which VC-2 does not make (VC-4 brings the voice migration). Until then the event goes to the structured log
-through :func:`log_config.log_event` as ``voice_utterance_routed``; :data:`SINK` is the one place a durable sink replaces it.
+**Stored (VC-4a).** Each event is also a row of ``carvis.audit_events`` (action ``voice_routing``, migration 0024:
+append-only for every role, unreadable by every runtime role, kept one year under ADR-0009): :func:`store` writes the
+same values, with the full IDs of the session (its call) and the turn instead of their log prefixes, and the request ID.
+The database proves that the session is a call of the current user and the turn one of that call, and its constraints
+admit only lower-case codes in every enumeration column, so no text fits. The structured log line
+``voice_utterance_routed`` (:data:`SINK`) stays, for correlation with the other log lines.
 """
 from __future__ import annotations
 
 import logging
+import uuid
 from dataclasses import asdict, dataclass
 from typing import Callable
+
+from sqlalchemy import text
 
 from log_config import log_event, register_values
 from voice import fixture_model, guard, intents, phrases, router
@@ -62,6 +67,21 @@ SINK: Callable[[RoutingEvent], None] = _log
 
 def emit(event: RoutingEvent) -> None:
     SINK(event)
+
+
+STORE = ("INSERT INTO carvis.audit_events (workspace_id, action, target_id, request_id, turn_id, intent, route, model, "
+         "model_version, schema_result, grounding_result, guard_result, fallback, inherited_slots, confidence_bucket, "
+         "phrase, outcome, elapsed_ms) VALUES (:workspace, 'voice_routing', :session, :request_id, :turn, :intent, :route, "
+         ":model, :model_version, :schema_result, :grounding_result, :guard_result, :fallback, "
+         "CAST(:inherited_slots AS text[]), :confidence_bucket, :phrase, :outcome, :elapsed_ms)")
+
+
+async def store(session, event: RoutingEvent, *, workspace: uuid.UUID, call: uuid.UUID, turn: uuid.UUID | None,
+                request_id: str) -> None:
+    """The event as a ``voice_routing`` row, in ``session``'s tenant transaction (the caller's own)."""
+    fields = {name: value for name, value in asdict(event).items() if name not in ("session", "generation", "turn")}
+    await session.execute(text(STORE), {**fields, "inherited_slots": list(event.inherited_slots), "workspace": workspace,
+                                         "session": call, "turn": turn, "request_id": request_id})
 
 
 register_values("intent", intents.INTENTS)

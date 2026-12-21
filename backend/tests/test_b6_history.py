@@ -28,7 +28,7 @@ from tests.test_b4_migration import (add_snapshot, add_vehicle, admin, app, chai
 from tests.test_b4_store import NoSql, U, fake_capture
 from tests.test_b6_migration import DIGEST, made_up_citations, ref_in, tenant_only_policies, turn_in  # noqa: F401
 
-HEAD = "0017_feedback_comment"  # the feedback statements need the column of 0017 (M2 B8b)
+HEAD = "0024_voice_sessions"  # history reads the delivery columns of 0024 (VC-4a)
 ZERO = "00000000-0000-7000-8000-000000000000"
 
 
@@ -234,7 +234,7 @@ def test_response_keys_are_exactly_the_published_ones(scratch, login, people):
     summary = {"id", "status", "end_reason", "created_at", "last_activity_at", "ended_at", "vehicle", "turn_count",
                "preview", "simulated"}
     turn_keys = {"id", "conversation_id", "created_at", "outcome", "refusal_reason", "question_text", "answer_text",
-                 "text_available", "evidence", "feedback", "simulated"}
+                 "text_available", "evidence", "feedback", "simulated", "resolved_question", "delivery"}  # VC-4a
     assert set(listed) == {"items", "next_cursor"} and set(listed["items"][0]) == summary
     assert set(listed["items"][0]["vehicle"]) == {"vehicle_id", "snapshot_id", "year", "make", "model"}
     assert set(detail) == {"id", "status", "end_reason", "created_at", "last_activity_at", "ended_at", "vehicle",

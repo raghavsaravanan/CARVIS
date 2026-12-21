@@ -104,8 +104,10 @@ GET_CONVERSATION = ("SELECT c.id, c.created_at, c.last_activity_at, c.ended_at, 
                     "AND s.workspace_id = c.workspace_id "
                     "WHERE c.id = :id AND c.workspace_id = :ws AND c.user_id = :u")
 
+DELIVERY_COLUMNS = ("t.resolved_question, t.delivery, t.delivery_segment, t.delivery_segments, t.warning, "
+                    "t.warning_noticed")  # VC-4a (0024)
 _TURN_COLUMNS = ("t.id, t.conversation_id, t.created_at, t.outcome, t.refusal_reason, t.question_text, "
-                 f"t.answer_text, {_SIMULATED.format(alias='t')}")
+                 f"t.answer_text, {DELIVERY_COLUMNS}, {_SIMULATED.format(alias='t')}")
 _PAGE = (f"SELECT {_TURN_COLUMNS}, k.generation, t.seq FROM carvis.turns AS t "
          "JOIN carvis.calls AS k ON k.id = t.call_id AND k.workspace_id = t.workspace_id "
          "JOIN carvis.conversations AS c ON c.id = t.conversation_id AND c.workspace_id = t.workspace_id "
@@ -185,6 +187,27 @@ class FeedbackView(BaseModel):
     created_at: str
 
 
+class Delivery(BaseModel):
+    """How a spoken answer was delivered and where its warning stands (VC-4a; ADR-0013 §4 and the owner's amendment of
+    2026-12-20). Reported by the app (``POST /v1/turns/{id}/delivery``); null on the turn while nothing is recorded."""
+    playback: Literal["complete", "interrupted"] | None = Field(
+        description="Read to the end, or stopped (\"Not read to the end\"); null: not reported.")
+    segment: int | None = Field(description="The segment reached, 1-based.")
+    segments: int | None = Field(description="How many segments the readout had.")
+    warning: Literal["generated", "partial", "played", "acknowledged"] | None = Field(
+        description="`generated`: in the answer, not yet reached; `partial`: not heard in full (unresolved); `played`: "
+                    "read in full, not acknowledged; `acknowledged`: the technician tapped the card. Null: no warning.")
+    noticed: bool = Field(description="While `partial`: the unheard-warning notice was heard in full.")
+
+
+def delivery_of(row) -> Delivery | None:
+    """The delivery columns of a turn row, or None when none of them is recorded."""
+    if row.delivery is None and row.warning is None:
+        return None
+    return Delivery(playback=row.delivery, segment=row.delivery_segment, segments=row.delivery_segments,
+                    warning=row.warning, noticed=row.warning_noticed)
+
+
 class Turn(BaseModel):
     id: uuid.UUID
     conversation_id: uuid.UUID
@@ -197,6 +220,10 @@ class Turn(BaseModel):
     evidence: list[CitedEvidence]
     feedback: FeedbackView | None  # the caller's own report on this turn (B6b)
     simulated: bool  # Stage S: synthetic evidence, labelled "Simulated data." (B7f; false outside a synthetic workspace)
+    # VC-4a (ADR-0013 M3; additive): the standalone question the Brain answered, under the 90-day text rule. Null until the
+    # follow-up resolver (VC-4b) records one, and once the text is removed.
+    resolved_question: str | None
+    delivery: Delivery | None  # VC-4a: how it was read aloud and its warning state; null when nothing is recorded
 
 
 class TurnPage(BaseModel):
@@ -302,7 +329,8 @@ def _turn_fields(row, references: dict[uuid.UUID, list[EvidenceItem]],
             "outcome": row.outcome, "refusal_reason": row.refusal_reason, "question_text": row.question_text,
             "answer_text": row.answer_text,
             "text_available": row.question_text is not None or row.answer_text is not None,
-            "evidence": references.get(row.id, []), "feedback": feedback.get(row.id), "simulated": row.simulated}
+            "evidence": references.get(row.id, []), "feedback": feedback.get(row.id), "simulated": row.simulated,
+            "resolved_question": row.resolved_question, "delivery": delivery_of(row)}
 
 
 def evidence_status(simulated: bool | None) -> str:

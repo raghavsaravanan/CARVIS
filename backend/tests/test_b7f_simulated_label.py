@@ -33,7 +33,7 @@ from tests.test_b7f_adversarial import stage  # noqa: F401
 @pytest.fixture
 def head(scratch, migrator):  # noqa: F811
     """The shipped revision: the Brain's tables, and the feedback comment that history reads (M2 B8b)."""
-    ok(run_alembic(migrator, "upgrade", "0017_feedback_comment"))
+    ok(run_alembic(migrator, "upgrade", "0024_voice_sessions"))  # history reads the delivery columns (VC-4a)
     return migrator
 
 

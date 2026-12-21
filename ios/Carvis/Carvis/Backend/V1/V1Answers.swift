@@ -76,6 +76,24 @@ nonisolated extension V1 {
 
     /// A turn as the turn reads give it (`GET /v1/turns/{id}`, the conversation detail's items).
     struct Turn: Decodable, Equatable {
+        /// How the turn was read aloud and where its warning stands, as the server records it (VC-4a).
+        struct Delivery: Decodable, Equatable {
+            /// "complete" or "interrupted" ("Not read to the end"); nil when not reported.
+            let playback: String?
+            /// "generated", "partial", "played" or "acknowledged"; nil when the turn has no warning.
+            let warning: String?
+            let noticed: Bool
+
+            enum CodingKeys: String, CodingKey { case playback, warning, noticed }
+
+            init(from decoder: Decoder) throws {
+                let c = try decoder.container(keyedBy: CodingKeys.self)
+                playback = try c.decodeIfPresent(String.self, forKey: .playback)
+                warning = try c.decodeIfPresent(String.self, forKey: .warning)
+                noticed = try c.decodeIfPresent(Bool.self, forKey: .noticed) ?? false
+            }
+        }
+
         let id: String
         let conversationID: String
         let createdAt: String
@@ -87,9 +105,11 @@ nonisolated extension V1 {
         let evidence: [Evidence]
         /// Always present on a current server; absent is treated as not simulated, as the server marks it.
         let simulated: Bool
+        /// VC-4a; absent from an older server.
+        let delivery: Delivery?
 
         enum CodingKeys: String, CodingKey {
-            case id, outcome, evidence, simulated
+            case id, outcome, evidence, simulated, delivery
             case conversationID = "conversation_id"
             case createdAt = "created_at"
             case refusalReason = "refusal_reason"
@@ -110,6 +130,7 @@ nonisolated extension V1 {
             textAvailable = try c.decode(Bool.self, forKey: .textAvailable)
             evidence = try c.decode([Evidence].self, forKey: .evidence)
             simulated = try c.decodeIfPresent(Bool.self, forKey: .simulated) ?? false
+            delivery = try c.decodeIfPresent(Delivery.self, forKey: .delivery)
         }
     }
 

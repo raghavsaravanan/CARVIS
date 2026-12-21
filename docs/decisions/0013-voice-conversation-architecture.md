@@ -247,6 +247,20 @@ In VC-3 the state is client-side and in memory for the app session, attached to 
 server's turn record (with the delivery and the routing audit event), so it survives app restarts and History reads it
 from the server. The voice loop has no job binding yet, so until one exists a warning's context is its vehicle snapshot.
 
+**VC-4a amendment (2026-12-20): the state is persisted on the turn.** Migration 0024 adds the delivery and the warning
+state to `carvis.turns` (`delivery` complete or interrupted with the segment reached and the segment count; `warning`
+generated, partial, played or acknowledged; `warning_noticed`). The server marks a spoken answer that carries a warning
+or caution `generated`; the app reports the rest with `POST /v1/turns/{id}/delivery` (doc 05): `playback` (complete, or
+interrupted at segment k of n, with the warning `partial` or `played`), `notice` (the notice was heard in full, so it is
+said once per interruption across restarts), and `acknowledge` with `via: tap`, the only way to `acknowledged`. Playback
+has no way to send `acknowledged`. Server and database (`turns_warning_guard`) admit only generated → partial or played,
+partial → played or acknowledged, and played → acknowledged; acknowledged is final; anything else is 409. Session start
+returns the caller's unresolved (`partial`) warnings with their vehicle snapshot, so after an app restart the notice
+still comes before the next guidance for that vehicle, and History shows the server's state. End reports the stopped
+readout as `partial` and says nothing. The routing audit event (M8) is stored in `carvis.audit_events` without text. The
+notice itself is recorded on the turn (`warning_noticed`), not as a separate audit event. Session context, the follow-up
+resolver and the resolved question shown on the card are VC-4b.
+
 **Continuous conversation.**
 - A session stays open across turns until the technician ends it, it goes idle, or Bay Mode rules apply.
 - After CARVIS finishes speaking, a follow-up window (initial 10 s) listens without a wake word.

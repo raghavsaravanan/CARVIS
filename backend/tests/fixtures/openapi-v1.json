@@ -1,6 +1,28 @@
 {
   "components": {
     "schemas": {
+      "Acknowledge": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "acknowledge",
+            "title": "Kind",
+            "type": "string"
+          },
+          "via": {
+            "const": "tap",
+            "description": "The technician's explicit action. Only a tap acknowledges in V1.",
+            "title": "Via",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "via"
+        ],
+        "title": "Acknowledge",
+        "type": "object"
+      },
       "Attribute": {
         "properties": {
           "state": {
@@ -1126,6 +1148,101 @@
         "title": "Deletion",
         "type": "object"
       },
+      "Delivery": {
+        "description": "How a spoken answer was delivered and where its warning stands (VC-4a; ADR-0013 \u00a74 and the owner's amendment of\n2026-12-20). Reported by the app (``POST /v1/turns/{id}/delivery``); null on the turn while nothing is recorded.",
+        "properties": {
+          "noticed": {
+            "description": "While `partial`: the unheard-warning notice was heard in full.",
+            "title": "Noticed",
+            "type": "boolean"
+          },
+          "playback": {
+            "anyOf": [
+              {
+                "enum": [
+                  "complete",
+                  "interrupted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Read to the end, or stopped (\"Not read to the end\"); null: not reported.",
+            "title": "Playback"
+          },
+          "segment": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The segment reached, 1-based.",
+            "title": "Segment"
+          },
+          "segments": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many segments the readout had.",
+            "title": "Segments"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "enum": [
+                  "generated",
+                  "partial",
+                  "played",
+                  "acknowledged"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`generated`: in the answer, not yet reached; `partial`: not heard in full (unresolved); `played`: read in full, not acknowledged; `acknowledged`: the technician tapped the card. Null: no warning.",
+            "title": "Warning"
+          }
+        },
+        "required": [
+          "playback",
+          "segment",
+          "segments",
+          "warning",
+          "noticed"
+        ],
+        "title": "Delivery",
+        "type": "object"
+      },
+      "DeliveryRecorded": {
+        "properties": {
+          "delivery": {
+            "$ref": "#/components/schemas/Delivery"
+          },
+          "turn_id": {
+            "format": "uuid",
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "delivery"
+        ],
+        "title": "DeliveryRecorded",
+        "type": "object"
+      },
       "ErrorBody": {
         "properties": {
           "code": {
@@ -1660,6 +1777,16 @@
             "title": "Created At",
             "type": "string"
           },
+          "delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Delivery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "evidence": {
             "items": {
               "$ref": "#/components/schemas/EvidenceItem"
@@ -1725,6 +1852,17 @@
             ],
             "title": "Refusal Reason"
           },
+          "resolved_question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Question"
+          },
           "seq": {
             "title": "Seq",
             "type": "integer"
@@ -1754,6 +1892,8 @@
           "evidence",
           "feedback",
           "simulated",
+          "resolved_question",
+          "delivery",
           "call_id",
           "seq",
           "tool_call_id",
@@ -2705,6 +2845,21 @@
         "title": "MemberPage",
         "type": "object"
       },
+      "Notice": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "const": "notice",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "Notice",
+        "type": "object"
+      },
       "Observation": {
         "properties": {
           "acknowledged_at": {
@@ -2828,6 +2983,61 @@
         "title": "ObservationPage",
         "type": "object"
       },
+      "Playback": {
+        "additionalProperties": false,
+        "properties": {
+          "delivery": {
+            "enum": [
+              "complete",
+              "interrupted"
+            ],
+            "title": "Delivery",
+            "type": "string"
+          },
+          "kind": {
+            "const": "playback",
+            "title": "Kind",
+            "type": "string"
+          },
+          "segment": {
+            "description": "The segment reached, 1-based; for `complete`, the last one.",
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Segment",
+            "type": "integer"
+          },
+          "segments": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Segments",
+            "type": "integer"
+          },
+          "warning": {
+            "anyOf": [
+              {
+                "enum": [
+                  "partial",
+                  "played"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The warning's state after this readout; null: no warning, or unchanged. Never `acknowledged`.",
+            "title": "Warning"
+          }
+        },
+        "required": [
+          "kind",
+          "delivery",
+          "segment",
+          "segments"
+        ],
+        "title": "Playback",
+        "type": "object"
+      },
       "Policy": {
         "properties": {
           "follow_up_window_s": {
@@ -2912,7 +3122,7 @@
             "$ref": "#/components/schemas/Policy"
           },
           "session_id": {
-            "description": "The session; until VC-4 it is the ID of its call generation.",
+            "description": "The session: the ID of its call generation.",
             "format": "uuid",
             "title": "Session Id",
             "type": "string"
@@ -2920,13 +3130,22 @@
           "speech_key": {
             "$ref": "#/components/schemas/SpeechKey",
             "description": "The key that verifies this server's speech tickets (VC-3). A release build verifies with its bundled key instead and needs this one to match."
+          },
+          "unresolved_warnings": {
+            "description": "VC-4a: your turns whose warning was not heard in full (`partial`), newest first, at most 20, in every workspace you belong to. The app surfaces each before the next technical reply about the same vehicle snapshot.",
+            "items": {
+              "$ref": "#/components/schemas/UnresolvedWarning"
+            },
+            "title": "Unresolved Warnings",
+            "type": "array"
           }
         },
         "required": [
           "session_id",
           "generation",
           "policy",
-          "speech_key"
+          "speech_key",
+          "unresolved_warnings"
         ],
         "title": "SessionStarted",
         "type": "object"
@@ -3130,6 +3349,16 @@
             "title": "Created At",
             "type": "string"
           },
+          "delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Delivery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "evidence": {
             "items": {
               "$ref": "#/components/schemas/CitedEvidence"
@@ -3184,6 +3413,17 @@
             ],
             "title": "Refusal Reason"
           },
+          "resolved_question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Question"
+          },
           "simulated": {
             "title": "Simulated",
             "type": "boolean"
@@ -3204,7 +3444,9 @@
           "text_available",
           "evidence",
           "feedback",
-          "simulated"
+          "simulated",
+          "resolved_question",
+          "delivery"
         ],
         "title": "Turn",
         "type": "object"
@@ -3231,6 +3473,16 @@
             "title": "Created At",
             "type": "string"
           },
+          "delivery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Delivery"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "evidence": {
             "items": {
               "$ref": "#/components/schemas/CitedEvidence"
@@ -3285,6 +3537,17 @@
             ],
             "title": "Refusal Reason"
           },
+          "resolved_question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resolved Question"
+          },
           "simulated": {
             "title": "Simulated",
             "type": "boolean"
@@ -3309,6 +3572,8 @@
           "evidence",
           "feedback",
           "simulated",
+          "resolved_question",
+          "delivery",
           "vehicle"
         ],
         "title": "TurnDetail",
@@ -3340,6 +3605,46 @@
           "next_cursor"
         ],
         "title": "TurnPage",
+        "type": "object"
+      },
+      "UnresolvedWarning": {
+        "properties": {
+          "noticed": {
+            "description": "The unheard-warning notice was already heard in full for this interruption.",
+            "title": "Noticed",
+            "type": "boolean"
+          },
+          "segment": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The segment (1-based) the readout was stopped in, if it reported one.",
+            "title": "Segment"
+          },
+          "turn_id": {
+            "format": "uuid",
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "vehicle_snapshot_id": {
+            "description": "The turn's own vehicle snapshot: the warning's context.",
+            "format": "uuid",
+            "title": "Vehicle Snapshot Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "turn_id",
+          "vehicle_snapshot_id",
+          "segment",
+          "noticed"
+        ],
+        "title": "UnresolvedWarning",
         "type": "object"
       },
       "UtteranceAsk": {
@@ -6512,6 +6817,140 @@
         "summary": "One of your turns, with its own vehicle snapshot"
       }
     },
+    "/v1/turns/{turn_id}/delivery": {
+      "post": {
+        "description": "Behind CARVIS_VOICE_SESSIONS (off: 404). `playback`: the readout completed, or was interrupted at segment k of n, with the warning `partial` (not heard in full) or `played` (heard in full; never acknowledged). `notice`: the unheard-warning notice was heard in full. `acknowledge`: the technician tapped the card (`via: tap`), the only way to `acknowledged`. Transitions: generated to partial or played, partial to played or acknowledged, played to acknowledged; acknowledged is final; the same state again changes nothing. No X-Workspace-Id: the ID names its workspace.",
+        "operationId": "report_delivery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "title": "Turn Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "acknowledge": "#/components/schemas/Acknowledge",
+                    "notice": "#/components/schemas/Notice",
+                    "playback": "#/components/schemas/Playback"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Playback"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Notice"
+                  },
+                  {
+                    "$ref": "#/components/schemas/Acknowledge"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryRecorded"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Missing or unacceptable credentials"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unknown, not yours (one response), or voice sessions are off"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The warning's state cannot change this way (`warning_transition`)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many utterances and reports"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Unexpected error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Temporarily unavailable (retryable)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Report how one of your spoken answers was delivered"
+      }
+    },
     "/v1/turns/{turn_id}/feedback": {
       "delete": {
         "description": "204 whether or not a report existed. The Idempotency-Key used to create the report is deleted with it: using that key again is a new request.",
@@ -7825,7 +8264,7 @@
     },
     "/v1/voice-sessions/{session_id}/end": {
       "post": {
-        "description": "Behind CARVIS_VOICE_SESSIONS (off: 404). Ends the session's call generation; 204 whether it was open or already over.",
+        "description": "Behind CARVIS_VOICE_SESSIONS (off: 404). Ends the session's call generation and deletes its session context; 204 whether it was open or already over.",
         "operationId": "end_voice_session",
         "parameters": [
           {

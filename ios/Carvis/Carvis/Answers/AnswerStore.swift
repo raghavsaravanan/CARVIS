@@ -100,6 +100,17 @@ final class AnswerStore {
         try? await session.client.endVoiceSession(sessionID: current.id)
     }
 
+    /// The server's unresolved warnings at voice-session start (VC-4a), before the first reply of the session is spoken.
+    @ObservationIgnored var onRestoredWarnings: (([RestoredWarning]) -> Void)?
+
+    /// One report for the server's record of a spoken turn (VC-4a). Best effort: a lost report leaves the server's state
+    /// behind this app's (History shows the further one). Nothing of it is logged.
+    func reportDelivery(turnID: String, _ report: DeliveryReport) {
+        guard !voiceSessionsOff else { return }
+        let client = session.client
+        Task { try? await client.reportDelivery(turnID: turnID, report) }
+    }
+
     /// A spoken turn the voice session presented as current: kept with this screen's replies, oldest first.
     func recordSpoken(_ exchange: VoiceExchange) {
         guard let reply = exchange.reply else { return }
@@ -151,6 +162,7 @@ final class AnswerStore {
                                             conversationID: conversationID,
                                             publicKey: SpeechKeyPolicy.key(bundled: bundled, served: served))
                 voiceSession = current
+                onRestoredWarnings?(start.restored)
             } catch V1.Failure.notFound {
                 voiceSessionsOff = true
                 guard let body = QuestionBody(transcript) else { return .problem(Self.sessionOver) }

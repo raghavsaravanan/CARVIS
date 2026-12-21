@@ -1135,7 +1135,7 @@ def test_no_replay_for_a_call_that_is_over(scratch, head, login, people, server)
 
 def test_the_texts_are_in_two_columns_until_they_are_purged(scratch, head, login, people):
     """T-RET-1, T-PUR-2 (I-31, I-42): also as the API and the history show it. After the purge a replay says nothing."""
-    ok(run_alembic(head, "upgrade", "0017_feedback_comment"))  # history reads the feedback comment (M2 B8b)
+    ok(run_alembic(head, "upgrade", "0024_voice_sessions"))  # history reads the delivery columns (VC-4a)
     c = job(scratch, people)
 
     async def scenario(phone, provider):

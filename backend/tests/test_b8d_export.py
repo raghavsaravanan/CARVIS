@@ -36,6 +36,7 @@ from tests.test_b6_migration import made_up_citations
 
 PATH = "/v1/me/export"
 
+DELIVERY = ("delivery", "delivery_segment", "delivery_segments", "warning", "warning_noticed")
 # Every column of the exported tables: the field that shows it, or why it is left out.
 EXPORTED = {
     "users": {"id", "email", "display_name", "created_at"},
@@ -51,7 +52,8 @@ EXPORTED = {
     "calls": {"id", "conversation_id", "generation", "status", "vapi_call_id", "created_at", "ended_at", "end_reason",
               "bind_expires_at", "bound_at", "live_until"},
     "turns": {"id", "conversation_id", "call_id", "seq", "tool_call_id", "question_text", "answer_text", "outcome",
-              "refusal_reason", "latency_ms", "created_at"},
+              "refusal_reason", "latency_ms", "created_at", "resolved_question",
+              *DELIVERY},  # the delivery columns are the turn's delivery object (VC-4a)
     "evidence_references": {"ordinal", "evidence_id", "state_version"},
     "feedback": {"id", "kind", "comment", "created_at"},
 }
@@ -114,7 +116,9 @@ def own_work(scratch, login, people, who, snapshot) -> dict:
                               f"VALUES ('{first}', 'incorrect', '{mark} Kommentar “é”')", fetch=False)
     set_state(scratch, people, who, conversation, first)
     forced(scratch,
-           f"UPDATE carvis.turns SET latency_ms = 42 WHERE id = '{first}'",
+           f"UPDATE carvis.turns SET latency_ms = 42, resolved_question = '{mark} resolved?', delivery = 'interrupted', "
+           f"delivery_segment = 1, delivery_segments = 2, warning = 'partial', warning_noticed = true "
+           f"WHERE id = '{first}'",  # VC-4a's columns
            f"UPDATE carvis.conversations SET pending_question = '{mark} pending?', "
            f"visual_hypothesis = '{{\"part\": \"{mark}\"}}' WHERE id = '{conversation}'",
            f"UPDATE carvis.calls SET status = 'active', vapi_call_id = '{mark}-{call[-12:]}', bound_at = now(), "
@@ -258,6 +262,11 @@ def test_the_document_holds_exactly_the_callers_rows(scratch, login, people, wor
         assert item.pop("evidence") == [{"ordinal": e["ordinal"], "evidence_id": e["evidence_id"],
                                          "version": e["state_version"], "status": "unresolved"}
                                         for e in evidence if e["turn_id"] == row["id"]]
+        recorded = {column: row.pop(column) for column in DELIVERY}
+        assert item.pop("delivery") == (None if recorded["delivery"] is None and recorded["warning"] is None else {
+            "playback": recorded["delivery"], "segment": recorded["delivery_segment"],
+            "segments": recorded["delivery_segments"], "warning": recorded["warning"],
+            "noticed": recorded["warning_noticed"]})
         report = next((f for f in expected["feedback"] if f["turn_id"] == row["id"]), None)
         assert item.pop("feedback") == (report and {k: report[k] for k in EXPORTED["feedback"]})
         assert item == row

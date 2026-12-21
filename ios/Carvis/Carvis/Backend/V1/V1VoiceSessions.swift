@@ -19,14 +19,46 @@ nonisolated extension V1 {
             }
         }
 
+        /// One of the caller's turns whose warning was not heard in full (VC-4a).
+        struct UnresolvedWarning: Decodable, Equatable {
+            let turnID: String
+            let vehicleSnapshotID: String
+            let noticed: Bool
+
+            enum CodingKeys: String, CodingKey {
+                case noticed
+                case turnID = "turn_id"
+                case vehicleSnapshotID = "vehicle_snapshot_id"
+            }
+        }
+
         let sessionID: String
         let generation: Int
         let speechKey: SpeechKey
+        /// VC-4a; absent from an older server, which records no warning state.
+        let unresolvedWarnings: [UnresolvedWarning]
 
         enum CodingKeys: String, CodingKey {
             case generation
             case sessionID = "session_id"
             case speechKey = "speech_key"
+            case unresolvedWarnings = "unresolved_warnings"
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            sessionID = try c.decode(String.self, forKey: .sessionID)
+            generation = try c.decode(Int.self, forKey: .generation)
+            speechKey = try c.decode(SpeechKey.self, forKey: .speechKey)
+            unresolvedWarnings = try c.decodeIfPresent([UnresolvedWarning].self, forKey: .unresolvedWarnings) ?? []
+        }
+
+        /// The warnings to restore: each belongs to its turn's vehicle snapshot (the voice loop has no job yet).
+        var restored: [RestoredWarning] {
+            unresolvedWarnings.map {
+                RestoredWarning(turnID: $0.turnID, context: WarningContext(vehicle: $0.vehicleSnapshotID, job: nil),
+                                noticed: $0.noticed)
+            }
         }
     }
 
@@ -51,10 +83,39 @@ nonisolated struct UtteranceBody: Encodable, Equatable {
     let transcript: String
 }
 
+/// `POST /v1/turns/{id}/delivery` (VC-4a): one report, as the server's schema has it. Playback has no way to say
+/// `acknowledged`; only `acknowledge` with `via: tap` does.
+nonisolated struct DeliveryBody: Encodable, Equatable {
+    let report: DeliveryReport
+
+    init(_ report: DeliveryReport) { self.report = report }
+
+    private enum Keys: String, CodingKey { case kind, delivery, segment, segments, warning, via }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: Keys.self)
+        switch report {
+        case .playback(let complete, let segment, let of, let warning):
+            try c.encode("playback", forKey: .kind)
+            try c.encode(complete ? "complete" : "interrupted", forKey: .delivery)
+            try c.encode(segment, forKey: .segment)
+            try c.encode(of, forKey: .segments)
+            // Only partial or played; anything else is left out (unchanged on the server).
+            if let warning, warning == .partial || warning == .played { try c.encode(warning.rawValue, forKey: .warning) }
+        case .notice:
+            try c.encode("notice", forKey: .kind)
+        case .acknowledge:
+            try c.encode("acknowledge", forKey: .kind)
+            try c.encode("tap", forKey: .via)
+        }
+    }
+}
+
 nonisolated enum VoiceSessionPath {
     static func start(conversationID: String) -> String { "/v1/conversations/\(conversationID)/voice-sessions" }
     static func utterances(sessionID: String) -> String { "/v1/voice-sessions/\(sessionID)/utterances" }
     static func end(sessionID: String) -> String { "/v1/voice-sessions/\(sessionID)/end" }
+    static func delivery(turnID: String) -> String { "/v1/turns/\(turnID)/delivery" }
 }
 
 nonisolated extension V1Client {
@@ -73,6 +134,11 @@ nonisolated extension V1Client {
 
     func endVoiceSession(sessionID: String) async throws {
         try await sendEmpty(.post, VoiceSessionPath.end(sessionID: sessionID))
+    }
+
+    /// Reports how a spoken turn was delivered, the notice, or the technician's acknowledgement (VC-4a).
+    func reportDelivery(turnID: String, _ report: DeliveryReport) async throws {
+        _ = try await sendRaw(.post, VoiceSessionPath.delivery(turnID: turnID), body: DeliveryBody(report))
     }
 }
 

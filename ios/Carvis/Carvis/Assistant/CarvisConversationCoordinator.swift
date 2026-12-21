@@ -97,21 +97,35 @@ final class CarvisConversationCoordinator {
     /// went unheard (the card highlights it; ADR-0013 §4). Nil until its readout starts.
     private(set) var voiceDelivery: Readout.Delivery?
     /// Apple loop: each spoken turn's warning state (generated, partial, played, acknowledged), for the card and History.
-    /// In memory for this app session until VC-4 stores it on the turn record.
+    /// The server records each state on the turn (VC-4a) and returns the unresolved ones at session start.
     private(set) var warnings = WarningLedger()
 
     func warningState(_ turnID: String?) -> WarningState? { warnings.state(turnID) }
 
+    /// A History turn's warning state: the server's record, or this app's when it is further on (a report in flight).
+    func warningState(_ turn: V1.Turn) -> WarningState? {
+        WarningState.latest(warnings.state(turn.id), turn.delivery?.warning.flatMap(WarningState.init(rawValue:)))
+    }
+
     /// The technician's explicit acknowledgement of a turn's warning (a tap); playback never acknowledges.
     func acknowledgeWarning(_ turnID: String) {
         appleSession.engine.acknowledgeWarning(turnID)
+    }
+
+    /// The same from History, for a turn whose state the server holds.
+    func acknowledgeWarning(_ turn: V1.Turn) {
+        appleSession.engine.acknowledgeWarning(turn.id, known: turn.delivery?.warning.flatMap(WarningState.init(rawValue:)))
     }
     /// Why the current spoken turn got no answer, shown with it ("The reason is on screen").
     var voiceProblem: String? {
         if case .problem(let problem) = voiceExchange?.answer { problem.message } else { nil }
     }
     /// Typed questions of the signed-in workspace; with it the Call screen's voice uses the Apple loop. Set by the app root.
-    var answers: AnswerStore?
+    var answers: AnswerStore? {
+        didSet {
+            answers?.onRestoredWarnings = { [weak self] restored in self?.appleSession.engine.restoreWarnings(restored) }
+        }
+    }
 
     var voiceOn: Bool {
         didSet { UserDefaults.standard.set(voiceOn, forKey: Self.voiceKey) }
@@ -268,6 +282,8 @@ final class CarvisConversationCoordinator {
             self.voiceDelivery = delivery
         }
         appleSession.engine.onWarnings = { [weak self] ledger in self?.warnings = ledger }
+        // VC-4a: each state goes to the server's record of the turn; the unresolved ones come back at session start.
+        appleSession.engine.onReport = { [weak self] turnID, report in self?.answers?.reportDelivery(turnID: turnID, report) }
         // A warning belongs to the session's pinned vehicle. The voice loop has no job binding yet, so `job` is nil.
         appleSession.engine.warningContext = { [weak self] in
             WarningContext(vehicle: self?.voiceSnapshotID ?? self?.answers?.confirmedSnapshotID, job: nil)
