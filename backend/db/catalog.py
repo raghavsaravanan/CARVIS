@@ -102,6 +102,13 @@ it the only violation is a role that a later revision creates:
   may execute ``uuid_v7()``, and each of the five tables carries :data:`FIXTURE_TRIGGERS` (the loader's guard, which
   runs before every other trigger there) with :data:`FIXTURE_FUNCTIONS` unchanged. Before 0023 it holds nothing on
   them, and the guard and its function are unexpected;
+- at revision 0024 and later (VC-4a, ADR-0013 M3, M8 and §4; without a recorded revision, while ``voice_sessions`` or one
+  of :data:`VOICE_TURN_COLUMNS` exists, and only together with 0023), ``voice_sessions`` and ``audit_events`` have the
+  shapes of :data:`VOICE_SHAPES`; ``turns`` has the six delivery columns with :data:`VOICE_CONSTRAINTS` and exactly the
+  warning guard of :data:`VOICE_TRIGGERS` (:data:`VOICE_FUNCTIONS` unchanged); and :data:`VOICE_TABLE_PRIVILEGES` and
+  :data:`VOICE_POLICIES` replace or add to the entries above (the owner's own sessions and the delivery columns of its own
+  turns for ``carvis_app``, expired sessions and the resolved question for ``carvis_maintenance``, and the voice routing
+  insert). Before 0024 none of them;
 - while ``carvis.feedback`` exists, ``idempotency_keys_operation`` is validated, has the canonical list shape and still
   allows ``create_feedback``, with the resolver also ``create_conversation``, and from 0021 the two work-order
   operations, so a later migration that rewrites the list fails instead of breaking keyed requests.
@@ -958,6 +965,78 @@ FIXTURE_GUARD = f"{SCHEMA}.loader_fixture_only()"
 FIXTURE_TRIGGERS = tuple((table, "loader_fixture_only", "loader_fixture_only", 1 | 2 | 4, (), None)
                          for table in FIXTURE_TABLES)
 FIXTURE_FUNCTIONS = {FIXTURE_GUARD: "19854dd2728871235e3bae2c80d389c6d97428fa43b80035b5a9f23524e40d22"}  # as BRAIN_FUNCTIONS
+# From 0024 (VC-4a, ADR-0013 M3, M8 and §4): voice sessions, the delivery and warning state of a turn, and the routing
+# audit. Expressions as PostgreSQL renders them.
+VOICE_REVISION = "0024_voice_sessions"
+VOICE_TABLES = ("voice_sessions",)
+VOICE_TURN_COLUMNS = ("resolved_question", "delivery", "delivery_segment", "delivery_segments", "warning",
+                      "warning_noticed")
+_DELIVERY_COLUMNS = VOICE_TURN_COLUMNS[1:]
+VOICE_AUDIT_COLUMNS = ("turn_id", "intent", "route", "model", "model_version", "schema_result", "grounding_result",
+                       "guard_result", "fallback", "inherited_slots", "confidence_bucket", "phrase", "outcome", "elapsed_ms")
+VOICE_TABLE_PRIVILEGES: dict[tuple[str, str], set[tuple[str, str]]] = {
+    (APP_ROLE, "voice_sessions"): {("SELECT", ""), ("DELETE", ""), ("UPDATE", "last_activity_at")}
+    | {("INSERT", c) for c in ("id", "workspace_id", "user_id", "conversation_id")},
+    (MAINTENANCE_ROLE, "voice_sessions"): {("SELECT", "id"), ("SELECT", "last_activity_at"), ("DELETE", "")},
+    # The app may change only how a turn was delivered, never its text, outcome or evidence.
+    (APP_ROLE, "turns"): EXACT_TABLE_PRIVILEGES[APP_ROLE, "turns"] | {("UPDATE", c) for c in _DELIVERY_COLUMNS},
+    (MAINTENANCE_ROLE, "turns"): ACCOUNT_TABLE_PRIVILEGES[MAINTENANCE_ROLE, "turns"] | {("UPDATE", "resolved_question")},
+    (APP_ROLE, "audit_events"): RETENTION_TABLE_PRIVILEGES[APP_ROLE, "audit_events"]
+    | {("INSERT", c) for c in VOICE_AUDIT_COLUMNS},
+}
+_OWN_SESSION = f"({_TENANT_EXPR} AND {_USER_EXPR})"
+_SESSION_DUE = "(last_activity_at < (now() - '23:00:00'::interval))"
+_OWN_TURN = (f"({_TENANT_EXPR} AND (EXISTS ( SELECT 1\n   FROM {SCHEMA}.conversations parent\n  WHERE ((parent.id = "
+             "turns.conversation_id) AND (parent.workspace_id = turns.workspace_id) AND (parent.user_id = "
+             "(NULLIF(current_setting('app.user_id'::text, true), ''::text))::uuid)))))")
+VOICE_POLICIES = {
+    ("voice_sessions", "voice_sessions_owner_read"): ("SELECT", True, (APP_ROLE,), _OWN_SESSION, None),
+    ("voice_sessions", "voice_sessions_owner_insert"):
+        ("INSERT", True, (APP_ROLE,), None,
+         f"({_TENANT_EXPR} AND {_USER_EXPR} AND (EXISTS ( SELECT 1\n   FROM ({SCHEMA}.calls k\n     JOIN {SCHEMA}.conversations c "
+         "ON (((c.id = k.conversation_id) AND (c.workspace_id = k.workspace_id))))\n  WHERE ((k.id = voice_sessions.id) "
+         "AND (k.workspace_id = voice_sessions.workspace_id) AND (k.conversation_id = voice_sessions.conversation_id) "
+         "AND (c.user_id = voice_sessions.user_id) AND (k.vapi_call_id IS NULL) AND (k.bind_nonce_hash IS NULL)))))"),
+    ("voice_sessions", "voice_sessions_owner_touch"): ("UPDATE", True, (APP_ROLE,), _OWN_SESSION, _OWN_SESSION),
+    ("voice_sessions", "voice_sessions_owner_delete"): ("DELETE", True, (APP_ROLE,), _OWN_SESSION, None),
+    ("voice_sessions", "voice_sessions_purge_read"): ("SELECT", True, (MAINTENANCE_ROLE,), _SESSION_DUE, None),
+    ("voice_sessions", "voice_sessions_purge_delete"): ("DELETE", True, (MAINTENANCE_ROLE,), _SESSION_DUE, None),
+    ("turns", "turns_owner_delivery"): ("UPDATE", True, (APP_ROLE,), _OWN_TURN, _OWN_TURN),
+    # Replaces 0013's: the resolved question is turn text too (cleared at 88 days).
+    ("turns", "turns_purge_clear"):
+        ("UPDATE", True, (MAINTENANCE_ROLE,),
+         "((created_at < (now() - '2112:00:00'::interval)) AND ((question_text IS NOT NULL) OR (answer_text IS NOT NULL) "
+         "OR (resolved_question IS NOT NULL)))",
+         "((question_text IS NULL) AND (answer_text IS NULL) AND (resolved_question IS NULL))"),
+    ("audit_events", "audit_events_voice_insert"):
+        ("INSERT", True, (APP_ROLE,), None, f"((action = 'voice_routing'::text) AND {_TENANT_EXPR})"),
+}
+# The same row shape as CONVERSATION_TRIGGERS; tgtype ROW 1, BEFORE 2, UPDATE 16, only UPDATE OF warning.
+VOICE_TRIGGERS = (("turns", "turns_warning_guard", "turns_warning_guard", 1 | 2 | 16, ("warning",), None),)
+VOICE_FUNCTIONS = {f"{SCHEMA}.turns_warning_guard()": "569da38768814445d1cadcf09ce044f1f7f9702d63ba07cf277d0bb6f8961a4b"}
+# The two older functions 0024 replaces, pinned from 0024 on: the purge also clears resolved_question and deletes voice
+# sessions; the admit trigger proves a voice_routing row's call and turn.
+VOICE_REPLACED_FUNCTIONS = {
+    f"{SCHEMA}.purge_expired()": "d78def4bd367402e9d48a12105b8d4a330ac969a474e4df95a43757ed8d82aa2",
+    f"{SCHEMA}.audit_events_admit()": "984999c3be0f8832c19413b6cab5d0f9c018777c305fa6802e1c17a5705bb233"}
+# As DECISION_SHAPES: the new table, and audit_events with its voice columns and the constraints that keep text out.
+VOICE_SHAPES = {"voice_sessions": "a7a82813865fdd213cf027c120cca888a71df6ac6384da2e217a6f2c5de7b6d1",
+                "audit_events": "5f48d65a080eb53e29e6c33b7ff6968b070be18e5afdbb4b7bd055d7f364627c"}
+VOICE_CONSTRAINTS = {
+    "turns_resolved_question_value": "CHECK ((((char_length(resolved_question) >= 1) AND (char_length(resolved_question) "
+                                     "<= 2000)) AND (resolved_question ~ '[^[:space:]]'::text)))",
+    "turns_delivery_value": "CHECK ((delivery = ANY (ARRAY['complete'::text, 'interrupted'::text])))",
+    "turns_delivery_shape": "CHECK (\nCASE delivery\n    WHEN 'complete'::text THEN (((delivery_segments >= 1) AND "
+                            "(delivery_segments <= 1000)) AND (delivery_segment = delivery_segments))\n    WHEN "
+                            "'interrupted'::text THEN (((delivery_segments >= 1) AND (delivery_segments <= 1000)) AND "
+                            "((delivery_segment >= 1) AND (delivery_segment <= delivery_segments)))\n    ELSE "
+                            "((delivery_segment IS NULL) AND (delivery_segments IS NULL))\nEND)",
+    "turns_warning_value": "CHECK ((warning = ANY (ARRAY['generated'::text, 'partial'::text, 'played'::text, "
+                           "'acknowledged'::text])))",
+    "turns_warning_noticed": "CHECK (((NOT warning_noticed) OR (warning = ANY (ARRAY['generated'::text, "
+                             "'partial'::text]))))",
+}
+_VOICE_TRIGGER_KEYS = {entry[:2] for entry in VOICE_TRIGGERS}
 # M2 B7a-2: the application sees the newest head, and the decisions about the records that it sees.
 DECISION_POLICIES = {
     ("brain_updates", "brain_updates_read"): ("SELECT", True, (APP_ROLE,), _VERIFIED_EXPR, None),
@@ -1136,6 +1215,7 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     work = profile and _work(connection, revisions)
     shops = work and _shops(connection, revisions)
     fixtures = shops and _fixtures(connection, revisions)
+    voice = fixtures and _voice(connection, revisions)
     erasure = decisions and bool(_rows(
         connection, "SELECT 1 FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace "
                     "WHERE n.nspname = :schema AND p.proname = ANY(:f)", schema=SCHEMA,
@@ -1387,12 +1467,14 @@ def violations(connection: Connection, migration_login: str | None = None, revis
     found.extend(_constraint_violations(connection, "workspaces", "shop", SHOP_CONSTRAINTS, shops))
     found.extend(_shop_violations(connection, shops))
     found.extend(_fixture_violations(connection, fixtures))
+    found.extend(_voice_violations(connection, voice))
     # History triggers (M2 B6a): exact and exclusive on each of their tables, while that table exists.
     found.extend(_history_trigger_violations(
         connection, (*(DECISION_TRIGGERS if decisions else ()), *(ERASURE_TRIGGERS if erasure else ()))))
 
     # Exact privileges on the identity and tenant tables.
-    present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES, *DECISION_TABLES, *WORK_TABLES, *SHOP_TABLES]) | brain
+    present = _tables(connection, [*IDENTITY_TABLES, *TENANT_TABLES, *DECISION_TABLES, *WORK_TABLES, *SHOP_TABLES,
+                                   *VOICE_TABLES]) | brain
     found.extend(_policy_violations(connection, present, {**EXACT_POLICIES,
                                                           **(N8_POLICIES if isolated else BEFORE_N8_POLICIES),
                                                           **(USERS_POLICIES if isolated else {}),
@@ -1407,7 +1489,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                                                           **(PROFILE_POLICIES if profile else {}),
                                                           **(WORK_POLICIES if work else {}),
                                                           **(SHOP_POLICIES if shops else {}),
-                                                          **(FIXTURE_POLICIES if fixtures else {})}))
+                                                          **(FIXTURE_POLICIES if fixtures else {}),
+                                                          **(VOICE_POLICIES if voice else {})}))
     if retention and "audit_events" not in present:
         found.append("audit_events_missing")
     privileges = {**EXACT_TABLE_PRIVILEGES, **({} if isolated else BEFORE_N8_TABLE_PRIVILEGES),
@@ -1421,7 +1504,8 @@ def violations(connection: Connection, migration_login: str | None = None, revis
                   **(PROFILE_TABLE_PRIVILEGES if profile else {}),
                   **(WORK_TABLE_PRIVILEGES if work else {}),
                   **(SHOP_TABLE_PRIVILEGES if shops else {}),
-                  **(FIXTURE_TABLE_PRIVILEGES if fixtures else {})}
+                  **(FIXTURE_TABLE_PRIVILEGES if fixtures else {}),
+                  **(VOICE_TABLE_PRIVILEGES if voice else {})}
     for role in limited_roles:
         found.extend(_definer_role_violations(connection, role, {table for r, table in privileges if r == role}))
     required = ({"create_feedback"} if "feedback" in present else set()) | (
@@ -1548,6 +1632,42 @@ def _fixture_violations(connection: Connection, shipped: bool) -> list[str]:
     return found
 
 
+def _voice(connection: Connection, revisions: set[str]) -> bool:
+    """Whether 0024's voice sessions, turn delivery and voice audit are required: by the revision when one is known, else
+    while the table or a turn column of it is there."""
+    if revisions:
+        return all(revision >= VOICE_REVISION for revision in revisions)
+    return bool(_tables(connection, VOICE_TABLES) or _columns(connection, "turns", VOICE_TURN_COLUMNS))
+
+
+def _voice_violations(connection: Connection, shipped: bool) -> list[str]:
+    """VC-4a: the table and audit_events with their shapes, the six turn columns with their constraints, and the warning
+    guard on turns, exact and enabled, with its function unchanged; before 0024 none of them."""
+    tables, functions = _tables(connection, VOICE_TABLES), _function_digests(connection)
+    columns = _columns(connection, "turns", VOICE_TURN_COLUMNS)
+    present = {key: row for key, row in _trigger_rows(connection, ["turns"]).items() if key in _VOICE_TRIGGER_KEYS}
+    found = _constraint_violations(connection, "turns", "voice", VOICE_CONSTRAINTS, shipped)
+    if not shipped:
+        return found + [f"voice_table_unexpected:{table}" for table in sorted(tables)] + [
+            f"voice_column_unexpected:turns.{column}" for column in sorted(columns)] + [
+            f"voice_function_unexpected:{signature}" for signature in sorted(set(functions) & set(VOICE_FUNCTIONS))] + [
+            f"unexpected_trigger:{table}:{name}" for table, name in sorted(present)]
+    found += [f"voice_table_missing:{table}" for table in sorted(set(VOICE_TABLES) - tables)]
+    found += [f"voice_column_missing:turns.{column}" for column in VOICE_TURN_COLUMNS if column not in columns]
+    shapes = _table_shapes(connection, VOICE_SHAPES)
+    found += [f"voice_table:{table}" for table, shape in VOICE_SHAPES.items() if shapes.get(table) != shape]
+    found += [f"voice_function:{signature}" for signature, body in (VOICE_FUNCTIONS | VOICE_REPLACED_FUNCTIONS).items()
+              if functions.get(signature) != body]
+    for table, name, function, tgtype, trigger_columns, when in VOICE_TRIGGERS:
+        actual = present.get((table, name))
+        if actual is None:
+            found.append(f"voice_trigger_missing:{table}:{name}")
+        elif (actual[0], actual[1], actual[2], actual[4], actual[5]) != (SCHEMA, function, tgtype, when, trigger_columns) \
+                or actual[3] not in ("O", "A"):
+            found.append(f"voice_trigger:{table}:{name}")
+    return found
+
+
 def _shop_violations(connection: Connection, shipped: bool) -> list[str]:
     """M4-8b: the invitations table with its shape and exactly its trigger, the marker, and the three functions
     unchanged; before 0022 none of them."""
@@ -1651,10 +1771,10 @@ def _conversation_trigger_violations(connection: Connection) -> list[str]:
                 or a_enabled not in ("O", "A"):
             found.append(f"conversation_trigger:{key[0]}:{key[1]}")
     # The synthetic triggers have their own rule (_brain_violations), which also runs without conversation tables.
-    # So have the synthetic triggers (_brain_violations, which also runs without conversation tables) and the loader's
-    # guard (_fixture_violations).
+    # So have the synthetic triggers (_brain_violations, which also runs without conversation tables), the loader's
+    # guard (_fixture_violations) and the warning guard on turns (_voice_violations).
     for key in sorted(set(present) - set(expected) - OTHER_ALLOWED_TRIGGERS - {t[:2] for t in SYNTHETIC_TRIGGERS}
-                      - _FIXTURE_TRIGGER_KEYS):
+                      - _FIXTURE_TRIGGER_KEYS - _VOICE_TRIGGER_KEYS):
         found.append(f"unexpected_trigger:{key[0]}:{key[1]}")
     return found
 

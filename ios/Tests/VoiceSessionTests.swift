@@ -212,6 +212,7 @@ struct VoiceSessionTests {
             controller = VoiceSessionController(audio: audio, engine: engine)
             let recorder = recorder
             engine.onDelivery = { turn, delivery in recorder.deliveries.append((turn, delivery)) }
+            engine.onReport = { turn, report in recorder.reports.append((turn, report)) }
             controller.onEvent = { recorder.events.append($0) }
             controller.onTurn = { recorder.phases.append($0) }
             engine.onPresent = { recorder.presented.append($0) }
@@ -235,6 +236,9 @@ struct VoiceSessionTests {
         var phases: [VoiceTurnPhase] = []
         var presented: [VoiceExchange] = []
         var deliveries: [(turn: String?, delivery: Readout.Delivery)] = []
+        /// What the app sends to the server's record of each turn (VC-4a).
+        var reports: [(turn: String, report: DeliveryReport)] = []
+        func reported(_ turn: String) -> [DeliveryReport] { reports.filter { $0.turn == turn }.map(\.report) }
     }
 
     static func main() async {
@@ -258,6 +262,8 @@ struct VoiceSessionTests {
         await warningBackgroundNoise()
         await warningSessionTermination()
         await warningResumption()
+        await warningReportsAndRestore()
+        serverContract()
         print("VoiceSessionTests: \(checks) checks passed")
     }
 
@@ -863,6 +869,8 @@ extension VoiceSessionTests {
             check(rig.engine.warnings.state("t1") == .partial, "\(label): mid-warning gives partial")
             check(rig.recorder.deliveries.last?.delivery == .interrupted(segment: 2, of: 3, unheardWarning: true),
                   "\(label): not read to the end")
+            check(rig.recorder.reported("t1") == [.playback(complete: false, segment: 3, of: 3, warning: .partial)],
+                  "\(label): VC-4a reports partial, stopped in segment 3 of 3")
             rig.submitter.answer = { _ in voiced(id: "t2", ["Simulated data. Coolant: SimMotors long-life."], key: "k2") }
             await ask(rig, "what coolant does it take", presented: 2)
             check(rig.player.spoken.last == .phrase(.unheardWarning), "\(label): the notice is owed before guidance")
@@ -884,6 +892,23 @@ extension VoiceSessionTests {
         rig.player.finish()
         check(rig.engine.warnings.state("t1") == .played && rig.recorder.deliveries.last?.delivery == .complete,
               "then played in full, and not acknowledged")
+        check(rig.recorder.reported("t1") == [.playback(complete: true, segment: 3, of: 3, warning: .played)],
+              "VC-4a: reported played once, never acknowledged")
+
+        // The reread is stopped too: partial, and reported as such (the server keeps it unresolved).
+        let noisy = Rig()
+        noisy.submitter.answer = { _ in torqueReply() }
+        await noisy.live()
+        await ask(noisy, "what's the caliper bolt torque", presented: 1)
+        atWarning(noisy)
+        noisy.stt.say("hmm")
+        noisy.player.finish()
+        noisy.clock.advance(1.5)
+        check(noisy.player.spoken.map(\.text).suffix(2) == [torque[2], torque[2]], "noise: the warning is read again")
+        noisy.controller.tap()
+        check(noisy.engine.warnings.state("t1") == .partial
+              && noisy.recorder.reported("t1") == [.playback(complete: false, segment: 3, of: 3, warning: .partial)],
+              "noise, then the reread stopped: partial, reported")
     }
 
     static func warningSessionTermination() async {
@@ -905,6 +930,8 @@ extension VoiceSessionTests {
             check(rig.presented.last?.reply?.turn?.id == "t1"
                   && rig.recorder.deliveries.last?.delivery == .interrupted(segment: 2, of: 3, unheardWarning: true),
                   "\(label): the card's turn and its delivery stay intact")
+            check(rig.recorder.reported("t1") == [.playback(complete: false, segment: 3, of: 3, warning: .partial)],
+                  "\(label): the server is told partial; End itself reports nothing more")
         }
     }
 
@@ -955,5 +982,142 @@ extension VoiceSessionTests {
         check(rig.engine.warnings.state("t1") == .acknowledged && changes > 0, "acknowledged only by the action")
         rig.engine.resetWarnings()
         check(rig.engine.warnings.state("t1") == nil, "sign-out clears the states")
+    }
+
+    /// VC-4a: what the app reports, and the server's unresolved warnings restored after a restart.
+    static func warningReportsAndRestore() async {
+        // Playback to the end: played, then only the tap reports acknowledge (once).
+        let rig = Rig()
+        rig.submitter.answer = { _ in torqueReply() }
+        await rig.live()
+        await ask(rig, "what's the caliper bolt torque", presented: 1)
+        for _ in 0..<3 { rig.player.finish() }
+        check(rig.recorder.reported("t1") == [.playback(complete: true, segment: 3, of: 3, warning: .played)],
+              "played to the end: played, not acknowledged")
+        rig.engine.acknowledgeWarning("t1")
+        check(rig.engine.warnings.state("t1") == .acknowledged && !rig.recorder.reported("t1").contains(.acknowledge),
+              "the tap, once the server saved it: acknowledged; the coordinator sent it, playback reports never do")
+
+        // A warning shown on screen, its readout not yet at the warning: the tap acknowledges it from generated.
+        let shown = Rig()
+        shown.submitter.answer = { _ in torqueReply() }
+        await shown.live()
+        await ask(shown, "what's the caliper bolt torque", presented: 1)
+        check(shown.engine.warnings.state("t1") == .generated, "shown, not yet read")
+        shown.engine.acknowledgeWarning("t1")
+        check(shown.engine.warnings.state("t1") == .acknowledged, "acknowledged from generated by the tap")
+        for _ in 0..<3 { shown.player.finish() }
+        check(shown.engine.warnings.state("t1") == .acknowledged
+              && !shown.recorder.reports.contains { $0.report == .acknowledge
+                || $0.report == .playback(complete: true, segment: 3, of: 3, warning: .acknowledged) },
+              "playback after it never changes or reports acknowledged")
+
+        // The notice heard in full is reported; a reply without a warning reports its playback with no warning.
+        let noticed = Rig()
+        noticed.engine.warningContext = { WarningContext(vehicle: "v1") }
+        noticed.submitter.answer = { _ in torqueReply() }
+        await noticed.live()
+        await ask(noticed, "what's the caliper bolt torque", presented: 1)
+        atWarning(noticed)
+        noticed.controller.tap()
+        noticed.submitter.answer = { _ in voiced(id: "t2", ["Simulated data. Coolant: SimMotors long-life."], key: "k2") }
+        await ask(noticed, "what coolant does it take", presented: 2)
+        noticed.player.finish()  // the notice, heard in full
+        noticed.player.finish()  // the guidance
+        check(noticed.recorder.reported("t1").last == .notice, "the notice heard in full is reported")
+        check(noticed.recorder.reported("t2") == [.playback(complete: true, segment: 1, of: 1, warning: nil)],
+              "a reply without a warning: its playback only")
+
+        // After a restart: the server's unresolved warning, restored. The notice comes before guidance about the same
+        // vehicle, not another; a warning whose notice was already heard is not noticed again.
+        for (label, vehicle, alreadyNoticed) in [("same vehicle", "v1", false), ("different vehicle", "v2", false),
+                                                 ("notice already heard", "v1", true)] {
+            let fresh = Rig()
+            fresh.engine.warningContext = { WarningContext(vehicle: vehicle) }
+            fresh.engine.restoreWarnings([RestoredWarning(turnID: "t0", context: WarningContext(vehicle: "v1"),
+                                                          noticed: alreadyNoticed)])
+            check(fresh.engine.warnings.state("t0") == .partial, "\(label): restored as partial")
+            fresh.submitter.answer = { _ in voiced(id: "t2", ["Simulated data. Coolant: SimMotors long-life."], key: "k2") }
+            await fresh.live()
+            await ask(fresh, "what coolant does it take", presented: 1)
+            let noticeFirst = fresh.player.spoken.last == .phrase(.unheardWarning)
+            check(noticeFirst == (vehicle == "v1" && !alreadyNoticed), "\(label): the notice only where it is owed")
+            if noticeFirst {
+                fresh.player.finish()
+                check(fresh.recorder.reported("t0") == [.notice], "\(label): the notice reported once heard")
+            }
+            fresh.engine.acknowledgeWarning("t0")
+            check(fresh.engine.warnings.state("t0") == .acknowledged, "\(label): a restored warning is acknowledged by the tap")
+        }
+
+        // A lost report: the app killed mid-readout (or the report 429 or 5xx). The server returns the warning as
+        // generated on an ended session; after the restart the notice comes before guidance on that vehicle, also
+        // after switching A → B → A (a new snapshot of A), and never on B.
+        for (label, vehicles) in [("same vehicle", ["A"]), ("other vehicle", ["B"]), ("A, B, then A again", ["B", "A"])] {
+            let fresh = Rig()
+            var current = vehicles[0]
+            fresh.engine.warningContext = { WarningContext(vehicle: current) }
+            fresh.engine.restoreWarnings([RestoredWarning(turnID: "t0", context: WarningContext(vehicle: "A"),
+                                                          noticed: false, unconfirmed: true)])
+            fresh.submitter.answer = { _ in voiced(id: "t2", ["Simulated data. Coolant: SimMotors long-life."], key: "k2") }
+            await fresh.live()
+            await ask(fresh, "what coolant does it take", presented: 1)
+            check((fresh.player.spoken.last == .phrase(.unheardWarning)) == (vehicles.last == "A" && vehicles.count == 1),
+                  "\(label): first reply")
+            if vehicles.count > 1 {
+                fresh.player.finish()
+                current = vehicles[1]
+                fresh.submitter.answer = { _ in voiced(id: "t3", ["Simulated data. Oil: SimMotors 5W-30."], key: "k3") }
+                await ask(fresh, "and the oil", presented: 2)
+                check(fresh.player.spoken.last == .phrase(.unheardWarning), "\(label): the notice back on A")
+            }
+            check(fresh.engine.warnings.state("t0") == .generated && fresh.engine.warnings.unconfirmed("t0"),
+                  "\(label): unresolved, not confirmed as read")
+        }
+
+        // A state this app holds that is further on wins over a late restore.
+        var ledger = WarningLedger()
+        _ = ledger.acknowledge("t9", known: .played)
+        ledger.restore([RestoredWarning(turnID: "t9", context: WarningContext(vehicle: "v1"), noticed: false)])
+        check(ledger.state("t9") == .acknowledged, "a restore never moves a warning back")
+    }
+
+    /// VC-4a wire format: the report bodies, and session start's unresolved warnings.
+    static func serverContract() {
+        // Values compared as their JSON text: Linux bridges numbers to NSNumber, which is not equal to Int there.
+        func json(_ report: DeliveryReport) -> [String: AnyHashable] {
+            let data = try! JSONEncoder().encode(DeliveryBody(report))
+            let object = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+            return object.mapValues { value -> AnyHashable in
+                if let text = value as? String { return text }
+                if let number = Int("\(value)") { return number }
+                return "\(value)"
+            }
+        }
+        check(json(.playback(complete: false, segment: 2, of: 3, warning: .partial))
+              == ["kind": "playback", "delivery": "interrupted", "segment": 2, "segments": 3, "warning": "partial"],
+              "an interrupted playback")
+        check(json(.playback(complete: true, segment: 3, of: 3, warning: nil))
+              == ["kind": "playback", "delivery": "complete", "segment": 3, "segments": 3], "no warning: left out")
+        check(json(.playback(complete: true, segment: 3, of: 3, warning: .acknowledged))
+              == ["kind": "playback", "delivery": "complete", "segment": 3, "segments": 3],
+              "playback can never carry acknowledged")
+        check(json(.notice) == ["kind": "notice"] && json(.acknowledge) == ["kind": "acknowledge", "via": "tap"],
+              "the notice, and the tap")
+        check(VoiceSessionPath.delivery(turnID: "t1") == "/v1/turns/t1/delivery", "the route")
+
+        let start = #"{"session_id": "s1", "generation": 2, "policy": {"follow_up_window_s": 10, "idle_timeout_s": 300}, "speech_key": {"algorithm": "Ed25519", "key_id": "k", "public_key": "p"}, "unresolved_warnings": [{"turn_id": "t0", "state": "partial", "vehicle_id": "A", "vehicle_snapshot_id": "v1", "segment": 3, "noticed": false}, {"turn_id": "t9", "state": "generated", "vehicle_id": "A", "vehicle_snapshot_id": "v2", "segment": null, "noticed": true}]}"#
+        let decoded = try? JSONDecoder().decode(V1.VoiceSessionStart.self, from: Data(start.utf8))
+        check(decoded?.restored == [RestoredWarning(turnID: "t0", context: WarningContext(vehicle: "A"), noticed: false),
+                                    RestoredWarning(turnID: "t9", context: WarningContext(vehicle: "A"), noticed: true,
+                                                    unconfirmed: true)],
+              "session start's unresolved warnings, for the turn's vehicle (not its snapshot)")
+        let older = #"{"session_id": "s1", "generation": 2, "speech_key": {"algorithm": "Ed25519", "key_id": "k", "public_key": "p"}}"#
+        check((try? JSONDecoder().decode(V1.VoiceSessionStart.self, from: Data(older.utf8)))?.restored == [],
+              "an older server: nothing to restore")
+        let turn = #"{"id": "t1", "conversation_id": "c1", "created_at": "2026-12-20T10:00:00Z", "outcome": "answered", "text_available": true, "evidence": [], "simulated": true, "resolved_question": null, "delivery": {"playback": "interrupted", "segment": 2, "segments": 3, "warning": "partial", "noticed": false}}"#
+        let t = try? JSONDecoder().decode(V1.Turn.self, from: Data(turn.utf8))
+        check(t?.delivery?.playback == "interrupted" && t?.delivery?.warning.flatMap(WarningState.init(rawValue:)) == .partial,
+              "a turn's recorded delivery (History reads it)")
     }
 }

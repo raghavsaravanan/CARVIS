@@ -181,8 +181,9 @@ private struct ConversationHistoryScreen: View {
             }
             ForEach(machine.turns) { turn in
                 HistoryTurnCard(turn: turn, feedback: model.feedbackMachine(for: turn),
-                                warning: assistant.warningState(turn.turn.id),
-                                acknowledge: { assistant.acknowledgeWarning(turn.turn.id) },
+                                warning: assistant.warningState(turn.turn),
+                                saveFailed: assistant.acknowledgeFailed.contains(turn.turn.id),
+                                acknowledge: { assistant.acknowledgeWarning(turn.turn) },
                                 report: { reporting = turn }, remove: { removing = turn },
                                 retryRemove: { Task { await model.removeFeedback(turn: turn) } })
             }
@@ -228,8 +229,9 @@ private struct ConversationHistoryScreen: View {
 private struct HistoryTurnCard: View {
     let turn: V1.HistoryTurn
     let feedback: FeedbackMachine
-    /// The warning state of a turn spoken in this app session (ADR-0013 §4); nil otherwise. In memory until VC-4.
+    /// The turn's warning state (ADR-0013 §4): the server's record (VC-4a), or this app's when it is further on.
     let warning: WarningState?
+    let saveFailed: Bool
     let acknowledge: () -> Void
     let report: () -> Void
     let remove: () -> Void
@@ -262,7 +264,7 @@ private struct HistoryTurnCard: View {
                 .font(CarvisFont.cardTitle)
                 .foregroundStyle(status == .answered ? CarvisColor.text : CarvisColor.warning)
             if let warning {
-                WarningStatusView(state: warning, showsDelivery: true, acknowledge: acknowledge)
+                WarningStatusView(state: warning, showsDelivery: true, saveFailed: saveFailed, acknowledge: acknowledge)
             }
             if let answer = t.answerText {
                 Text(verbatim: answer)

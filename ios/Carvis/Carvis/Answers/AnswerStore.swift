@@ -65,6 +65,12 @@ final class AnswerStore {
 
     // MARK: Spoken turns (ADR-0013, VC-1)
 
+    /// The confirmed vehicle: a warning's context (VC-4a), the same across its snapshots.
+    var confirmedVehicleID: String? {
+        guard let active = garage.active, let vehicle = garage.activeVehicle, active.vehicleID == vehicle.id else { return nil }
+        return active.vehicleID
+    }
+
     /// The confirmed snapshot a voice session is pinned to; nil sends the technician to Garage.
     var confirmedSnapshotID: String? {
         guard let active = garage.active, let vehicle = garage.activeVehicle, active.vehicleID == vehicle.id else { return nil }
@@ -98,6 +104,27 @@ final class AnswerStore {
         guard let current = voiceSession else { return }
         voiceSession = nil
         try? await session.client.endVoiceSession(sessionID: current.id)
+    }
+
+    /// The server's unresolved warnings at voice-session start (VC-4a), before the first reply of the session is spoken.
+    @ObservationIgnored var onRestoredWarnings: (([RestoredWarning]) -> Void)?
+
+    /// One report for the server's record of a spoken turn (VC-4a). Best effort: a lost report leaves the server's state
+    /// behind this app's (History shows the further one). Nothing of it is logged.
+    func reportDelivery(turnID: String, _ report: DeliveryReport) {
+        guard !voiceSessionsOff else { return }
+        let client = session.client
+        Task { try? await client.reportDelivery(turnID: turnID, report) }
+    }
+
+    /// The technician's tap on a warning, sent and awaited: true only when the server recorded it (VC-4a).
+    func acknowledge(turnID: String) async -> Bool {
+        do {
+            try await session.client.reportDelivery(turnID: turnID, .acknowledge)
+            return true
+        } catch {
+            return false
+        }
     }
 
     /// A spoken turn the voice session presented as current: kept with this screen's replies, oldest first.
@@ -151,6 +178,7 @@ final class AnswerStore {
                                             conversationID: conversationID,
                                             publicKey: SpeechKeyPolicy.key(bundled: bundled, served: served))
                 voiceSession = current
+                onRestoredWarnings?(start.restored)
             } catch V1.Failure.notFound {
                 voiceSessionsOff = true
                 guard let body = QuestionBody(transcript) else { return .problem(Self.sessionOver) }

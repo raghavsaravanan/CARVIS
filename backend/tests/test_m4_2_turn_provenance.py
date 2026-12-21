@@ -34,7 +34,7 @@ from tests.test_b7a2_decisions import PUBLISHER, REVIEWER, Brain
 from tests.test_b7a_knowledge import DOCUMENT, FRAGMENT, REVISION, RIGHTS
 from tests.test_b7d_scope import Shelf
 
-HEAD = "0019_account_deletion"
+HEAD = "0024_voice_sessions"  # history reads the delivery columns of 0024 (VC-4a)
 QUESTION = "lug nut torque for installation"
 CONDITIONS = ["With the vehicle on its wheels"]
 TABLE = "Wheel fastener torque"

@@ -17,6 +17,7 @@ import Foundation
 /// again from its segment's start, "repeat" and "continue" only on the server's unchanged evaluation (`Replay`), and each
 /// turn's warning state with the unheard-warning notice before the next technical reply in the same vehicle or job
 /// (`WarningLedger`). End is silent: the ledger outlives the session, so an unresolved warning is surfaced next time.
+/// Each state is reported for the server's turn record (`onReport`, VC-4a), which restores it after a restart.
 
 /// On-device speech recognition as the engine sees it. `start()` begins a fresh recognition (dropping any current
 /// one); results are cumulative within one recognition, and a final result closes it.
@@ -136,6 +137,8 @@ final class VoiceTurnEngine {
     var warningContext: (() -> WarningContext)?
     /// The warning states changed (a readout, a stop, the notice, an acknowledgement).
     var onWarnings: ((WarningLedger) -> Void)?
+    /// A report for the server's record of a spoken turn (VC-4a): its playback, the notice, an acknowledgement.
+    var onReport: ((_ turnID: String, _ report: DeliveryReport) -> Void)?
     /// Each turn's warning state; it outlives a session (End leaves a warning unresolved) until `resetWarnings`.
     private(set) var warnings = WarningLedger()
 
@@ -541,9 +544,19 @@ final class VoiceTurnEngine {
         }
     }
 
-    /// The technician acknowledged a turn's warning (a tap on the card): the only way to `acknowledged`.
-    func acknowledgeWarning(_ turnID: String) {
-        warnings.acknowledge(turnID)
+    /// The technician acknowledged a turn's warning (a tap on the card) and the server recorded it: the only way to
+    /// `acknowledged`. The caller sends the tap and calls this only after the server's 200, so the app never shows
+    /// acknowledged unless it was saved. `known`: the state the server holds for a turn this app did not read (History).
+    func acknowledgeWarning(_ turnID: String, known: WarningState? = nil) {
+        guard warnings.acknowledge(turnID, known: known) != nil else { return }
+        onWarnings?(warnings)
+    }
+
+    /// The server's unresolved warnings at session start (VC-4a): after a restart, the notice comes before the next
+    /// technical reply in the same context, as for a warning interrupted in this app session.
+    func restoreWarnings(_ restored: [RestoredWarning]) {
+        guard !restored.isEmpty else { return }
+        warnings.restore(restored)
         onWarnings?(warnings)
     }
 
@@ -589,7 +602,7 @@ final class VoiceTurnEngine {
             delivered { $0.complete() }
         }
         if part.source == .phrase(.unheardWarning), !p.surfacing.isEmpty {
-            warnings.surfaced(p.surfacing)  // heard in full
+            for turn in warnings.surfaced(p.surfacing) { onReport?(turn, .notice) }  // heard in full
             onWarnings?(warnings)
         }
         if p.part + 1 < p.parts.count {
@@ -636,7 +649,8 @@ final class VoiceTurnEngine {
         change(&current)
         readout = current
         if last?.verified.turnID == readoutTurn { last?.readout = current }
-        warnings.delivered(current, turnID: readoutTurn, context: readoutContext)
+        let report = warnings.delivered(current, turnID: readoutTurn, context: readoutContext)
+        if let report, let turn = readoutTurn { onReport?(turn, report) }
         onDelivery?(readoutTurn, current.delivery)
         onWarnings?(warnings)
     }

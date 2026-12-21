@@ -28,7 +28,7 @@ from tests.test_b4_migration import (add_turn, admin, app, archive, chain, ctx, 
 from tests.test_b6_history import headers, without_request_id
 from tests.test_b6_migration import made_up_citations, tenant_only_policies
 
-HEAD = "0017_feedback_comment"  # the feedback statements need the column of 0017 (M2 B8b)
+HEAD = "0024_voice_sessions"  # history reads the delivery columns of 0024 (VC-4a)
 KINDS = ("incorrect", "unhelpful", "missing")
 FINGERPRINT = "a" * 64
 TENANT = "workspace_id = ANY (nullif(current_setting('app.workspace_ids', true), '')::uuid[])"

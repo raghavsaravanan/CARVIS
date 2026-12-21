@@ -97,21 +97,48 @@ final class CarvisConversationCoordinator {
     /// went unheard (the card highlights it; ADR-0013 §4). Nil until its readout starts.
     private(set) var voiceDelivery: Readout.Delivery?
     /// Apple loop: each spoken turn's warning state (generated, partial, played, acknowledged), for the card and History.
-    /// In memory for this app session until VC-4 stores it on the turn record.
+    /// The server records each state on the turn (VC-4a) and returns the unresolved ones at session start.
     private(set) var warnings = WarningLedger()
 
     func warningState(_ turnID: String?) -> WarningState? { warnings.state(turnID) }
 
-    /// The technician's explicit acknowledgement of a turn's warning (a tap); playback never acknowledges.
-    func acknowledgeWarning(_ turnID: String) {
-        appleSession.engine.acknowledgeWarning(turnID)
+    /// A History turn's warning state: the server's record, or this app's when it is further on (a report in flight).
+    func warningState(_ turn: V1.Turn) -> WarningState? {
+        WarningState.latest(warnings.state(turn.id), turn.delivery?.warning.flatMap(WarningState.init(rawValue:)))
+    }
+
+    /// Turns whose acknowledgement the server did not record: "Couldn't save, try again".
+    private(set) var acknowledgeFailed: Set<String> = []
+    /// Restored as generated from an ended session: "Not confirmed as read aloud".
+    func warningUnconfirmed(_ turnID: String?) -> Bool { warnings.unconfirmed(turnID) }
+
+    /// The technician's explicit acknowledgement of a turn's warning (a tap); playback never acknowledges. Sent to the
+    /// server first: shown as acknowledged only once the server recorded it (VC-4a).
+    func acknowledgeWarning(_ turnID: String, known: WarningState? = nil) {
+        guard WarningState.latest(warnings.state(turnID), known)?.canAcknowledge == true, let answers else { return }
+        acknowledgeFailed.remove(turnID)
+        Task { [weak self] in
+            let saved = await answers.acknowledge(turnID: turnID)
+            guard let self else { return }
+            if saved { self.appleSession.engine.acknowledgeWarning(turnID, known: known) }
+            else { self.acknowledgeFailed.insert(turnID) }
+        }
+    }
+
+    /// The same from History, for a turn whose state the server holds.
+    func acknowledgeWarning(_ turn: V1.Turn) {
+        acknowledgeWarning(turn.id, known: turn.delivery?.warning.flatMap(WarningState.init(rawValue:)))
     }
     /// Why the current spoken turn got no answer, shown with it ("The reason is on screen").
     var voiceProblem: String? {
         if case .problem(let problem) = voiceExchange?.answer { problem.message } else { nil }
     }
     /// Typed questions of the signed-in workspace; with it the Call screen's voice uses the Apple loop. Set by the app root.
-    var answers: AnswerStore?
+    var answers: AnswerStore? {
+        didSet {
+            answers?.onRestoredWarnings = { [weak self] restored in self?.appleSession.engine.restoreWarnings(restored) }
+        }
+    }
 
     var voiceOn: Bool {
         didSet { UserDefaults.standard.set(voiceOn, forKey: Self.voiceKey) }
@@ -201,6 +228,7 @@ final class CarvisConversationCoordinator {
     private var transport: Transport = .vapi
     /// The confirmed snapshot the Apple session started on. A different one (a vehicle switch) closes the session.
     @ObservationIgnored private var voiceSnapshotID: String?
+    @ObservationIgnored private var voiceVehicleID: String?
     @ObservationIgnored private var metaAudioRoute: MetaGlassesAudioRoute?
     @ObservationIgnored private var phoneAudioRoute: PhoneAudioRoute?
     @ObservationIgnored private let cue = ThinkingCue()
@@ -268,9 +296,12 @@ final class CarvisConversationCoordinator {
             self.voiceDelivery = delivery
         }
         appleSession.engine.onWarnings = { [weak self] ledger in self?.warnings = ledger }
-        // A warning belongs to the session's pinned vehicle. The voice loop has no job binding yet, so `job` is nil.
+        // VC-4a: each state goes to the server's record of the turn; the unresolved ones come back at session start.
+        appleSession.engine.onReport = { [weak self] turnID, report in self?.answers?.reportDelivery(turnID: turnID, report) }
+        // A warning belongs to the session's vehicle (any snapshot of it: each confirmation makes a new one). The voice
+        // loop has no job binding yet, so `job` is nil.
         appleSession.engine.warningContext = { [weak self] in
-            WarningContext(vehicle: self?.voiceSnapshotID ?? self?.answers?.confirmedSnapshotID, job: nil)
+            WarningContext(vehicle: self?.voiceVehicleID ?? self?.answers?.confirmedVehicleID, job: nil)
         }
         appleSession.engine.isVehicleCurrent = { [weak self] in
             guard let self, let pinned = self.voiceSnapshotID else { return false }
@@ -435,6 +466,7 @@ final class CarvisConversationCoordinator {
         earlyWake = nil
         speech.stop()
         voiceSnapshotID = snapshot
+        voiceVehicleID = answers.confirmedVehicleID
         voiceExchange = nil
         voiceDelivery = nil
         phoneOutcome = .idle
@@ -478,6 +510,7 @@ final class CarvisConversationCoordinator {
                     voiceDelivery = nil
                 }
                 voiceSnapshotID = nil
+                voiceVehicleID = nil
                 transport = .vapi
                 Task { [answers] in await answers?.endVoiceSession() }
             }

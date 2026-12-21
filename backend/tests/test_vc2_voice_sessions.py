@@ -27,7 +27,7 @@ from tests.test_b6_history import headers
 from tests.test_m4_5_typed_question import LABEL, TORQUE, as_a, conversation, turns, typed, world  # noqa: F401
 from voice import audit, spoken, tickets
 
-HEAD = "0020_profile_name"  # the typed path's head (test_m4_5_typed_question)
+HEAD = "0024_voice_sessions"  # voice_sessions and the delivery columns of 0024 (VC-4a)
 
 
 @pytest.fixture

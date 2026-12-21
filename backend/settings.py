@@ -36,7 +36,8 @@ shows; any other value refuses boot in every environment, so a mistyped pin neve
 alone activates nothing that is live: the Brain answers only on version 2 of ``/vapi-tool``, which needs B5e.
 
 VC-2 adds ``CARVIS_VOICE_SESSIONS``, ``on`` or ``off`` (the default): whether the voice-session routes of ADR-0013 exist
-(``/v1/conversations/{id}/voice-sessions``, ``/v1/voice-sessions/{id}/utterances`` and ``/end``). Off, they answer 404.
+(``/v1/conversations/{id}/voice-sessions``, ``/v1/voice-sessions/{id}/utterances`` and ``/end``; VC-4a adds
+``/v1/turns/{id}/delivery``). Off, they answer 404.
 Any other value refuses boot outside local and means ``off`` in local. It contacts no provider: the routes use the fixture
 intent model and the typed-question transaction.
 

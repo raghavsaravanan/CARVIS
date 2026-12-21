@@ -291,7 +291,15 @@ End is silent and keeps the card; an unresolved warning is surfaced with the rev
 answer has a warning you haven't heard. It's on screen.") before the next technical reply for the
 same vehicle, in this or a later session of the app, unless that reply reads the warning. A stop
 during the notice owes it again and records the readout queued after it as not read to the end. The
-states are in memory until VC-4 stores them on the turn record; sign-out clears them. "Repeat" and "continue" send the stored
+server records each state on the turn (VC-4a): the app reports every stopped or finished readout, the
+notice heard in full and the acknowledgement tap with `POST /v1/turns/{id}/delivery` (readout reports
+best effort, nothing logged; the tap is awaited and shown as acknowledged only once the server saved
+it, else "Couldn't save, try again"; any unacknowledged warning can be tapped), and session start
+returns the unresolved warnings (partial, or generated on a session that is over: a lost report fails
+closed), which the ledger restores, so after a restart the notice still comes before guidance for the
+same vehicle (by vehicle ID, whatever snapshot confirms it now; plus the job once one is bound) and
+not for another. History shows the server's state ("Not read to the end" for partial, "Not confirmed
+as read aloud" for generated; acknowledged or not), or the app's own when it is further on. Sign-out clears the app's copy. "Repeat" and "continue" send the stored
 utterance again with its own key: an unchanged evaluation is read from the start or from the stopped
 segment (or an earlier unheard warning), a refusal is read in full, and a different answer is never
 read (case 29). Pure and fake-driven checks are in the same two test files (signatures are a test

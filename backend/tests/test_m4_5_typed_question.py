@@ -28,7 +28,7 @@ from tests.test_b6_history import headers
 from tests.test_b7a2_decisions import PUBLISHER, REVIEWER, Brain
 from tests.test_b7d_scope import Shelf
 
-HEAD = "0020_profile_name"
+HEAD = "0024_voice_sessions"  # the answer reads the delivery columns of 0024 (VC-4a)
 LABEL = "Simulated data. "
 TORQUE = "lug nut torque for installation"
 

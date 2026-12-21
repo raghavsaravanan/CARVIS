@@ -115,12 +115,14 @@ DEMONSTRATION_LIMIT = ErrorCode("demonstration_limit", 409, False,
 INVITATION_UNAVAILABLE = ErrorCode("invitation_unavailable", 409, False,
                                    "This invitation can no longer be used. Ask for a new one.")
 ALREADY_MEMBER = ErrorCode("already_member", 409, False, "You are already a member of this shop.")
+WARNING_TRANSITION = ErrorCode("warning_transition", 409, False,  # VC-4a
+                               "The warning's state cannot change this way.")
 DOMAIN_CODES = (VIN_INVALID, VEHICLE_VIN_EXISTS, VEHICLE_ARCHIVED_VIN, VEHICLE_ARCHIVED, VEHICLE_NOT_ARCHIVED,
                 VEHICLE_VERSION_CONFLICT, IDEMPOTENCY_KEY_REUSED, DECODER_UNAVAILABLE, FEEDBACK_EXISTS,
                 SNAPSHOT_STALE, CONVERSATION_CONFLICT, CONVERSATION_ENDED, STALE_GENERATION, BIND_CONFLICT,
                 BIND_UNVERIFIED, FEEDBACK_COMMENT_DISABLED, SHOP_NEEDS_OWNER, ACCOUNT_DELETION_STARTED,
                 CALL_IN_PROGRESS, ANSWERS_UNAVAILABLE, JOB_VERSION_CONFLICT, JOB_STATE_CONFLICT, SNAPSHOT_MISMATCH,
-                ASSIGNEE_INVALID, DEMONSTRATION_LIMIT, INVITATION_UNAVAILABLE, ALREADY_MEMBER)
+                ASSIGNEE_INVALID, DEMONSTRATION_LIMIT, INVITATION_UNAVAILABLE, ALREADY_MEMBER, WARNING_TRANSITION)
 _BY_STATUS = {code.status: code for code in CODES}
 
 # Reason codes are for logs only, never for the response body.
@@ -159,7 +161,9 @@ REASONS = ("v1_not_started", "auth_unconfigured", "database_unconfigured", "miss
            # VC-2
            "voice_sessions_off", "session_not_found", "utterance_rate_limited",
            # VC-3
-           "speech_key_missing")
+           "speech_key_missing",
+           # VC-4a
+           "warning_transition")
 register_values("reason", REASONS)
 
 

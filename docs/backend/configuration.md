@@ -269,12 +269,16 @@ about 30,000 records by the 4 MB size of an update.
 ## Voice sessions (VC-2, ADR-0013)
 
 - `CARVIS_VOICE_SESSIONS`: `off` (default) or `on`: whether the voice-session routes exist
-  (`POST /v1/conversations/{id}/voice-sessions`, `POST /v1/voice-sessions/{id}/utterances` and `/end`; see
+  (`POST /v1/conversations/{id}/voice-sessions`, `POST /v1/voice-sessions/{id}/utterances` and `/end`, and
+  `POST /v1/turns/{id}/delivery` since VC-4a; see
   [05](../architecture/05-api-v1.md)). While it is `off` they answer 404. Any other value refuses boot outside `local`
   and means `off` in `local`. It contacts no provider: utterances are classified by the fixture intent model and
   technical ones run the typed-question transaction, so answers still need `CARVIS_BRAIN_PIN` and a synthetic
-  workspace. Turning it off is the rollback ([16](../architecture/16-voice-migration.md) §6). Keep it `off` anywhere
-  real until VC-4 stores the routing audit events in `carvis.audit_events` (until then they are log lines only).
+  workspace. Turning it off is the rollback ([16](../architecture/16-voice-migration.md) §6). Since VC-4a (migration
+  `0024_voice_sessions`, which `on` needs) every routing audit event is stored in `carvis.audit_events` without text,
+  so the audit no longer requires it `off` outside `local`; it stays `off` by default, and turning it on anywhere real
+  remains the owner's decision (no provider, device or paid service is involved). Turning it off leaves the stored
+  sessions to End and the retention purge, and the recorded warning states on their turns.
 - `CARVIS_SPEECH_SIGNING_KEY`: a secret (VC-3, ADR-0013 M6). The Ed25519 private key that signs speech tickets, as the
   base64 (standard or URL alphabet, padding optional) of its 32-byte seed; generate one with
   `python -c "import base64, os; print(base64.b64encode(os.urandom(32)).decode())"`. The public half and its key id go

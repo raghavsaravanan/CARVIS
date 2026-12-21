@@ -33,7 +33,7 @@ PASSWORD = "b1-scratch-Pw-7731"
 # These tests cover the B1 revisions; they migrate to the B1 head explicitly so later revisions
 # (tested in test_b2a_*.py) do not change what they assert.
 B1_HEAD = "0002_roles"
-SHIPPED_HEAD = "0023_fixture_jobs"
+SHIPPED_HEAD = "0024_voice_sessions"
 
 
 # --- History (no database) ----------------------------------------------------------------------

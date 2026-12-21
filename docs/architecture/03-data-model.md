@@ -65,7 +65,7 @@ erDiagram
 | `webhook_events` | `workspace_id`, `call_id` (composite FK `(workspace_id, call_id)` to `calls`; B5 resolves `vapi_call_id` to it before writing), `event_key`, `(call_id, event_key)` UNIQUE, `response` jsonb (the stored structured result returned for a duplicate on the current call, a technical answer only after a new evaluation, [13](13-evidence-protocol.md) §5; replacing `response_hash`; the B4 store refuses an exact, case-insensitive denylist of vehicle-bearing keys (`vehicle`, `vehicle_summary`, `vehicle_on_file`, `confirmed_vehicle`, `vehicle_model`, `memory`, `config`, `vin`) at any depth and JSON encoded inside a string; other keys and free text are not inspected, so B5 must build stored results from an allowlist), `received_at` (B4) | Deleted after 14 days (336 hours) by the retention purge (B8b; ADR-0009) |
 | `idempotency_keys` | B4 (`0006`): `workspace_id`, `user_id`, `operation`, `key` (the client's text), `fingerprint`, `status_code`, `response` (a stored 2xx body, which may hold a VIN), `created_at`; no ID | Deleted after 24 hours by the retention purge (B8b; the contract's minimum, [05](05-api-v1.md)); deleting feedback deletes its key at once |
 | `jobs` | `kind`, `status`, `attempts`, `next_run_at`, `workspace_id` NULL for maintenance, `payload`, `locked_by` | Purged 30 days after completion |
-| `audit_events` | B8a: `created_at`, `workspace_id`, `actor_user_id`, `action` (a closed list: `call_bind_conflict`, `retention_purge`), `target_id`, `request_id`, `row_count`; a CHECK fixes which of them each action has. No free text and no JSON. No foreign keys: an event outlives what it names. The time and the actor are set by trigger, which also proves that a conflict names a call of the current user | **Append-only** (UPDATE, DELETE and TRUNCATE blocked by trigger for every role, and by grants); no runtime role can read it. Kept 1 year (D-4): deleting older events comes with the rest of B8. An account's purge leaves its events unchanged (they cannot be updated): `actor_user_id` then names only the emptied, pseudonymous user row (B8c) |
+| `audit_events` | B8a: `created_at`, `workspace_id`, `actor_user_id`, `action` (a closed list: `call_bind_conflict`, `retention_purge`, and `voice_routing` with its code columns since VC-4a, below), `target_id`, `request_id`, `row_count`; a CHECK fixes which of them each action has. No free text and no JSON. No foreign keys: an event outlives what it names. The time and the actor are set by trigger, which also proves that a conflict names a call of the current user | **Append-only** (UPDATE, DELETE and TRUNCATE blocked by trigger for every role, and by grants); no runtime role can read it. Kept 1 year (D-4): deleting older events comes with the rest of B8. An account's purge leaves its events unchanged (they cannot be updated): `actor_user_id` then names only the emptied, pseudonymous user row (B8c) |
 | `usage_events` | actor, workspace, action, target, request_id; no transcripts or PII payloads | Not created yet |
 
 ## Indexes
@@ -162,18 +162,37 @@ role), personal vehicles (archived too) and snapshots, the shop snapshots the ca
 calls (without `bind_nonce_hash`), turns, evidence references and feedback (with its comment while one is held), read as `carvis_app` under row-level
 security in one read-only snapshot. Not exported yet: shop work orders and observations (M4-8a; a later package). Not exported: a shop's vehicles, `webhook_events` and `idempotency_keys` (technical
 copies of calls, turns and requests that expire), and `audit_events` (no runtime role may read them). Rows in a workspace
-the caller no longer belongs to are not shown, as in history.
+the caller no longer belongs to are not shown, as in history. Each turn carries its `resolved_question` and its
+`delivery` (VC-4a); `voice_sessions` is not exported (keys and times of a live session, no record the user created).
 
-## Proposed for voice (accepted ADR-0013; not built)
+## Voice sessions and delivery (ADR-0013; VC-4a built, migration `0024_voice_sessions`)
 
-[ADR-0013](../decisions/0013-voice-conversation-architecture.md) (accepted 2026-12-20) adds, when built, in one class B
-migration (roadmap 15, VC-4):
-- `voice_sessions`: one row per voice session, keyed by its call generation, holding only enumerations and keys (last
-  resolved subject, pending clarification, pending action proposal, the last six turn summaries, follow-up window
-  state). Owner-only row-level security as for `turns`; deleted when the session ends and at most 24 hours after its
-  last activity; deleted with the account; never exported (it holds no record the user created);
-- `turns.resolved_question` (the standalone question the Brain answered; text under the 90-day rule of ADR-0009) and
-  `turns.delivery` (complete, or interrupted with the segment reached and whether a warning went unheard), both in the
-  export.
+[ADR-0013](../decisions/0013-voice-conversation-architecture.md) (accepted 2026-12-20) adds, in one class B migration
+(roadmap 15, VC-4a, `0024_voice_sessions`):
+- `voice_sessions`: one row per voice session, keyed by its call generation (`id` is the call's ID; composite FK
+  `(workspace_id, conversation_id, id)` to `calls`, ON DELETE CASCADE), with `user_id`, `conversation_id`,
+  `created_at` and `last_activity_at`: keys and times only. Owner-only, forced row-level security: the app reads,
+  touches (`last_activity_at` only) and deletes its user's own rows, and inserts one only for its user's own voice call
+  (no bind nonce, no Vapi call ID). Deleted at End and when the user starts another session; `carvis.purge_expired()`
+  deletes a row 23 hours after its last utterance (the hourly pass keeps it within 24 hours); deleted with the account
+  (with its call); never exported (it holds no record the user created). The session context columns (last resolved
+  subject, pending clarification, the last turn summaries, follow-up window state) come with the resolver in VC-4b;
+- `turns.resolved_question` (the standalone question the Brain answered, 1 to 2,000 characters; NULL until VC-4b
+  records one; text under the 90-day rule of ADR-0009, cleared by the purge with the other texts; in the export);
+- the turn's delivery and warning state (ADR-0013 §4 and its owner amendment): `delivery` (`complete` or `interrupted`),
+  `delivery_segment` (the segment reached, 1-based) and `delivery_segments` (the count; a CHECK fixes their shape for
+  each delivery), `warning` (`generated`, `partial`, `played`, `acknowledged`; NULL when the answer has none) and
+  `warning_noticed` (only while `partial`, or `generated` on a session that is over: the unheard-warning notice was heard
+  in full). The app updates only these
+  columns of its user's own turns (`turns_owner_delivery`), through `POST /v1/turns/{id}/delivery`; the trigger
+  `turns_warning_guard` admits only NULL → generated, generated → partial, played or acknowledged, partial → played or
+  acknowledged, played → acknowledged (acknowledged is final; only the API's explicit tap writes it), and refuses anything else with `turns_warning_transition`. Kept with
+  the turn; in the export as the turn's `delivery`;
+- `audit_events`: the action `voice_routing` (ADR-0013 M8) and its columns, codes and keys only: `turn_id`, `intent`,
+  `route`, `model`, `model_version`, `schema_result`, `grounding_result`, `guard_result`, `fallback`,
+  `inherited_slots` (slot names), `confidence_bucket`, `phrase` (a phrase ID), `outcome`, `elapsed_ms`. Every code
+  matches `^[a-z0-9_]{1,64}$`, so no text fits; the CHECK fixes which columns the action has. The app inserts one per
+  utterance (policy `audit_events_voice_insert`); the admit trigger sets the actor and proves the target is a call of
+  the current user and the turn one of that call. Append-only and unreadable to runtime roles, as before.
 
 The vehicle stays the conversation's confirmed snapshot; nothing here can name or change it.

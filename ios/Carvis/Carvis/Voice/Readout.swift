@@ -130,8 +130,8 @@ nonisolated enum Replay: Equatable, Sendable {
 
 /// Where a turn's warning stands (ADR-0013 §4, owner's rules of 2026-12-20). Acknowledged is set only by an explicit
 /// technician action (`WarningLedger.acknowledge`), never by playback: a warning read to the end is `played`, not
-/// acknowledged.
-nonisolated enum WarningState: Equatable, Sendable {
+/// acknowledged. The raw values are the server's (`turns.warning`, VC-4a), which records each state on the turn.
+nonisolated enum WarningState: String, Equatable, Sendable {
     /// In the answer; its readout has not reached it, or the answer was only shown.
     case generated
     /// The readout stopped before the warning was heard in full: "Not read to the end"; unresolved.
@@ -140,6 +140,51 @@ nonisolated enum WarningState: Equatable, Sendable {
     case played
     /// The technician acknowledged it (a tap on the card).
     case acknowledged
+
+    /// The order of the states: a warning only moves forward (partial may also become played).
+    var rank: Int {
+        switch self {
+        case .generated: 0
+        case .partial: 1
+        case .played: 2
+        case .acknowledged: 3
+        }
+    }
+
+    /// The later of two records of the same warning (this app's and the server's): states only move forward.
+    static func latest(_ a: WarningState?, _ b: WarningState?) -> WarningState? {
+        guard let a else { return b }
+        guard let b else { return a }
+        return a.rank >= b.rank ? a : b
+    }
+
+    /// Whether the technician can acknowledge it: any state but acknowledged. A warning shown on screen may be
+    /// acknowledged before a readout reached it; only the tap acknowledges, never playback.
+    var canAcknowledge: Bool { self != .acknowledged }
+}
+
+/// What the app reports to the server about a spoken turn (`POST /v1/turns/{id}/delivery`, VC-4a). Playback never
+/// carries `acknowledged`; only `acknowledge`, the technician's tap, does.
+nonisolated enum DeliveryReport: Equatable, Sendable {
+    /// The readout completed, or stopped during `segment` (1-based) of `of`; `warning`: the warning's new state
+    /// (partial or played), nil when it has none or it did not change.
+    case playback(complete: Bool, segment: Int, of: Int, warning: WarningState?)
+    /// The unheard-warning notice was heard in full.
+    case notice
+    /// The technician tapped the card.
+    case acknowledge
+}
+
+/// An unresolved warning the server returned at session start (VC-4a): restored after a restart.
+nonisolated struct RestoredWarning: Equatable, Sendable {
+    let turnID: String
+    /// The turn's vehicle (and job, once bound): the same vehicle matches whatever snapshot confirms it now.
+    let context: WarningContext
+    /// The notice was already heard in full for this interruption.
+    let noticed: Bool
+    /// `generated` on a session that is over: no readout was confirmed (its report never reached the server). Treated
+    /// as unheard (fail closed), but labelled "Not confirmed as read aloud", not "Not read to the end".
+    var unconfirmed = false
 }
 
 /// The context a warning belongs to: the confirmed vehicle snapshot and, when there is one, the job.
@@ -160,7 +205,9 @@ nonisolated struct WarningContext: Equatable, Sendable {
 /// reviewed notice ("This answer has a warning you haven't heard. It's on screen.") is said once, before the next
 /// technical reply in the same vehicle or job context, unless that reply reads the warning itself. It is never said
 /// after End: the session ends silently and the warning stays unresolved, so the notice comes before the next guidance,
-/// in this or a later session of the app. Client-side until VC-4 stores it on the turn record.
+/// in this or a later session of the app. The server records each state on the turn (VC-4a): `delivered`,
+/// `surfaced` and `acknowledge` return the report to send, and `restore` brings back the unresolved warnings after a
+/// restart.
 nonisolated struct WarningLedger: Equatable, Sendable {
     nonisolated struct Entry: Equatable, Sendable {
         var state: WarningState
@@ -169,6 +216,11 @@ nonisolated struct WarningLedger: Equatable, Sendable {
         var unheardAt: Int?
         /// The notice was said in full for the current interruption.
         var surfaced = false
+        /// Restored as generated from an earlier session: no readout was confirmed, so it is owed the notice like partial.
+        var unconfirmed = false
+
+        /// Unresolved: owed the notice until it is heard (partial, or generated and never confirmed as read).
+        var unresolved: Bool { state == .partial || (state == .generated && unconfirmed) }
     }
 
     private(set) var entries: [String: Entry] = [:]
@@ -176,10 +228,22 @@ nonisolated struct WarningLedger: Equatable, Sendable {
     func state(_ turnID: String?) -> WarningState? { turnID.flatMap { entries[$0]?.state } }
 
     /// A readout of `turnID` started, stopped or finished. Only turns with a warning are kept. Never sets
-    /// `acknowledged`, and never moves a warning back from `played` or `acknowledged`.
-    mutating func delivered(_ readout: Readout, turnID: String?, context: WarningContext) {
-        guard let turnID, readout.segments.contains(where: { $0.kind.isWarning }) else { return }
-        var entry = entries[turnID] ?? Entry(state: .generated, context: context)
+    /// `acknowledged`, and never moves a warning back from `played` or `acknowledged`. Returns the report for the
+    /// server once the readout stopped or completed (nil while reading, and for a turn-less refusal).
+    @discardableResult
+    mutating func delivered(_ readout: Readout, turnID: String?, context: WarningContext) -> DeliveryReport? {
+        guard let turnID else { return nil }
+        let report: (Bool, Int, Int)?
+        switch readout.delivery {
+        case .reading: report = nil
+        case .complete: report = (true, readout.segments.count, readout.segments.count)
+        case .interrupted(let segment, let of, _): report = (false, segment + 1, of)
+        }
+        guard readout.segments.contains(where: { $0.kind.isWarning }) else {
+            return report.map { .playback(complete: $0.0, segment: $0.1, of: $0.2, warning: nil) }
+        }
+        let before = entries[turnID]
+        var entry = before ?? Entry(state: .generated, context: context)
         switch readout.delivery {
         case .reading:
             break
@@ -197,26 +261,59 @@ nonisolated struct WarningLedger: Equatable, Sendable {
             }
         }
         entries[turnID] = entry
+        // The warning's state is sent when this readout changed it, or interrupted it again (the notice is owed again).
+        let changed = entry.state != before?.state || (entry.state == .partial && before?.surfaced == true
+                                                        && !entry.surfaced)
+        let warning = changed && (entry.state == .partial || entry.state == .played) ? entry.state : nil
+        return report.map { .playback(complete: $0.0, segment: $0.1, of: $0.2, warning: warning) }
     }
 
-    /// The technician's explicit acknowledgement (a tap): the only way to `acknowledged`.
-    mutating func acknowledge(_ turnID: String) {
-        entries[turnID]?.state = .acknowledged
+    /// The technician's explicit acknowledgement (a tap): the only way to `acknowledged`. Also for a turn this app did
+    /// not read (History), whose state the server holds: `known` is that state. Nil when there is nothing to acknowledge
+    /// (no warning known, or already acknowledged). Call it only once the server recorded the tap.
+    @discardableResult
+    mutating func acknowledge(_ turnID: String, known: WarningState? = nil) -> DeliveryReport? {
+        guard let state = WarningState.latest(entries[turnID]?.state, known), state.canAcknowledge else { return nil }
+        if entries[turnID] != nil { entries[turnID]?.state = .acknowledged }
+        else { entries[turnID] = Entry(state: .acknowledged, context: WarningContext()) }
+        return .acknowledge
     }
+
+    /// After a restart (session start, VC-4a): the server's unresolved warnings come back, partial or unconfirmed
+    /// generated, with whether the notice was already heard. A state this app holds that is further on wins. The notice
+    /// for each comes before the next technical reply in its context (`owed`), from the start of any reply (the unheard
+    /// segment is unknown).
+    mutating func restore(_ warnings: [RestoredWarning]) {
+        for warning in warnings {
+            let state: WarningState = warning.unconfirmed ? .generated : .partial
+            if let held = entries[warning.turnID], held.state.rank > state.rank
+                || (held.state == state && !warning.unconfirmed) { continue }
+            entries[warning.turnID] = Entry(state: state, context: warning.context, unheardAt: nil,
+                                            surfaced: warning.noticed, unconfirmed: warning.unconfirmed)
+        }
+    }
+
+    /// Restored as generated and never confirmed as read aloud (the card says so).
+    func unconfirmed(_ turnID: String?) -> Bool { turnID.flatMap { entries[$0]?.unconfirmed } ?? false }
 
     /// The unresolved warnings the notice must surface before a technical reply in `context` that reads `turn` from
     /// segment `start` (nil: nothing of a turn is read). A reply that reads a turn's unheard warning itself leaves it out.
     func owed(in context: WarningContext, reading turn: String?, from start: Int?) -> [String] {
         entries.compactMap { id, entry in
-            guard entry.state == .partial, !entry.surfaced, entry.context.matches(context) else { return nil }
+            guard entry.unresolved, !entry.surfaced, entry.context.matches(context) else { return nil }
             if let turn, id == turn, let start, let unheardAt = entry.unheardAt, start <= unheardAt { return nil }
             return id
         }.sorted()
     }
 
     /// The notice was heard in full for these turns. They stay unresolved (not acknowledged), but are not noticed again
-    /// until another interruption.
-    mutating func surfaced(_ turnIDs: [String]) {
-        for id in turnIDs { entries[id]?.surfaced = true }
+    /// until another interruption. Returns the turns to report (`notice`).
+    @discardableResult
+    mutating func surfaced(_ turnIDs: [String]) -> [String] {
+        turnIDs.filter { id in
+            guard entries[id]?.unresolved == true else { return false }
+            entries[id]?.surfaced = true
+            return true
+        }
     }
 }

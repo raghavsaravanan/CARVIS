@@ -26,15 +26,16 @@ from tests.test_b4_migration import (admin, app, chain, login, people, refused, 
 from tests.test_b6_history import headers
 from tests.test_b6b_feedback import code, delete, keyed, path, reports, slots, turns
 
-HEAD = "0017_feedback_comment"
+HEAD = "0024_voice_sessions"  # the app's reads need the delivery columns of 0024 (VC-4a)
+PURGE_HEAD = "0017_feedback_comment"  # test 17 checks the maintenance role's reach as 0017 left it (0019 widens it)
 PURGE = "SELECT carvis.purge_expired()"
 EVENTS = "SELECT row_count FROM carvis.audit_events ORDER BY id"
 WORDS = "Zebrafish torque looked wrong"
 
 
 @pytest.fixture
-def head(scratch, migrator):
-    ok(run_alembic(migrator, "upgrade", HEAD))
+def head(scratch, migrator, request):
+    ok(run_alembic(migrator, "upgrade", PURGE_HEAD if "one_call" in request.fixturenames else HEAD))
     return migrator
 
 

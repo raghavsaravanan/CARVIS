@@ -51,7 +51,9 @@ struct CallView: View {
                             ReadoutNotice()
                         }
                         if let turnID = reply.turn?.id, let warning = assistant.warningState(turnID) {
-                            WarningStatusView(state: warning) { assistant.acknowledgeWarning(turnID) }
+                            WarningStatusView(state: warning, saveFailed: assistant.acknowledgeFailed.contains(turnID)) {
+                                assistant.acknowledgeWarning(turnID)
+                            }
                         }
                         ReplyCard(reply: reply)
                     }

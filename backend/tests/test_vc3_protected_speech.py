@@ -205,7 +205,8 @@ def test_which_segments_carry_values(text, values):
 def _turn(text: str, outcome="answered", turn_id=None) -> Turn:
     return Turn(id=turn_id or uuid.uuid4(), conversation_id=uuid.uuid4(), created_at="2026-12-20T10:00:00Z",
                 outcome=outcome, refusal_reason=None if outcome == "answered" else "unsupported", question_text="q",
-                answer_text=text, text_available=True, evidence=[], feedback=None, simulated=True)
+                answer_text=text, text_available=True, evidence=[], feedback=None, simulated=True,
+                resolved_question=None, delivery=None)
 
 
 def _answered(compiled: words.Compiled, *, status="answered", turn: Turn | None | bool = True) -> TypedAnswer:
