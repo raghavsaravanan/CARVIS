@@ -92,6 +92,9 @@ final class AnswerStore {
 
     /// Ends the server's voice session, if one was started (End, sign-out, a vehicle switch, an interruption).
     func endVoiceSession() async {
+        // The next voice session asks the server again: voice sessions may have been turned on meanwhile (one 404 per
+        // session at most while they are off).
+        voiceSessionsOff = false
         guard let current = voiceSession else { return }
         voiceSession = nil
         try? await session.client.endVoiceSession(sessionID: current.id)
@@ -114,7 +117,8 @@ final class AnswerStore {
     }
 
     @ObservationIgnored private var voiceSession: VoiceSessionState?
-    /// The server answered session start with 404: its voice sessions are off; the typed path is used, shown only.
+    /// The server answered session start with 404: its voice sessions are off; the typed path is used, shown only, until
+    /// this voice session ends (`endVoiceSession`).
     @ObservationIgnored private var voiceSessionsOff = false
 
     private func spoken(_ transcript: String, key: String, snapshotID: String, again: Bool) async -> VoiceAnswer {

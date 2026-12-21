@@ -252,6 +252,12 @@ struct VoiceSessionTests {
         await protectedReadout()
         await duckedValueReadAgain()
         await repeatAndContinue()
+        await duckedFinalValue()
+        await stopDuringNotice()
+        await warningInterruption()
+        await warningBackgroundNoise()
+        await warningSessionTermination()
+        await warningResumption()
         print("VoiceSessionTests: \(checks) checks passed")
     }
 
@@ -767,5 +773,187 @@ extension VoiceSessionTests {
                       "\(label): never a different answer; it is on screen")
             }
         }
+    }
+
+    // MARK: B1: a duck over the last segment, which carries a value
+
+    static func duckedFinalValue() async {
+        let texts = ["Simulated data.", "The caliper bolt is ninety eight newton meters."]
+        for genuine in [false, true] {
+            let label = genuine ? "genuine" : "not genuine"
+            let rig = Rig()
+            rig.submitter.answer = { _ in voiced(id: "t1", texts, values: [false, true]) }
+            await rig.live()
+            await ask(rig, "what's the caliper bolt torque", presented: 1)
+            rig.player.finish()
+            check(rig.player.spoken.last?.text == texts[1], "\(label): the last segment, with a value")
+            rig.stt.say("hmm")
+            check(rig.engine.phase == .ducked, "\(label): ducked")
+            rig.player.finish()
+            check(rig.engine.phase == .ducked && rig.recorder.deliveries.last?.delivery == .reading,
+                  "\(label): heard only ducked, so not complete; waiting for the decision")
+            if genuine {
+                rig.stt.say("stop")
+                check(rig.recorder.deliveries.last?.delivery == .interrupted(segment: 1, of: 2, unheardWarning: false),
+                      "\(label): a stop interrupts at the value segment")
+            } else {
+                rig.clock.advance(1.5)
+                check(rig.player.spoken.map(\.text).suffix(2) == [texts[1], texts[1]] && rig.engine.phase == .speaking,
+                      "\(label): the value segment again from its start")
+                rig.player.finish()
+                check(rig.recorder.deliveries.last?.delivery == .complete && rig.engine.phase == .followUp,
+                      "\(label): then complete")
+            }
+        }
+    }
+
+    // MARK: B2: a stop during the unheard-warning notice
+
+    static func stopDuringNotice() async {
+        for warned in [true, false] {
+            let label = warned ? "next reply has a warning" : "next reply has none"
+            let rig = Rig()
+            rig.submitter.answer = { _ in torqueReply() }
+            await rig.live()
+            await ask(rig, "what's the caliper bolt torque", presented: 1)
+            rig.player.finish()
+            rig.controller.tap()
+            check(rig.recorder.deliveries.last?.delivery == .interrupted(segment: 1, of: 3, unheardWarning: true),
+                  "\(label): t1 stopped with its warning unheard")
+            rig.submitter.answer = { _ in
+                warned ? voiced(id: "t2", ["Simulated data.", "Warning: Let the coolant cool."], kinds: [.statement, .warning],
+                                key: "k2")
+                       : voiced(id: "t2", ["Simulated data. Coolant: SimMotors long-life."], key: "k2")
+            }
+            await ask(rig, "what coolant does it take", presented: 2)
+            check(rig.player.spoken.last == .phrase(.unheardWarning), "\(label): the notice first")
+            rig.controller.tap()
+            check(rig.recorder.deliveries.last?.turn == "t2"
+                  && rig.recorder.deliveries.last?.delivery == .interrupted(segment: 0, of: warned ? 2 : 1,
+                                                                             unheardWarning: warned),
+                  "\(label): the queued readout is recorded as not read to the end")
+            rig.submitter.answer = { _ in voiced(id: "t3", ["Simulated data. Fluid: SimMotors DOT 4."], key: "k3") }
+            await ask(rig, "what brake fluid", presented: 3)
+            check(rig.player.spoken.last == .phrase(.unheardWarning)
+                  && rig.player.spoken.filter { $0 == .phrase(.unheardWarning) }.count == 2,
+                  "\(label): the notice is owed again and said before t3")
+            rig.player.finish()
+            check(rig.player.spoken.last?.text == "Simulated data. Fluid: SimMotors DOT 4.", "\(label): then t3")
+        }
+    }
+
+    // MARK: Interrupted safety warnings (ADR-0013 §4 and the owner's rules of 2026-12-20)
+
+    /// Reaches the warning segment (the third) of `torqueReply`.
+    static func atWarning(_ rig: Rig) {
+        rig.player.finish()
+        rig.player.finish()
+        check(rig.player.spoken.last?.text == torque[2], "reading the warning")
+    }
+
+    static func warningInterruption() async {
+        for (label, stop) in [("tap", 0), ("barge-in", 1)] {
+            let rig = Rig()
+            rig.submitter.answer = { _ in torqueReply() }
+            await rig.live()
+            await ask(rig, "what's the caliper bolt torque", presented: 1)
+            check(rig.engine.warnings.state("t1") == .generated, "\(label): generated")
+            atWarning(rig)
+            if stop == 0 { rig.controller.tap() } else { rig.stt.say("stop") }
+            check(rig.engine.warnings.state("t1") == .partial, "\(label): mid-warning gives partial")
+            check(rig.recorder.deliveries.last?.delivery == .interrupted(segment: 2, of: 3, unheardWarning: true),
+                  "\(label): not read to the end")
+            rig.submitter.answer = { _ in voiced(id: "t2", ["Simulated data. Coolant: SimMotors long-life."], key: "k2") }
+            await ask(rig, "what coolant does it take", presented: 2)
+            check(rig.player.spoken.last == .phrase(.unheardWarning), "\(label): the notice is owed before guidance")
+        }
+    }
+
+    static func warningBackgroundNoise() async {
+        let rig = Rig()
+        rig.submitter.answer = { _ in torqueReply() }
+        await rig.live()
+        await ask(rig, "what's the caliper bolt torque", presented: 1)
+        atWarning(rig)
+        rig.stt.say("hmm")
+        rig.player.finish()
+        check(rig.engine.phase == .ducked && rig.engine.warnings.state("t1") == .generated,
+              "the warning was heard only ducked: not played yet")
+        rig.clock.advance(1.5)
+        check(rig.player.spoken.map(\.text).suffix(2) == [torque[2], torque[2]], "the ducked warning is read again")
+        rig.player.finish()
+        check(rig.engine.warnings.state("t1") == .played && rig.recorder.deliveries.last?.delivery == .complete,
+              "then played in full, and not acknowledged")
+    }
+
+    static func warningSessionTermination() async {
+        for (label, during) in [("End during the warning", true), ("End after an interrupted warning", false)] {
+            let rig = Rig()
+            rig.submitter.answer = { _ in torqueReply() }
+            await rig.live()
+            await ask(rig, "what's the caliper bolt torque", presented: 1)
+            atWarning(rig)
+            if !during { rig.controller.tap() }
+            let spoken = rig.player.spoken.count
+            rig.controller.end()
+            rig.controller.shutdown()
+            await until("\(label): shutdown") { rig.events.contains(.shutdownComplete) }
+            for _ in 0..<20 { await Task.yield() }
+            check(rig.player.spoken.count == spoken && !rig.player.spoken.contains(.phrase(.unheardWarning)),
+                  "\(label): no speech after End")
+            check(rig.engine.warnings.state("t1") == .partial, "\(label): the warning stays unresolved")
+            check(rig.presented.last?.reply?.turn?.id == "t1"
+                  && rig.recorder.deliveries.last?.delivery == .interrupted(segment: 2, of: 3, unheardWarning: true),
+                  "\(label): the card's turn and its delivery stay intact")
+        }
+    }
+
+    static func warningResumption() async {
+        for (label, vehicle) in [("same vehicle", "v1"), ("different vehicle", "v2")] {
+            let rig = Rig()
+            var context = WarningContext(vehicle: "v1")
+            rig.engine.warningContext = { context }
+            rig.submitter.answer = { _ in torqueReply() }
+            await rig.live()
+            await ask(rig, "what's the caliper bolt torque", presented: 1)
+            atWarning(rig)
+            rig.controller.tap()
+            rig.engine.close(.ended)
+            check(!rig.player.spoken.contains(.phrase(.unheardWarning)), "\(label): nothing said at End")
+            // A later session in the app.
+            context = WarningContext(vehicle: vehicle)
+            rig.engine.open()
+            rig.submitter.answer = { _ in voiced(id: "t2", ["Simulated data. Coolant: SimMotors long-life."], key: "k2") }
+            rig.stt.say("what coolant does it take")
+            rig.clock.advance(0.7)
+            await until("\(label): presented") { rig.presented.count == 2 && rig.engine.phase == .speaking }
+            if vehicle == "v1" {
+                check(rig.player.spoken.last == .phrase(.unheardWarning), "\(label): the notice before guidance")
+                rig.player.finish()
+                check(rig.player.spoken.last?.text == "Simulated data. Coolant: SimMotors long-life.",
+                      "\(label): then the guidance")
+            } else {
+                check(rig.player.spoken.last?.text == "Simulated data. Coolant: SimMotors long-life.",
+                      "\(label): no notice for another vehicle")
+            }
+            check(rig.engine.warnings.state("t1") == .partial, "\(label): still unresolved until acknowledged")
+            rig.engine.acknowledgeWarning("t1")
+            check(rig.engine.warnings.state("t1") == .acknowledged, "\(label): acknowledged by the explicit action")
+        }
+
+        // A fully played warning is not acknowledged until the explicit action.
+        let rig = Rig()
+        var changes = 0
+        rig.engine.onWarnings = { _ in changes += 1 }
+        rig.submitter.answer = { _ in torqueReply() }
+        await rig.live()
+        await ask(rig, "what's the caliper bolt torque", presented: 1)
+        for _ in 0..<3 { rig.player.finish() }
+        check(rig.engine.warnings.state("t1") == .played, "fully played")
+        check(rig.engine.warnings.state("t1") != .acknowledged, "fully played is not acknowledged")
+        rig.engine.acknowledgeWarning("t1")
+        check(rig.engine.warnings.state("t1") == .acknowledged && changes > 0, "acknowledged only by the action")
+        rig.engine.resetWarnings()
+        check(rig.engine.warnings.state("t1") == nil, "sign-out clears the states")
     }
 }

@@ -114,6 +114,22 @@ def test_every_refusal_has_its_segments(outcome):
     ("1000000", "one million"),
     ("1234567890123", "one two three four five six seven eight nine zero one two three"),
     ("a  b\n c", "a b c"),
+    # Symbols outside the first tables keep their meaning (review N2).
+    ("–40°C", "minus forty degrees Celsius"),
+    ("≤ 5 mm", "at most five millimeters"),
+    ("<5mm", "less than five millimeters"),
+    ("≥12V", "at least twelve volts"),
+    ("5 mm²", "five square millimeters"),
+    ("5mm²", "five square millimeters"),
+    ("1 1/2", "one and one half"),
+    ("1 1/2.", "one and one half."),
+    ("3/8 in", "three eighths in"),
+    ("3⁄4", "three quarters"),
+    ("25 Nm/18 ft-lb", "twenty five newton meters slash eighteen foot-pounds"),
+    ("10–20 Nm", "ten to twenty newton meters"),
+    ("10/20", "ten slash twenty"),
+    ("the one in the rear", "the one in the rear"),
+    ("x²", "X squared"),
     ("", ""),
 ])
 def test_spoken_form_golden(text, said):
@@ -127,7 +143,8 @@ def test_the_version_is_pinned():
 
 def _random_text(rng: random.Random) -> str:
     pieces = ["103", "-3.25", "+5", "±0.1", "1,250", "0.05", "25mm", "90°C", "P0420", "5W-30", "Step", "1:", "N·m", "%",
-              "Warning:", "the", "rotor", "minimum", "(12)", "007", "½", "²", "٣", "x", "m", "in", "A", "...", "-", "/"]
+              "Warning:", "the", "rotor", "minimum", "(12)", "007", "½", "²", "٣", "x", "m", "in", "A", "...", "-", "/",
+              "–40°C", "<5mm", "≤", "mm²", "1", "1/2", "3⁄8", "Nm/18", "10–20", "–", "—", "1/2/3", "x²"]
     return " ".join(rng.choice(pieces) + rng.choice(["", ".", ",", ":", "?"]) for _ in range(rng.randint(0, 12)))
 
 
@@ -162,6 +179,14 @@ def test_the_spoken_form_of_a_text_is_its_segments_spoken_forms_joined():
     ("I one two", "I one two"),
     ("front brake rotor minimum thickness", "front brake rotor minimum thickness"),
     ("P 0 4 2 0", "P0420"),
+    ("part number one two three four", "part number 1234"),
+    # Runs of number words that are not codes stay words (review N3).
+    ("steps one two three", "steps one two three"),
+    ("cylinders one two three four", "cylinders one two three four"),
+    ("torque the bolts one two three then four", "torque the bolts one two three then four"),
+    ("P one two", "P one two"),
+    ("A one two three four", "A one two three four"),
+    ("P zero four two zero one", "P zero four two zero one"),
 ])
 def test_normalize_heard(heard, normalized):
     assert spoken.normalize_heard(heard) == normalized

@@ -34,7 +34,7 @@ struct VoiceTurnTests {
         cryptoKitInterop()
         readoutRules()
         replayRule()
-        warningNotice()
+        warningLedger()
         claims()
         sources()
         print("VoiceTurnTests: \(checks) checks passed")
@@ -476,7 +476,10 @@ struct VoiceTurnTests {
         check(r.undock() == 1, "a duck over a value: that segment again from its start")
         check(r.undock() == nil && r.isReading, "undocked once; still reading")
         r.duck()
-        check(r.undock() == nil, "a duck over no value: carry on")
+        check(r.undock() == 2, "background noise over a warning: the warning again from its start")
+        r.reached(3)
+        r.duck()
+        check(r.undock() == nil, "a duck over neither a value nor a warning: carry on")
         r.reached(4)
         r.complete()
         check(r.delivery == .complete && !r.hasUnheardWarning, "complete")
@@ -503,6 +506,21 @@ struct VoiceTurnTests {
         r.reached(3)
         r.stop()
         check(r.resumeIndex == 3 && r.hasUnheardWarning, "a later caution is unheard")
+        // A duck over the last segment, which carries a value: not complete until duck-then-decide.
+        r = Readout(segments: s, start: 0)
+        r.reached(1)
+        r.duck()
+        check(r.pendingRestart == 1 && !r.complete() && r.isReading, "a ducked value segment holds completion")
+        check(r.undock() == 1 && r.pendingRestart == nil, "read again from its start")
+        check(r.complete() && r.delivery == .complete, "then complete")
+        r = Readout(segments: s)
+        r.reached(2)
+        r.duck()
+        check(r.pendingRestart == 2 && !r.complete(), "a ducked warning holds completion too")
+        r = Readout(segments: s)
+        r.reached(3)
+        r.duck()
+        check(r.pendingRestart == nil && r.complete(), "a duck over a plain condition does not hold completion")
         let noWarning = TestTickets.segments(["Simulated data.", "Torque is ninety eight newton meters."])
         r = Readout(segments: noWarning)
         r.reached(1)
@@ -543,41 +561,66 @@ struct VoiceTurnTests {
               "another turn's answer is never read as the repeat")
     }
 
-    // MARK: A10: the unheard-warning notice
+    // MARK: A10 and the owner's warning rules: states, the notice, acknowledgement
 
-    static func warningNotice() {
+    static func warningLedger() {
         let s = TestTickets.segments(["Simulated data.", "Torque is ninety eight newton meters.", "Warning: hot."],
                                      kinds: [.statement, .statement, .warning], values: [false, true, false])
+        let v1 = WarningContext(vehicle: "v1"), v2 = WarningContext(vehicle: "v2")
+        var ledger = WarningLedger()
         var r = Readout(segments: s)
+        ledger.delivered(r, turnID: "t1", context: v1)
+        check(ledger.state("t1") == .generated, "generated: in the answer, not yet reached")
         r.reached(1)
         r.stop()
-        var n = WarningNotice()
-        n.interrupted(r, turnID: "t1")
-        check(n.owed, "owed after a stop with a warning unheard")
-        check(n.before(readingTurn: nil, from: nil) && !n.owed, "said before the next phrase, once")
-        check(!n.before(readingTurn: "t2", from: 0), "not owed twice")
+        ledger.delivered(r, turnID: "t1", context: v1)
+        check(ledger.state("t1") == .partial, "interruption: partial")
+        check(ledger.owed(in: v1, reading: "t2", from: 0) == ["t1"], "owed before guidance for the same vehicle")
+        check(ledger.owed(in: v2, reading: "t2", from: 0).isEmpty, "not for another vehicle")
+        check(ledger.owed(in: WarningContext(vehicle: "v2", job: "j1"), reading: nil, from: nil).isEmpty,
+              "not for another vehicle and job")
+        check(ledger.owed(in: v1, reading: "t1", from: 0).isEmpty && ledger.owed(in: v1, reading: "t1", from: 2).isEmpty,
+              "a repeat, or a continue at the warning, reads it itself")
+        check(ledger.owed(in: WarningContext(), reading: nil, from: nil) == ["t1"], "an unknown context counts as the same")
+        ledger.surfaced(["t1"])
+        check(ledger.owed(in: v1, reading: "t2", from: 0).isEmpty && ledger.state("t1") == .partial,
+              "surfaced once; still unresolved, not acknowledged")
+        r.stop()
+        var again = Readout(segments: s, start: 1)
+        again.reached(1)
+        again.stop()
+        ledger.delivered(again, turnID: "t1", context: v1)
+        check(ledger.owed(in: v1, reading: "t2", from: 0) == ["t1"], "a new interruption owes the notice again")
 
-        n.interrupted(r, turnID: "t1")
-        check(n.before(readingTurn: "t2", from: 0), "said before another turn's readout")
-        n.interrupted(r, turnID: "t1")
-        check(!n.before(readingTurn: "t1", from: 0), "a repeat reads the warning: no notice")
-        n.interrupted(r, turnID: "t1")
-        check(!n.before(readingTurn: "t1", from: 2), "a continue that resumes at the warning: no notice")
-        n.interrupted(r, turnID: "t1")
-        n.reset()
-        check(!n.owed && !n.before(readingTurn: nil, from: nil), "the session closed: nothing more is said")
+        // Jobs: the same job matches across vehicles.
+        var jobs = WarningLedger()
+        jobs.delivered(r, turnID: "t5", context: WarningContext(vehicle: "v1", job: "j1"))
+        check(jobs.owed(in: WarningContext(vehicle: "v9", job: "j1"), reading: nil, from: nil) == ["t5"], "same job")
+        check(jobs.owed(in: WarningContext(vehicle: "v9", job: "j2"), reading: nil, from: nil).isEmpty, "other job")
 
+        // Played is not acknowledged; only the explicit action acknowledges.
         var heard = Readout(segments: s)
         heard.reached(2)
-        heard.complete()
-        n.interrupted(heard, turnID: "t1")
-        check(!n.owed, "a complete readout owes nothing")
+        check(heard.complete(), "read to the end")
+        ledger.delivered(heard, turnID: "t3", context: v1)
+        check(ledger.state("t3") == .played, "fully played")
+        check(ledger.state("t3") != .acknowledged, "never acknowledged by playback")
+        ledger.acknowledge("t3")
+        check(ledger.state("t3") == .acknowledged, "acknowledged only by the explicit action")
+        ledger.delivered(r, turnID: "t3", context: v1)
+        check(ledger.state("t3") == .acknowledged, "a later stop does not undo an acknowledgement")
+        ledger.acknowledge("t1")
+        check(ledger.state("t1") == .acknowledged && ledger.owed(in: v1, reading: nil, from: nil).isEmpty,
+              "an acknowledged warning is resolved")
+
+        // Turns without a warning are not tracked.
         let calm = TestTickets.segments(["Simulated data.", "Torque is ninety eight newton meters."], values: [false, true])
         var quiet = Readout(segments: calm)
         quiet.reached(1)
         quiet.stop()
-        n.interrupted(quiet, turnID: "t1")
-        check(!n.owed, "no warning unheard: no notice")
+        ledger.delivered(quiet, turnID: "t4", context: v1)
+        check(ledger.state("t4") == nil, "no warning: no state")
+        check(WarningContext(vehicle: "v1").matches(WarningContext(vehicle: "v1", job: "j9")), "same vehicle, any job")
     }
 
     // MARK: Shared engine claims

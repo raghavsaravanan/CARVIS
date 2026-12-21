@@ -158,6 +158,7 @@ private struct ConversationHistoryView: View {
 private struct ConversationHistoryScreen: View {
     let summary: V1.ConversationSummary
     let model: HistoryDetailModel
+    @Environment(CarvisConversationCoordinator.self) private var assistant
     @State private var reporting: V1.HistoryTurn?
     @State private var removing: V1.HistoryTurn?
 
@@ -180,6 +181,8 @@ private struct ConversationHistoryScreen: View {
             }
             ForEach(machine.turns) { turn in
                 HistoryTurnCard(turn: turn, feedback: model.feedbackMachine(for: turn),
+                                warning: assistant.warningState(turn.turn.id),
+                                acknowledge: { assistant.acknowledgeWarning(turn.turn.id) },
                                 report: { reporting = turn }, remove: { removing = turn },
                                 retryRemove: { Task { await model.removeFeedback(turn: turn) } })
             }
@@ -225,6 +228,9 @@ private struct ConversationHistoryScreen: View {
 private struct HistoryTurnCard: View {
     let turn: V1.HistoryTurn
     let feedback: FeedbackMachine
+    /// The warning state of a turn spoken in this app session (ADR-0013 §4); nil otherwise. In memory until VC-4.
+    let warning: WarningState?
+    let acknowledge: () -> Void
     let report: () -> Void
     let remove: () -> Void
     let retryRemove: () -> Void
@@ -255,6 +261,9 @@ private struct HistoryTurnCard: View {
             Text(heading(status))
                 .font(CarvisFont.cardTitle)
                 .foregroundStyle(status == .answered ? CarvisColor.text : CarvisColor.warning)
+            if let warning {
+                WarningStatusView(state: warning, showsDelivery: true, acknowledge: acknowledge)
+            }
             if let answer = t.answerText {
                 Text(verbatim: answer)
                     .font(CarvisFont.body)

@@ -13,9 +13,10 @@ import Foundation
 /// voice session's utterance route, or the typed-question transaction), which receives the finished turn's text.
 ///
 /// Protected speech (VC-3): a reply is spoken only from a verified speech ticket (`ApprovedSpeech`), one compiler
-/// segment at a time, so a readout is tracked by segment (`Readout`): duck then decide, a ducked value read again from
-/// its segment's start, "repeat" and "continue" only on the server's unchanged evaluation (`Replay`), and the
-/// unheard-warning notice before anything else is said (`WarningNotice`).
+/// segment at a time, so a readout is tracked by segment (`Readout`): duck then decide, a ducked value or warning read
+/// again from its segment's start, "repeat" and "continue" only on the server's unchanged evaluation (`Replay`), and each
+/// turn's warning state with the unheard-warning notice before the next technical reply in the same vehicle or job
+/// (`WarningLedger`). End is silent: the ledger outlives the session, so an unresolved warning is surfaced next time.
 
 /// On-device speech recognition as the engine sees it. `start()` begins a fresh recognition (dropping any current
 /// one); results are cumulative within one recognition, and a final result closes it.
@@ -131,6 +132,12 @@ final class VoiceTurnEngine {
     /// The delivery of a protected readout changed: complete, or interrupted with or without an unheard warning. The
     /// turn ID is the readout's (nil for a turn-less refusal).
     var onDelivery: ((_ turnID: String?, _ delivery: Readout.Delivery) -> Void)?
+    /// The vehicle and job the session's replies belong to (the pinned snapshot). Nil: unknown, which matches any.
+    var warningContext: (() -> WarningContext)?
+    /// The warning states changed (a readout, a stop, the notice, an acknowledgement).
+    var onWarnings: ((WarningLedger) -> Void)?
+    /// Each turn's warning state; it outlives a session (End leaves a warning unresolved) until `resetWarnings`.
+    private(set) var warnings = WarningLedger()
 
     private(set) var machine: VoiceTurnMachine
     private(set) var presented: VoiceExchange?
@@ -165,6 +172,8 @@ final class VoiceTurnEngine {
         var parts: [ApprovedSpeech]
         var part: Int
         var segment: Int
+        /// The turns whose unheard warning the leading notice surfaces.
+        var surfacing: [String] = []
     }
 
     /// The last protected readout, for "repeat" and "continue".
@@ -183,7 +192,7 @@ final class VoiceTurnEngine {
     private var readoutTurn: String?
     private var last: LastReadout?
     private var replays: [TurnTicket: Replay] = [:]
-    private var notice = WarningNotice()
+    private var readoutContext = WarningContext()
 
     init(config: VoiceSessionConfig = .initial, stt: any STTStream, player: any SpeechPlayer,
          earcons: any EarconPlayer, scheduler: any VoiceScheduler, submitter: any VoiceQuestionSubmitter) {
@@ -279,10 +288,14 @@ final class VoiceTurnEngine {
                 send(.speechFinished(id))
                 return
             }
-            // A10: the reviewed notice first, unless this reads the unheard warning itself.
+            // A10: before technical guidance in the same vehicle or job, the reviewed notice for any unresolved
+            // warning first, unless this reads that warning itself.
             let reads: String?? = speech.readsTurn
-            let first = notice.before(readingTurn: reads ?? nil, from: reads == nil ? nil : speech.start)
-            play(first ? [.phrase(.unheardWarning), speech] : [speech], id: id)
+            let owed = isGuidance(utterance)
+                ? warnings.owed(in: warningContext?() ?? WarningContext(), reading: reads ?? nil,
+                                from: reads == nil ? nil : speech.start)
+                : []
+            play(owed.isEmpty ? [speech] : [.phrase(.unheardWarning), speech], id: id, surfacing: owed)
         case .cancelSpeech:
             stopPlayback()
         case .duck(let on):
@@ -323,7 +336,6 @@ final class VoiceTurnEngine {
             answers = [:]
             replays = [:]
             last = nil
-            notice.reset()
             stt.stop()
             earcons.play(.end)
             onClosed?(reason)
@@ -512,10 +524,33 @@ final class VoiceTurnEngine {
 
     // MARK: Playback, one segment at a time
 
-    private func play(_ parts: [ApprovedSpeech], id: Int) {
+    private func play(_ parts: [ApprovedSpeech], id: Int, surfacing: [String] = []) {
         token += 1
-        playback = Playback(id: id, parts: parts, part: 0, segment: parts[0].start)
+        playback = Playback(id: id, parts: parts, part: 0, segment: parts[0].start, surfacing: surfacing)
         beginPart()
+    }
+
+    /// A reply to a technical question (an answer or refusal, read or only shown), as opposed to a conversational phrase,
+    /// a clarification or a failure.
+    private func isGuidance(_ utterance: VoiceUtterance) -> Bool {
+        guard case .reply(let ticket) = utterance, let presented, presented.ticket == ticket else { return false }
+        switch presented.answer {
+        case .reply: return true
+        case .spoken(let spoken): return spoken.kind == .answer
+        case .problem: return false
+        }
+    }
+
+    /// The technician acknowledged a turn's warning (a tap on the card): the only way to `acknowledged`.
+    func acknowledgeWarning(_ turnID: String) {
+        warnings.acknowledge(turnID)
+        onWarnings?(warnings)
+    }
+
+    /// Sign-out or a workspace change: the warning states belong to the signed-in user.
+    func resetWarnings() {
+        warnings = WarningLedger()
+        onWarnings?(warnings)
     }
 
     private func beginPart() {
@@ -524,7 +559,8 @@ final class VoiceTurnEngine {
         if let turn = part.readsTurn {
             readout = Readout(segments: part.segments, start: part.start)
             readoutTurn = turn
-            onDelivery?(turn, .reading)
+            readoutContext = warningContext?() ?? WarningContext()
+            delivered { _ in }
         }
         speakSegment()
     }
@@ -546,7 +582,16 @@ final class VoiceTurnEngine {
             speakSegment()
             return
         }
-        if part.readsTurn != nil { delivered { $0.complete() } }
+        if part.readsTurn != nil {
+            // ADR-0013 §4 step 2: a duck still overlaps a value segment, so it was heard only ducked, even if it is
+            // the last one. Hold here until the barge-in decision: `.onsetDismissed` reads it again, a stop interrupts.
+            if readout?.pendingRestart != nil { return }
+            delivered { $0.complete() }
+        }
+        if part.source == .phrase(.unheardWarning), !p.surfacing.isEmpty {
+            warnings.surfaced(p.surfacing)  // heard in full
+            onWarnings?(warnings)
+        }
         if p.part + 1 < p.parts.count {
             p.part += 1
             p.segment = p.parts[p.part].start
@@ -561,12 +606,29 @@ final class VoiceTurnEngine {
     /// Any stop: End, a tap, a genuine interruption. A readout still being read is interrupted there.
     private func stopPlayback() {
         token += 1
-        let wasReading = playback.map { $0.parts[$0.part].readsTurn != nil } ?? false
+        let stopped = playback
+        let wasReading = stopped.map { $0.parts[$0.part].readsTurn != nil } ?? false
         playback = nil
         player.cancel()
+        if let stopped, !wasReading {
+            stoppedBeforeReadout(stopped)
+            return
+        }
         guard wasReading, readout?.isReading == true else { return }
         delivered { $0.stop() }
-        if let readout { notice.interrupted(readout, turnID: readoutTurn) }
+    }
+
+    /// §4 steps 3–4: a stop during the unheard-warning notice. Its turns stay unsurfaced, so the notice is owed again,
+    /// and the readout queued after it is interrupted at its first segment, so it is recorded ("Not read to the end")
+    /// and can be continued.
+    private func stoppedBeforeReadout(_ stopped: Playback) {
+        guard stopped.parts[stopped.part].source == .phrase(.unheardWarning),
+              let queued = stopped.parts[(stopped.part + 1)...].first(where: { $0.readsTurn != nil }),
+              let turn = queued.readsTurn else { return }
+        readout = Readout(segments: queued.segments, start: queued.start)
+        readoutTurn = turn
+        readoutContext = warningContext?() ?? WarningContext()
+        delivered { $0.stop() }
     }
 
     private func delivered(_ change: (inout Readout) -> Void) {
@@ -574,7 +636,9 @@ final class VoiceTurnEngine {
         change(&current)
         readout = current
         if last?.verified.turnID == readoutTurn { last?.readout = current }
+        warnings.delivered(current, turnID: readoutTurn, context: readoutContext)
         onDelivery?(readoutTurn, current.delivery)
+        onWarnings?(warnings)
     }
 }
 

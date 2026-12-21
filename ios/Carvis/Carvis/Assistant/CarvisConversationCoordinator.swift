@@ -89,12 +89,23 @@ final class CarvisConversationCoordinator {
     /// Why the last conversation failed, shown until the next "Hey Carvis".
     private(set) var lastFailure: String?
     /// Apple loop: the spoken turn shown as current on the Call screen. Set only for a reply the session accepted
-    /// (never a late one, gate A13) and cleared when the session ends. The development voice speaks only this turn's
+    /// (never a late one, gate A13). It stays after End, so an interrupted warning stays on its card; a new session,
+    /// sign-out or a workspace change clears it. The development voice speaks only this turn's
     /// recorded text (`ApprovedSpeech`).
     private(set) var voiceExchange: VoiceExchange?
     /// Apple loop: how far the shown turn's protected readout got (VC-3): "Not read to the end", and whether a warning
     /// went unheard (the card highlights it; ADR-0013 §4). Nil until its readout starts.
     private(set) var voiceDelivery: Readout.Delivery?
+    /// Apple loop: each spoken turn's warning state (generated, partial, played, acknowledged), for the card and History.
+    /// In memory for this app session until VC-4 stores it on the turn record.
+    private(set) var warnings = WarningLedger()
+
+    func warningState(_ turnID: String?) -> WarningState? { warnings.state(turnID) }
+
+    /// The technician's explicit acknowledgement of a turn's warning (a tap); playback never acknowledges.
+    func acknowledgeWarning(_ turnID: String) {
+        appleSession.engine.acknowledgeWarning(turnID)
+    }
     /// Why the current spoken turn got no answer, shown with it ("The reason is on screen").
     var voiceProblem: String? {
         if case .problem(let problem) = voiceExchange?.answer { problem.message } else { nil }
@@ -255,6 +266,11 @@ final class CarvisConversationCoordinator {
         appleSession.engine.onDelivery = { [weak self] turnID, delivery in
             guard let self, turnID == self.voiceExchange?.reply?.turn?.id else { return }
             self.voiceDelivery = delivery
+        }
+        appleSession.engine.onWarnings = { [weak self] ledger in self?.warnings = ledger }
+        // A warning belongs to the session's pinned vehicle. The voice loop has no job binding yet, so `job` is nil.
+        appleSession.engine.warningContext = { [weak self] in
+            WarningContext(vehicle: self?.voiceSnapshotID ?? self?.answers?.confirmedSnapshotID, job: nil)
         }
         appleSession.engine.isVehicleCurrent = { [weak self] in
             guard let self, let pinned = self.voiceSnapshotID else { return false }
@@ -437,6 +453,7 @@ final class CarvisConversationCoordinator {
     func sessionEnded() {
         voiceExchange = nil
         voiceDelivery = nil
+        appleSession.engine.resetWarnings()
         guard isPhoneCallVisible else { return }
         endConversation()
     }
@@ -454,8 +471,12 @@ final class CarvisConversationCoordinator {
         case .routeLost(let reason): send(.routeLost(reason))
         case .shutdownComplete:
             if transport == .apple {
-                voiceExchange = nil
-                voiceDelivery = nil
+                // The card stays as it was: End is silent and an interrupted warning stays shown, unresolved. After a
+                // vehicle switch it is cleared (the warning keeps its state on its turn, in History).
+                if answers?.confirmedSnapshotID != voiceSnapshotID {
+                    voiceExchange = nil
+                    voiceDelivery = nil
+                }
                 voiceSnapshotID = nil
                 transport = .vapi
                 Task { [answers] in await answers?.endVoiceSession() }

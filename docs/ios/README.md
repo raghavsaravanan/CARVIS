@@ -275,17 +275,23 @@ echo cancellation, barge-in, routes, timings) needs the owner's iPhone:
 **Protected speech (ADR-0013, VC-3).** When the server has voice sessions on
 (`CARVIS_VOICE_SESSIONS`), `AnswerStore.askByVoice` starts a voice session and sends each turn as an
 utterance (`V1VoiceSessions.swift`); otherwise (404) it falls back to the typed route, whose reply is
-shown and only "It's on screen." is said. An answer or refusal is read only from a speech ticket that
-`SpeechTicketVerifier` accepts: an Ed25519 signature (CryptoKit, `SpeechCrypto.swift`) by the server's
+shown and only "It's on screen." is said, until that voice session ends (the next one asks again).
+An answer or refusal is read only from a speech ticket that `SpeechTicketVerifier` accepts: an Ed25519 signature (CryptoKit, `SpeechCrypto.swift`) by the server's
 key, for this user, session, generation and utterance, for the turn on screen, unexpired and not used
 before, over exactly the segments it reads. Debug builds trust the key served at session start; a
 Release build trusts only the base64url key in `Info.plist` `CarvisSpeechPublicKey` and reads nothing
 without it. Anything else is shown and "It's on screen." is said. The readout goes one compiler
-segment at a time (`Readout.swift`): a duck over a segment with a number, unit or code reads that
-segment again from its start; a stop records where it stopped, and the card says "Not read to the
-end" (with a warning label when a warning was not heard; the final look comes from Figma in VC-6);
-the reviewed notice "This answer has a warning you haven't heard. It's on screen." is said before the
-next thing CARVIS says, unless that reads the warning. "Repeat" and "continue" send the stored
+segment at a time (`Readout.swift`): a duck over a segment with a number, unit, code or warning
+reads that segment again from its start (the last segment too: the readout is not complete until
+that is decided); a stop records where it stopped, and the card says "Not read to the end". Each
+spoken turn with a warning has a state (`WarningLedger`): generated, partial, played or acknowledged.
+Only the card's "I've read the warning" tap acknowledges; a warning read to the end is played, not
+acknowledged. The card and History show the state (plain interim UI; VC-6 brings the Figma look).
+End is silent and keeps the card; an unresolved warning is surfaced with the reviewed notice ("This
+answer has a warning you haven't heard. It's on screen.") before the next technical reply for the
+same vehicle, in this or a later session of the app, unless that reply reads the warning. A stop
+during the notice owes it again and records the readout queued after it as not read to the end. The
+states are in memory until VC-4 stores them on the turn record; sign-out clears them. "Repeat" and "continue" send the stored
 utterance again with its own key: an unchanged evaluation is read from the start or from the stopped
 segment (or an earlier unheard warning), a refusal is read in full, and a different answer is never
 read (case 29). Pure and fake-driven checks are in the same two test files (signatures are a test

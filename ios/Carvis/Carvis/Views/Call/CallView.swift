@@ -47,8 +47,11 @@ struct CallView: View {
                 // verified ticket of this same turn (ADR-0013 M7). The full text stays when the readout was stopped.
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
-                        if case .interrupted(_, _, let unheardWarning) = assistant.voiceDelivery {
-                            ReadoutNotice(unheardWarning: unheardWarning)
+                        if case .interrupted = assistant.voiceDelivery {
+                            ReadoutNotice()
+                        }
+                        if let turnID = reply.turn?.id, let warning = assistant.warningState(turnID) {
+                            WarningStatusView(state: warning) { assistant.acknowledgeWarning(turnID) }
                         }
                         ReplyCard(reply: reply)
                     }
@@ -237,28 +240,18 @@ struct CallView: View {
     }
 }
 
-/// One of the three round-rect call controls on the voice surface (Mute, Audio, End call).
-/// "Not read to the end" over a readout that was stopped, and the unheard-warning highlight (ADR-0013 §4, A10). The
-/// redesigned call screen (VC-6) replaces this with the Figma treatment.
+/// "Not read to the end" over a readout that was stopped (ADR-0013 §4); the warning's own state is `WarningStatusView`.
+/// The redesigned call screen (VC-6) replaces this with the Figma treatment.
 private struct ReadoutNotice: View {
-    let unheardWarning: Bool
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Not read to the end")
-                .font(CarvisFont.detail)
-                .foregroundStyle(CarvisColor.muted)
-            if unheardWarning {
-                Label("This answer has a warning you haven't heard. Read it below.", systemImage: "exclamationmark.triangle.fill")
-                    .font(CarvisFont.detail)
-                    .foregroundStyle(CarvisColor.warning)
-            }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("carvisReadoutNotice")
+        Text("Not read to the end")
+            .font(CarvisFont.detail)
+            .foregroundStyle(CarvisColor.muted)
+            .accessibilityIdentifier("carvisReadoutNotice")
     }
 }
 
+/// One of the three round-rect call controls on the voice surface (Mute, Audio, End call).
 private struct CallControl: View {
     enum Kind { case plain, active, end }
     let title: String
