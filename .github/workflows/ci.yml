@@ -907,7 +907,10 @@ jobs:
             ios/Carvis/Carvis/Voice/EndOfTurn.swift \
             ios/Carvis/Carvis/Voice/VoiceTurnMachine.swift \
             ios/Carvis/Carvis/Voice/ApprovedSpeech.swift \
+            ios/Carvis/Carvis/Voice/Readout.swift \
+            ios/Carvis/Carvis/Voice/SpeechCrypto.swift \
             ios/Carvis/Carvis/Voice/AudioClaims.swift \
+            ios/Tests/Support/TestSpeech.swift \
             ios/Tests/VoiceTurnTests.swift \
             -o /tmp/carvis-voice-turn-tests
           /tmp/carvis-voice-turn-tests
@@ -920,11 +923,14 @@ jobs:
             ios/Carvis/Carvis/Voice/EndOfTurn.swift \
             ios/Carvis/Carvis/Voice/VoiceTurnMachine.swift \
             ios/Carvis/Carvis/Voice/ApprovedSpeech.swift \
+            ios/Carvis/Carvis/Voice/Readout.swift \
             ios/Carvis/Carvis/Voice/VoiceTurnEngine.swift \
             ios/Carvis/Carvis/Glasses/WakePhraseMatcher.swift \
             ios/Carvis/Carvis/Backend/V1/V1Contract.swift \
             ios/Carvis/Carvis/Backend/V1/V1Client.swift \
             ios/Carvis/Carvis/Backend/V1/V1Answers.swift \
+            ios/Carvis/Carvis/Backend/V1/V1VoiceSessions.swift \
+            ios/Tests/Support/TestSpeech.swift \
             ios/Tests/VoiceSessionTests.swift \
             -o /tmp/carvis-voice-session-tests
           /tmp/carvis-voice-session-tests

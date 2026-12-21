@@ -43,8 +43,16 @@ struct CallView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(state.title). \(state.detail)")
             if let reply = assistant.voiceExchange?.reply {
-                // The spoken turn shown as current: the reply the development voice reads, verbatim.
-                ScrollView { ReplyCard(reply: reply) }
+                // The spoken turn shown as current, built from its turn record: the development voice reads only the
+                // verified ticket of this same turn (ADR-0013 M7). The full text stays when the readout was stopped.
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if case .interrupted(_, _, let unheardWarning) = assistant.voiceDelivery {
+                            ReadoutNotice(unheardWarning: unheardWarning)
+                        }
+                        ReplyCard(reply: reply)
+                    }
+                }
                     .frame(maxHeight: 220)
                     .padding(.top, 12)
             } else if let problem = assistant.voiceProblem {
@@ -230,6 +238,27 @@ struct CallView: View {
 }
 
 /// One of the three round-rect call controls on the voice surface (Mute, Audio, End call).
+/// "Not read to the end" over a readout that was stopped, and the unheard-warning highlight (ADR-0013 §4, A10). The
+/// redesigned call screen (VC-6) replaces this with the Figma treatment.
+private struct ReadoutNotice: View {
+    let unheardWarning: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Not read to the end")
+                .font(CarvisFont.detail)
+                .foregroundStyle(CarvisColor.muted)
+            if unheardWarning {
+                Label("This answer has a warning you haven't heard. Read it below.", systemImage: "exclamationmark.triangle.fill")
+                    .font(CarvisFont.detail)
+                    .foregroundStyle(CarvisColor.warning)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("carvisReadoutNotice")
+    }
+}
+
 private struct CallControl: View {
     enum Kind { case plain, active, end }
     let title: String

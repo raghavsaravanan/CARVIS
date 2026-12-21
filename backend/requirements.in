@@ -17,3 +17,5 @@ psycopg[binary]>=3.2
 PyJWT[crypto]>=2.8
 # The reviewed voice phrase library (VC-2, ADR-0013 M5), loaded with a safe loader at boot.
 pyyaml>=6.0
+# Ed25519 speech tickets (VC-3, ADR-0013 M6); already locked through PyJWT[crypto].
+cryptography>=44

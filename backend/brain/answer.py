@@ -34,7 +34,8 @@ from uuid import UUID
 
 from sqlalchemy import text as sql
 
-from brain.compile import UNAVAILABLE, Uncompiled, answer, refusal, unclear
+from brain.compile import (UNAVAILABLE, Compiled, Segment, Uncompiled, compiled_answer, compiled_refusal,
+                           compiled_unclear)
 from brain.evaluate import CLARIFICATION, UNVERIFIED, VERIFIED, evaluate
 from brain.questions import Question, Unclear, understand
 from brain.scope import TooMany, Vehicle, read
@@ -73,11 +74,14 @@ class Clock:
 @dataclass(frozen=True)
 class Reply:
     """``status``: ``answered`` or the refusal's outcome. ``text``: what is sent; ``None``: nothing, because the call is no
-    longer the conversation's active one. ``kept``: the text is the stored turn's, which the webhook reads back."""
+    longer the conversation's active one. ``kept``: the text is the stored turn's, which the webhook reads back.
+    ``segments``: the compiler's segment metadata of ``text`` (VC-3; joined by single spaces they are ``text``), empty
+    when there is no text."""
     status: str
     text: str | None
     clock: Clock
     kept: bool = False
+    segments: tuple[Segment, ...] = ()
 
 
 class _NotStageS(Exception):
@@ -127,8 +131,8 @@ class _Turn:
             "call": self.capture.call_id, "u": self.user.user_id, "ws": self.workspaces})).first()
         return row[7] if row is not None and row[4] == self.capture.snapshot_id else None
 
-    def reply(self, status: str, text: str | None, kept: bool = False) -> Reply:
-        return Reply(status, text, self.clock, kept)
+    def reply(self, status: str, said: Compiled | None, kept: bool = False) -> Reply:
+        return Reply(status, None if said is None else said.text, self.clock, kept, () if said is None else said.segments)
 
     async def new(self, query: str) -> Reply:
         await _reached("A2")
@@ -141,16 +145,16 @@ class _Turn:
             await _reached("A3 records")
             outcome, said, cited, _ = await _evaluated(self.session, self.capture.workspace_id, config, query)
         else:
-            outcome, said, cited = UNAVAILABLE, refusal(UNAVAILABLE, True), ()
+            outcome, said, cited = UNAVAILABLE, compiled_refusal(UNAVAILABLE, True), ()
         await _reached("A4")
-        done = await self.record(query, outcome, said, cited, self.pinned if pinned else None)
+        done = await self.record(query, outcome, said.text, cited, self.pinned if pinned else None)
         if isinstance(done, Refused) and done.code == LAST_CHECK_FAILED:
-            outcome, said = UNAVAILABLE, refusal(UNAVAILABLE, True)
-            done = await self.record(query, outcome, said, (), None)
+            outcome, said = UNAVAILABLE, compiled_refusal(UNAVAILABLE, True)
+            done = await self.record(query, outcome, said.text, (), None)
         if isinstance(done, Refused):
             return self.reply(outcome, None)
         if done.replayed:  # the same tool call, recorded at this moment by another request: not this evaluation
-            return self.reply(UNAVAILABLE, refusal(UNAVAILABLE, True))
+            return self.reply(UNAVAILABLE, compiled_refusal(UNAVAILABLE, True))
         return self.reply(_status(outcome), said, kept=True)
 
     async def record(self, query, outcome, said, cited, last):
@@ -172,7 +176,7 @@ class _Turn:
         stored = (await self.session.execute(sql(STORED_TURN), {"call": c.call_id, "key": self.key})).first()
         await _reached("A2")
         if stored is None or not await self.pinned():
-            return self.reply(UNAVAILABLE, refusal(UNAVAILABLE, True))
+            return self.reply(UNAVAILABLE, compiled_refusal(UNAVAILABLE, True))
         before = tuple(EvidenceReference(*row) for row in await self.session.execute(sql(REFERENCES), {"turn": stored[0]}))
         await _reached("A3")
         config = await self.config()
@@ -181,11 +185,11 @@ class _Turn:
         outcome, said, cited, question = await _evaluated(self.session, c.workspace_id, config, stored[1] or "")
         await _reached("A4")
         if not await self.pinned():
-            return self.reply(UNAVAILABLE, refusal(UNAVAILABLE, True))
-        if (cited, said) == (before, stored[2]):
-            return self.reply(_status(outcome), stored[2], kept=True)
+            return self.reply(UNAVAILABLE, compiled_refusal(UNAVAILABLE, True))
+        if (cited, said.text) == (before, stored[2]):  # the same text: the stored one, with this compile's segments
+            return self.reply(_status(outcome), said, kept=True)
         if outcome == VERIFIED:  # it would be another answer
-            return self.reply(UNVERIFIED, refusal(UNVERIFIED, True, question))
+            return self.reply(UNVERIFIED, compiled_refusal(UNVERIFIED, True, question))
         return self.reply(outcome, said)
 
 
@@ -199,22 +203,24 @@ def car(config: dict) -> str:
 
 
 async def _evaluated(session, workspace: UUID, config: dict, query: str
-                     ) -> tuple[str, str, tuple[EvidenceReference, ...], Question | None]:
-    """S1 to S10: the outcome, its text, the references of an answer, and the question as it was understood."""
+                     ) -> tuple[str, Compiled, tuple[EvidenceReference, ...], Question | None]:
+    """S1 to S10: the outcome, its text (with its segments), the references of an answer, and the question as it was
+    understood."""
     found = understand(query, config)
     if isinstance(found, Unclear):  # S1
-        return CLARIFICATION, unclear(replace(found, offer=None), True), (), None
+        return CLARIFICATION, compiled_unclear(replace(found, offer=None), True), (), None
     try:
         scope = await read(session, workspace, found, Vehicle.of(config))
     except TooMany:  # S2
-        return CLARIFICATION, refusal(CLARIFICATION, True, found, "narrow"), (), found
+        return CLARIFICATION, compiled_refusal(CLARIFICATION, True, found, "narrow"), (), found
     verdict = evaluate(scope)
     question = scope.question
     if verdict.outcome != VERIFIED:
-        return verdict.outcome, refusal(verdict.outcome, True, question, verdict.detail, scope.operations), (), question
+        return (verdict.outcome, compiled_refusal(verdict.outcome, True, question, verdict.detail, scope.operations), (),
+                question)
     try:
-        said = answer(scope, verdict, car(config), True)
+        said = compiled_answer(scope, verdict, car(config), True)
     except Uncompiled:
-        return UNVERIFIED, refusal(UNVERIFIED, True, question), (), question
+        return UNVERIFIED, compiled_refusal(UNVERIFIED, True, question), (), question
     records = scope.records
     return VERIFIED, said, tuple(EvidenceReference(i, records[i].version, records[i].digest) for i in verdict.cited), question

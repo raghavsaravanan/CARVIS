@@ -71,20 +71,30 @@ final class AnswerStore {
         return active.snapshotID
     }
 
-    /// A spoken turn's text through the same typed-question transaction, with a fresh key and no automatic retry.
-    /// It is refused unless the confirmed snapshot is still the one the voice session started with (`snapshotID`), so
-    /// no technical answer is asked for another vehicle or without a confirmed one. The typed screen's own state is
-    /// not touched; an accepted reply is added to it with `recordSpoken`.
+    /// A spoken turn, with a fresh key and no automatic retry: an utterance of the voice session on the conversation
+    /// (ADR-0013, VC-3), whose Brain replies carry signed speech tickets; while the server's voice sessions are off
+    /// (404 at start), the typed-question transaction, whose replies are shown and never spoken. It is refused unless
+    /// the confirmed snapshot is still the one the voice session started with (`snapshotID`), so no technical answer is
+    /// asked for another vehicle or without a confirmed one. The typed screen's own state is not touched; an accepted
+    /// reply is added to it with `recordSpoken`.
     func askByVoice(_ text: String, snapshotID: String) async -> VoiceAnswer {
         guard let body = QuestionBody(text) else {
             return .problem(QuestionProblem(message: "That was too long to send. Ask a shorter question.", next: .none))
         }
-        guard confirmedSnapshotID == snapshotID else { return .problem(Self.noVehicle) }
-        let answer = await transact(body, key: QuestionBody.newKey(), snapshotID: snapshotID)
-        if case .problem(let problem) = answer { await follow(problem.next) }
-        // The vehicle changed while the question was in flight: its reply is never returned for the new one.
-        guard confirmedSnapshotID == snapshotID else { return .problem(Self.noVehicle) }
-        return answer
+        return await spoken(body.text, key: QuestionBody.newKey(), snapshotID: snapshotID, again: false)
+    }
+
+    /// "Repeat" or "continue": the same utterance with its own key, on the same voice session only. The server evaluates
+    /// it again and returns the stored text only while it is unchanged (protocol 13 §5).
+    func askAgainByVoice(_ transcript: String, key: String, snapshotID: String) async -> VoiceAnswer {
+        await spoken(transcript, key: key, snapshotID: snapshotID, again: true)
+    }
+
+    /// Ends the server's voice session, if one was started (End, sign-out, a vehicle switch, an interruption).
+    func endVoiceSession() async {
+        guard let current = voiceSession else { return }
+        voiceSession = nil
+        try? await session.client.endVoiceSession(sessionID: current.id)
     }
 
     /// A spoken turn the voice session presented as current: kept with this screen's replies, oldest first.
@@ -94,6 +104,77 @@ final class AnswerStore {
     }
 
     // MARK: Private
+
+    /// The server's voice session of the open conversation (VC-3) and the key that verifies its tickets.
+    private struct VoiceSessionState {
+        let id: String
+        let generation: Int
+        let conversationID: String
+        let publicKey: Data?
+    }
+
+    @ObservationIgnored private var voiceSession: VoiceSessionState?
+    /// The server answered session start with 404: its voice sessions are off; the typed path is used, shown only.
+    @ObservationIgnored private var voiceSessionsOff = false
+
+    private func spoken(_ transcript: String, key: String, snapshotID: String, again: Bool) async -> VoiceAnswer {
+        guard confirmedSnapshotID == snapshotID else { return .problem(Self.noVehicle) }
+        let answer = await utter(transcript, key: key, snapshotID: snapshotID, again: again)
+        if case .problem(let problem) = answer { await follow(problem.next) }
+        // The vehicle changed while the question was in flight: its reply is never returned for the new one.
+        guard confirmedSnapshotID == snapshotID else { return .problem(Self.noVehicle) }
+        return answer
+    }
+
+    private func utter(_ transcript: String, key: String, snapshotID: String, again: Bool) async -> VoiceAnswer {
+        if voiceSessionsOff, !again, let body = QuestionBody(transcript) {
+            return await transact(body, key: key, snapshotID: snapshotID)
+        }
+        let conversationID: String
+        do {
+            conversationID = try await openConversation(snapshotID: snapshotID)
+        } catch {
+            return .problem(QuestionProblem.conversation(error as? V1.Failure ?? .transport))
+        }
+        var current = voiceSession.flatMap { $0.conversationID == conversationID ? $0 : nil }
+        if current == nil {
+            guard !again else { return .problem(Self.sessionOver) }
+            do {
+                let start = try await session.client.startVoiceSession(conversationID: conversationID)
+                let served = SpeechTicketVerifier.base64url(start.speechKey.publicKey)
+                let bundled = Bundle.main.object(forInfoDictionaryKey: SpeechKeyPolicy.infoKey) as? String
+                current = VoiceSessionState(id: start.sessionID, generation: start.generation,
+                                            conversationID: conversationID,
+                                            publicKey: SpeechKeyPolicy.key(bundled: bundled, served: served))
+                voiceSession = current
+            } catch V1.Failure.notFound {
+                voiceSessionsOff = true
+                guard let body = QuestionBody(transcript) else { return .problem(Self.sessionOver) }
+                return await transact(body, key: key, snapshotID: snapshotID)
+            } catch is CancellationError {
+                return .problem(QuestionProblem(message: "The question was interrupted. Try again.", next: .retry))
+            } catch {
+                return .problem(QuestionProblem.conversation(error as? V1.Failure ?? .transport))
+            }
+        }
+        guard let current else { return .problem(Self.sessionOver) }
+        let trust = SpeechTrust(publicKey: current.publicKey, userID: session.me?.id, sessionID: current.id,
+                                generation: current.generation, utteranceKey: key)
+        do {
+            let reply = try await session.client.sendUtterance(sessionID: current.id, transcript: transcript, key: key)
+            return .spoken(VoiceReply(reply, trust: trust, transcript: transcript))
+        } catch is CancellationError {
+            return .problem(QuestionProblem(message: "The question was interrupted. Try again.", next: .retry))
+        } catch V1.Failure.conflict(let code, _) where code == "stale_generation" {
+            if voiceSession?.id == current.id { voiceSession = nil }   // a new session starts with the next question
+            return .problem(Self.sessionOver)
+        } catch {
+            return .problem(QuestionProblem.question(error as? V1.Failure ?? .transport))
+        }
+    }
+
+    private static let sessionOver = QuestionProblem(message: "That voice session ended. Ask your question again.",
+                                                     next: .none)
 
     private static let noVehicle = QuestionProblem(message: "Choose and confirm the vehicle in Garage first.",
                                                    next: .reconfirmVehicle)
@@ -106,6 +187,8 @@ final class AnswerStore {
         switch await transact(pending.body, key: pending.key, snapshotID: snapshotID) {
         case .reply(let reply):
             machine.receive(reply, for: pending)
+        case .spoken(let spoken):  // never: the typed route answers with a reply
+            if let reply = spoken.reply { machine.receive(reply, for: pending) }
         case .problem(let problem):
             machine.fail(problem, for: pending)
             await follow(problem.next)
